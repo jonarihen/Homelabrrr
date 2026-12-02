@@ -15,7 +15,7 @@ function barPath(left, right, top, bottom) {
 // readout that follow the pointer, a finger or the arrow keys. The readout
 // sits in its own band above the plot so it never covers the data, and every
 // value is also in the table the page renders below the chart.
-export default function TimeSeriesChart({ points, field, from, through, binSeconds, kind = 'line', color, label, empty, formatValue, detail, faded, markers = [], markerText, hourly = false, guide = null }) {
+export default function TimeSeriesChart({ points, field, from, through, binSeconds, kind = 'line', color, label, empty, formatValue, detail, faded, markers = [], markerText, hourly = false, step = false, guide = null }) {
   const wrap = useRef(null);
   const [width, setWidth] = useState(640);
   const [active, setActive] = useState(null);
@@ -29,7 +29,7 @@ export default function TimeSeriesChart({ points, field, from, through, binSecon
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const chart = useMemo(() => buildTimeChart(points, field, from, through, binSeconds, { width, height: HEIGHT, margin: MARGIN, zero: kind === 'bar', hourly }), [points, field, from, through, binSeconds, width, kind, hourly]);
+  const chart = useMemo(() => buildTimeChart(points, field, from, through, binSeconds, { width, height: HEIGHT, margin: MARGIN, zero: kind === 'bar', hourly, step }), [points, field, from, through, binSeconds, width, kind, hourly, step]);
   // A refresh of the same range keeps the reading position; a new range starts over.
   useEffect(() => { setActive(null); }, [binSeconds]);
   // The measured wrapper is always mounted, so a chart that appears after

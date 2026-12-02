@@ -57,6 +57,18 @@ test('marks sit at the middle of their interval and gaps are not bridged', () =>
   assert.equal(chart.marks[2].point, points[2], 'the source point travels with its mark for the readout');
 });
 
+test('a step series holds each price until its end, including a single interval', () => {
+  const points = [
+    { at: at(0), endAt: at(1), watts: 200 },
+    { at: at(1), endAt: at(2), watts: 400 },
+  ];
+  const chart = buildTimeChart(points, 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true });
+  assert.match(chart.segments[0], /^M20\.0,100\.0 L40\.0,100\.0 L40\.0,10\.0 L60\.0,10\.0$/);
+  const alone = buildTimeChart([{ at: at(0), endAt: at(1), watts: 200 }], 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true });
+  assert.equal(alone.segments.length, 1);
+  assert.equal(alone.singles.length, 0);
+});
+
 test('an explicit interval end is not stretched, and a gap inside it is not bridged', () => {
   const points = [
     { at: at(0), endAt: at(0.25), watts: 200 },

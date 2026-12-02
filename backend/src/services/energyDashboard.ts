@@ -7,6 +7,7 @@ import { latestFinalizedStatement, previewMonthlyElectricity } from './monthlyEl
 import { monthlyEnergyFunding } from './energyFunding.ts';
 import { allocateMonth } from './paypalAllocation.ts';
 import { startOfLocalDateUtc } from './energyAccounting.ts';
+import { publishedPriceHorizon } from './dayAheadPrices.ts';
 import { getSetting, setSetting } from '../db/settings.ts';
 import { resolvePowerDecision, type ApplicablePowerPrice, type PowerPricePolicy, type WeeklyPowerSchedule } from './powerPolicy.ts';
 import { controllerDecisionInput, observedMode, storedManualOverride, supportedModesFrom, type DecisionState } from './powerDecisionContext.ts';
@@ -68,16 +69,8 @@ export function parseHouseholdShareMode(value: unknown): HouseholdShareMode {
   throw new Error('INVALID_SHARE_MODE');
 }
 
-function copenhagenDate(now: Date): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-}
-function addCalendarDays(day: string, days: number): string {
-  const [year, month, date] = day.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
-}
 export function publishedPriceWindow(now: Date): { from: Date; through: Date } {
-  const day = copenhagenDate(now);
-  return { from: startOfLocalDateUtc(day), through: startOfLocalDateUtc(addCalendarDays(day, 2)) };
+  return publishedPriceHorizon(now);
 }
 export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endUtc: Date; dkkPerKwh: string | null; status: string; area?: string | null; source?: string | null }>, from: Date, through: Date, now: Date) {
   const points: Array<{ at: string; endAt: string; orePerKwh: number; projected: boolean; area: string | null; source: string | null }> = [];

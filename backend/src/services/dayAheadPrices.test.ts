@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayAheadWindow, fetchDayAheadPrices, inDayAheadPublicationWindow, parseDayAheadRecords } from './dayAheadPrices.ts';
+import { dayAheadWindow, fetchDayAheadPrices, inDayAheadPublicationWindow, parseDayAheadRecords, publishedPriceHorizon } from './dayAheadPrices.ts';
 
 test('EDS request uses Copenhagen local range and parses UTC quarter hours in DKK/kWh', async () => {
   let requested: URL | null = null;
@@ -41,4 +41,8 @@ test('the published window reaches the end of the next Copenhagen day', () => {
   assert.equal(inDayAheadPublicationWindow(at), true);
   assert.equal(inDayAheadPublicationWindow(new Date('2026-10-08T09:59:00Z')), false);
   assert.equal(inDayAheadPublicationWindow(new Date('2026-10-08T14:00:00Z')), false);
+  const horizon = publishedPriceHorizon(at);
+  assert.equal(horizon.from.toISOString(), '2026-10-07T22:00:00.000Z');
+  assert.equal(horizon.through.toISOString(), '2026-10-09T22:00:00.000Z');
+  assert.equal((horizon.through.getTime() - horizon.from.getTime()) % (15 * 60_000), 0);
 });

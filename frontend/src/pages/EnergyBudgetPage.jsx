@@ -92,7 +92,7 @@ function PriceCurve({ series, pending, failed }) {
   };
   return <div>
     <p className={eyebrow}>Published price / kr. per kWh{series.area ? ` · ${series.area}` : points.some((point) => point.area) ? ' · mixed areas' : ''}</p>
-    <TimeSeriesChart points={points} field="krPerKwh" from={series.from} through={series.through} binSeconds={900} hourly color="#fb923c"
+    <TimeSeriesChart points={points} field="krPerKwh" from={series.from} through={series.through} binSeconds={900} hourly step color="#fb923c"
       empty={series.status === 'unavailable' ? 'No electricity contract is configured.' : 'No published price curve yet.'}
       label="Published electricity price, including hours already published ahead"
       formatValue={(value) => `${quantity(value, 3)} kr./kWh`}

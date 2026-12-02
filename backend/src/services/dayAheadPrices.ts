@@ -30,6 +30,10 @@ export function dayAheadWindow(at: Date): { start: Date; end: Date } {
   const plusDay = new Date(at.getTime() + 24 * 3600_000);
   return { start, end: endOfTomorrow > plusDay ? endOfTomorrow : plusDay };
 }
+export function publishedPriceHorizon(at: Date): { from: Date; through: Date } {
+  const day = localDate(at);
+  return { from: startOfLocalDateUtc(day), through: startOfLocalDateUtc(addCalendarDays(day, 2)) };
+}
 export function inDayAheadPublicationWindow(at: Date): boolean {
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23' }).format(at));
   return hour >= 12 && hour < 16;

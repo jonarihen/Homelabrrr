@@ -1,7 +1,7 @@
 import { and, eq, lte, gt, desc, lt, inArray, sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import { electricityContracts, electricityTariffs, electricitySpotPrices, electricityExtraLoads, hardwareEnergyIntervals } from '../db/schema/index.ts';
-import { dayAheadWindow, fetchDayAheadPrices, inDayAheadPublicationWindow, type DayAheadRow } from './dayAheadPrices.ts';
+import { fetchDayAheadPrices, inDayAheadPublicationWindow, publishedPriceHorizon, type DayAheadRow } from './dayAheadPrices.ts';
 import { resolveApplicablePrice, type ApplicablePrice, type ContractPriceInput, type TariffPriceInput } from './electricityPriceMath.ts';
 import { calculateIntervalCost } from './costMath.ts';
 import type { PriceBasis } from './powerPolicy.ts';
@@ -75,15 +75,16 @@ export async function missingSpotDays(area: string, now: Date, earliest: Date): 
 // provider outages, and a bounded number of recent outage gaps are re-fetched
 // per run. Only this function contacts Energi Data Service.
 async function publishedHorizonShort(now: Date): Promise<boolean> {
-  const requiredEnd = dayAheadWindow(now).end;
+  const { from, through } = publishedPriceHorizon(now);
+  const expected = Math.round((through.getTime() - from.getTime()) / (15 * 60_000));
   const contracts = await db.select({ area: electricityContracts.area }).from(electricityContracts)
     .where(and(eq(electricityContracts.active, true), eq(electricityContracts.kind, 'spot')));
   const areas = [...new Set(contracts.map((row) => row.area))].filter((area): area is 'DK1' | 'DK2' => area === 'DK1' || area === 'DK2');
-  if (!areas.length) return false;
+  if (!areas.length || expected <= 0) return false;
   for (const area of areas) {
-    const result = await db.execute(sql`SELECT max(${electricitySpotPrices.end_utc}) AS end FROM ${electricitySpotPrices} WHERE ${electricitySpotPrices.area} = ${area}`);
-    const end = (result.rows[0] as { end: Date | string | null } | undefined)?.end;
-    if (!end || new Date(end).getTime() < requiredEnd.getTime()) return true;
+    const result = await db.execute(sql`SELECT count(*)::int AS quarters FROM ${electricitySpotPrices} WHERE ${electricitySpotPrices.area} = ${area} AND ${electricitySpotPrices.start_utc} >= ${from} AND ${electricitySpotPrices.start_utc} < ${through}`);
+    const quarters = Number((result.rows[0] as { quarters?: number } | undefined)?.quarters ?? 0);
+    if (quarters < expected) return true;
   }
   return false;
 }

@@ -62,14 +62,14 @@ export function binLabel(from, to) {
 // the data instead of starting at zero). Points more than 1.5 bins apart are
 // not connected, so missing coverage stays a visible gap. Null when there is
 // no trend to draw (fewer than two valid points).
-export function buildTimeChart(points, field, from, through, binSeconds, { width = 640, height = 220, margin = { top: 12, right: 12, bottom: 26, left: 46 }, zero = true, hourly = false } = {}) {
+export function buildTimeChart(points, field, from, through, binSeconds, { width = 640, height = 220, margin = { top: 12, right: 12, bottom: 26, left: 46 }, zero = true, hourly = false, step = false } = {}) {
   const start = Date.parse(from);
   const end = Date.parse(through);
   const bin = binSeconds * 1000;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isFinite(bin) || bin <= 0) return null;
   const valid = (points || []).map((point) => ({ point, at: Date.parse(point.at), value: point[field] }))
     .filter((item) => Number.isFinite(item.at) && Number.isFinite(item.value)).sort((a, b) => a.at - b.at);
-  if (valid.length < 2) return null;
+  if (valid.length < (step ? 1 : 2)) return null;
   const plot = { left: margin.left, right: width - margin.right, top: margin.top, bottom: height - margin.bottom };
   const values = valid.map((item) => item.value);
   const scale = zero ? { min: 0, ...niceScale(Math.max(...values)) } : niceRange(Math.min(...values), Math.max(...values));
@@ -89,9 +89,12 @@ export function buildTimeChart(points, field, from, through, binSeconds, { width
     if (contiguous) current.push(mark);
     else groups.push([mark]);
   }
+  const stepPath = (group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.left.toFixed(1)},${mark.y.toFixed(1)} L${mark.right.toFixed(1)},${mark.y.toFixed(1)}`).join(' ');
   return { plot, marks, min: scale.min, max: scale.max,
-    segments: groups.filter((group) => group.length > 1).map((group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.x.toFixed(1)},${mark.y.toFixed(1)}`).join(' ')),
-    singles: groups.filter((group) => group.length === 1).map((group) => group[0]),
+    segments: step
+      ? groups.map(stepPath)
+      : groups.filter((group) => group.length > 1).map((group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.x.toFixed(1)},${mark.y.toFixed(1)}`).join(' ')),
+    singles: step ? [] : groups.filter((group) => group.length === 1).map((group) => group[0]),
     yTicks: scale.ticks.map((value) => ({ value, y: y(value), label: new Intl.NumberFormat('da-DK', { minimumFractionDigits: scale.decimals, maximumFractionDigits: scale.decimals }).format(value) })),
     xTicks: timeTicks(start, end, Math.floor((plot.right - plot.left) / 72), hourly).map((tick) => ({ ...tick, x: x(tick.at) })),
     x };
