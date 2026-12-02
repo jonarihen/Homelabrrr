@@ -49,8 +49,9 @@ test('published price points keep segment boundaries and omit unpriced gaps', ()
   assert.equal(gapped.some((point) => point.orePerKwh === 0), false);
   assert.equal(publishedPriceStatus(points, from, through, true), 'published');
   assert.equal(publishedPriceStatus(gapped, from, through, true), 'partial');
-  assert.equal(contiguousKnownThrough(gapped)?.toISOString(), '2026-10-08T10:05:00.000Z');
-  assert.equal(contiguousKnownThrough(points)?.toISOString(), '2026-10-08T10:15:00.000Z');
+  assert.equal(contiguousKnownThrough(gapped, from)?.toISOString(), '2026-10-08T10:05:00.000Z');
+  assert.equal(contiguousKnownThrough(points, from)?.toISOString(), '2026-10-08T10:15:00.000Z');
+  assert.equal(contiguousKnownThrough([{ at: '2026-10-08T10:05:00.000Z', endAt: '2026-10-08T10:15:00.000Z' }], from), null);
   assert.equal(publishedPriceStatus([], from, through, true), 'incomplete');
   assert.equal(publishedPriceStatus([], from, through, false), 'unavailable');
   const spanning = buildPublishedPricePoints([

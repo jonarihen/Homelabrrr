@@ -11,7 +11,9 @@ const DATE = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short', 
 function niceStep(rough) {
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((factor) => factor * magnitude).find((value) => value >= rough * (1 - 1e-9));
-  return { step, decimals: (String(Number(step.toPrecision(3))).split('.')[1] || '').length };
+  const [digits, exponent = '0'] = Number(step.toPrecision(12)).toExponential().split('e');
+  const fraction = (digits.split('.')[1] || '').replace(/0+$/, '').length;
+  return { step, decimals: Math.max(0, fraction - Number(exponent)) };
 }
 
 // Round zero-based axis: equal steps that reach `max`.

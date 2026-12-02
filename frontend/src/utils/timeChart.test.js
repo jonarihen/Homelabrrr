@@ -15,6 +15,16 @@ test('the value axis ends on a round number that covers the data', () => {
   assert.equal(niceScale(NaN).max, 1);
 });
 
+test('a very small positive price still gets a finite axis', () => {
+  const chart = buildTimeChart([
+    { at: at(0), endAt: at(1), kr: 0.000001 },
+    { at: at(1), endAt: at(2), kr: 0.000004 },
+  ], 'kr', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true, zero: true });
+  assert.ok(chart.max > chart.min);
+  assert.ok(chart.marks.every((mark) => Number.isFinite(mark.y)));
+  assert.ok(chart.yTicks.every((tick) => Number.isFinite(tick.y)));
+});
+
 test('a negative price stays on the axis instead of being drawn as zero', () => {
   const range = niceRange(-0.4, 1.2);
   assert.ok(range.min < 0);
