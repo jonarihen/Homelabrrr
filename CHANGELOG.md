@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-02 — Sign-in survives the nightly restart
+
+- Signing in no longer fails after the nightly container restart. The web server kept sending API calls to the backend's old address, so every login got a 502 until it was reloaded. It now looks the backend up again every few seconds.
+
 ## 2026-11-24 — Policy routes respond to the mouse
 
 - Hovering a route line on the Policies mesh shows its card again, and clicking it opens the route popover. The VLAN node layer used to cover the lines.
