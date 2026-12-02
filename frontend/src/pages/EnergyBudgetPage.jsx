@@ -78,14 +78,17 @@ function PriceCurve({ series, pending, failed }) {
   if (pending) return <Skel className="mt-4 block h-40 w-full" />;
   if (failed || !series) return null;
   const points = (series.points || []).filter((point) => Number.isFinite(point.orePerKwh)).map((point) => ({ ...point, krPerKwh: point.orePerKwh / 100 }));
-  const known = series.knownThrough ? ` Published through ${localTime(series.knownThrough)}.` : '';
+  const continuous = series.knownThrough && points.length && Date.parse(series.knownThrough) + 1 >= Date.parse(points[points.length - 1].endAt || points[points.length - 1].at);
+  const known = continuous && series.knownThrough ? ` Published through ${localTime(series.knownThrough)}.` : points.length && !continuous ? ' Some intervals in this window are not published and are left blank.' : '';
   const note = !series.source && points.length
     ? `This window spans more than one agreement. Each interval uses the agreement in force then.${known}`
     : series.source === 'fixed_contract'
       ? series.status === 'published'
         ? `Fixed contract rate through tomorrow. This is not a spot projection.${known}`
         : `Fixed contract rate only where the agreement covers this window. Later hours are not filled in.${known}`
-      : `Published day-ahead prices. Hours after the last published interval are left blank and are not estimated.${known}`;
+      : continuous
+        ? `Published day-ahead prices. Hours after the last published interval are left blank and are not estimated.${known}`
+        : `Published day-ahead prices.${known}`;
   const when = (point) => {
     const text = point.source === 'fixed_contract' ? (point.projected ? 'Agreed rate, still ahead' : 'Agreed rate') : (point.projected ? 'Published day-ahead, still ahead' : 'Already elapsed');
     return point.area ? `${text} · ${point.area}` : text;

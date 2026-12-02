@@ -88,6 +88,18 @@ export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endU
   }
   return points.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
+export function contiguousKnownThrough(points: Array<{ at: string; endAt: string }>): Date | null {
+  if (!points.length) return null;
+  let end = Date.parse(points[0].endAt);
+  if (!Number.isFinite(end)) return null;
+  for (let i = 1; i < points.length; i++) {
+    const start = Date.parse(points[i].at);
+    const next = Date.parse(points[i].endAt);
+    if (!Number.isFinite(start) || start > end + 1) break;
+    if (Number.isFinite(next)) end = Math.max(end, next);
+  }
+  return new Date(end);
+}
 export function publishedPriceStatus(points: Array<{ at: string; endAt: string }>, from: Date, through: Date, hasContract: boolean): 'unavailable' | 'incomplete' | 'partial' | 'published' {
   if (!hasContract) return 'unavailable';
   const span = through.getTime() - from.getTime();
@@ -634,7 +646,7 @@ export async function energyPrices(now = new Date()) {
   }), from, through, now);
   const areas = [...new Set(points.map((point) => point.area).filter(Boolean))];
   const sources = [...new Set(points.map((point) => point.source).filter(Boolean))];
-  const knownThrough = points.length ? new Date(Date.parse(points[points.length - 1].endAt)) : null;
+  const knownThrough = contiguousKnownThrough(points);
   return {
     from, through, now, timeZone: 'Europe/Copenhagen',
     status: publishedPriceStatus(points, from, through, true),

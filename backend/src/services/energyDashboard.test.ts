@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // The dashboard imports DB-backed funding services; these pure helpers do not
 // connect, but client initialization still requires a configured URL.
 process.env.DATABASE_URL ||= 'postgres://postgres:postgres@127.0.0.1:5432/unused';
-const { parseEnergyMonth, parseHistoryRange, safeHosts, buildPublishedPricePoints, publishedPriceStatus } = await import('./energyDashboard.ts');
+const { parseEnergyMonth, parseHistoryRange, safeHosts, buildPublishedPricePoints, publishedPriceStatus, contiguousKnownThrough } = await import('./energyDashboard.ts');
 
 test('Copenhagen month follows local clock at UTC day boundaries', () => {
   assert.equal(parseEnergyMonth(undefined, new Date('2026-10-31T23:30:00Z')), '2026-11');
@@ -49,6 +49,8 @@ test('published price points keep segment boundaries and omit unpriced gaps', ()
   assert.equal(gapped.some((point) => point.orePerKwh === 0), false);
   assert.equal(publishedPriceStatus(points, from, through, true), 'published');
   assert.equal(publishedPriceStatus(gapped, from, through, true), 'partial');
+  assert.equal(contiguousKnownThrough(gapped)?.toISOString(), '2026-10-08T10:05:00.000Z');
+  assert.equal(contiguousKnownThrough(points)?.toISOString(), '2026-10-08T10:15:00.000Z');
   assert.equal(publishedPriceStatus([], from, through, true), 'incomplete');
   assert.equal(publishedPriceStatus([], from, through, false), 'unavailable');
   const spanning = buildPublishedPricePoints([
