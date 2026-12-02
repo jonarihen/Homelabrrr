@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // The dashboard imports DB-backed funding services; these pure helpers do not
 // connect, but client initialization still requires a configured URL.
 process.env.DATABASE_URL ||= 'postgres://postgres:postgres@127.0.0.1:5432/unused';
-const { parseEnergyMonth, parseHistoryRange, safeHosts } = await import('./energyDashboard.ts');
+const { parseEnergyMonth, parseHistoryRange, safeHosts, buildPublishedPricePoints, publishedPriceStatus, contiguousKnownThrough } = await import('./energyDashboard.ts');
 
 test('Copenhagen month follows local clock at UTC day boundaries', () => {
   assert.equal(parseEnergyMonth(undefined, new Date('2026-10-31T23:30:00Z')), '2026-11');
@@ -26,6 +26,41 @@ test('member host DTO allows only safe aliases and observations', () => {
   assert.equal(JSON.stringify(host).includes('secret'), false);
   assert.equal(JSON.stringify(host).includes('private'), false);
   assert.equal(JSON.stringify(host).includes('admin'), false);
+});
+
+test('published price points keep segment boundaries and omit unpriced gaps', () => {
+  const from = new Date('2026-10-08T10:00:00Z');
+  const through = new Date('2026-10-08T10:15:00Z');
+  const now = new Date('2026-10-08T10:05:00Z');
+  const segments = [
+    { startUtc: from, endUtc: new Date('2026-10-08T10:05:00Z'), dkkPerKwh: '1.500000', status: 'valid', area: 'DK1', source: 'day_ahead' },
+    { startUtc: new Date('2026-10-08T10:05:00Z'), endUtc: through, dkkPerKwh: '0.250000', status: 'valid', area: 'DK2', source: 'fixed_contract' },
+  ];
+  const points = buildPublishedPricePoints(segments, from, through, now);
+  assert.deepEqual(points, [
+    { at: '2026-10-08T10:00:00.000Z', endAt: '2026-10-08T10:05:00.000Z', orePerKwh: 150, projected: false, area: 'DK1', source: 'day_ahead' },
+    { at: '2026-10-08T10:05:00.000Z', endAt: '2026-10-08T10:15:00.000Z', orePerKwh: 25, projected: true, area: 'DK2', source: 'fixed_contract' },
+  ]);
+  const gapped = buildPublishedPricePoints([
+    segments[0],
+    { startUtc: new Date('2026-10-08T10:05:00Z'), endUtc: through, dkkPerKwh: null, status: 'incomplete' },
+  ], from, through, now);
+  assert.equal(gapped.length, 1);
+  assert.equal(gapped.some((point) => point.orePerKwh === 0), false);
+  assert.equal(publishedPriceStatus(points, from, through, true), 'published');
+  assert.equal(publishedPriceStatus(gapped, from, through, true), 'partial');
+  assert.equal(contiguousKnownThrough(gapped, from)?.toISOString(), '2026-10-08T10:05:00.000Z');
+  assert.equal(contiguousKnownThrough(points, from)?.toISOString(), '2026-10-08T10:15:00.000Z');
+  assert.equal(contiguousKnownThrough([{ at: '2026-10-08T10:05:00.000Z', endAt: '2026-10-08T10:15:00.000Z' }], from), null);
+  assert.equal(publishedPriceStatus([], from, through, true), 'incomplete');
+  assert.equal(publishedPriceStatus([], from, through, false), 'unavailable');
+  const spanning = buildPublishedPricePoints([
+    { startUtc: from, endUtc: through, dkkPerKwh: '2.000000', status: 'valid', area: 'DK2', source: 'fixed_contract' },
+  ], from, new Date('2026-10-08T10:20:00Z'), now);
+  assert.deepEqual(spanning.map((point) => [point.at, point.projected]), [
+    ['2026-10-08T10:00:00.000Z', false],
+    ['2026-10-08T10:05:00.000Z', true],
+  ]);
 });
 
 const { fundingProgress, parseMonthCount, parseHouseholdShareMode } = await import('./energyDashboard.ts');

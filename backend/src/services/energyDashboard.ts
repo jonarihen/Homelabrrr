@@ -2,11 +2,12 @@ import { and, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { electricityBills, electricityContracts, electricityCostStatements, paypalMonthAllocations } from '../db/schema/index.ts';
 import { HARDWARE_POLL_INTERVAL_MS } from './hardwareTelemetry.ts';
-import { getApplicablePrice } from './electricityPricing.ts';
+import { getApplicablePrice, loadPricingInputs, resolvePriceSegments } from './electricityPricing.ts';
 import { latestFinalizedStatement, previewMonthlyElectricity } from './monthlyElectricity.ts';
 import { monthlyEnergyFunding } from './energyFunding.ts';
 import { allocateMonth } from './paypalAllocation.ts';
 import { startOfLocalDateUtc } from './energyAccounting.ts';
+import { publishedPriceHorizon } from './dayAheadPrices.ts';
 import { getSetting, setSetting } from '../db/settings.ts';
 import { resolvePowerDecision, type ApplicablePowerPrice, type PowerPricePolicy, type WeeklyPowerSchedule } from './powerPolicy.ts';
 import { controllerDecisionInput, observedMode, storedManualOverride, supportedModesFrom, type DecisionState } from './powerDecisionContext.ts';
@@ -66,6 +67,48 @@ export function parseMonthCount(value: unknown): number {
 export function parseHouseholdShareMode(value: unknown): HouseholdShareMode {
   if (value === 'off' || value === 'invoiced' || value === 'paid') return value;
   throw new Error('INVALID_SHARE_MODE');
+}
+
+export function publishedPriceWindow(now: Date): { from: Date; through: Date } {
+  return publishedPriceHorizon(now);
+}
+export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endUtc: Date; dkkPerKwh: string | null; status: string; area?: string | null; source?: string | null }>, from: Date, through: Date, now: Date) {
+  const points: Array<{ at: string; endAt: string; orePerKwh: number; projected: boolean; area: string | null; source: string | null }> = [];
+  if (!(from instanceof Date) || !(through instanceof Date) || !(now instanceof Date) || through <= from) return points;
+  for (const segment of segments) {
+    const start = Math.max(segment.startUtc.getTime(), from.getTime());
+    const end = Math.min(segment.endUtc.getTime(), through.getTime());
+    if (end <= start || segment.status !== 'valid' || segment.dkkPerKwh == null) continue;
+    const orePerKwh = Number(segment.dkkPerKwh) * 100;
+    if (!Number.isFinite(orePerKwh)) continue;
+    // Split at now so a rate that began earlier is not labeled entirely elapsed.
+    const bounds = now.getTime() > start && now.getTime() < end ? [start, now.getTime(), end] : [start, end];
+    for (let i = 0; i < bounds.length - 1; i++) points.push({ at: new Date(bounds[i]).toISOString(), endAt: new Date(bounds[i + 1]).toISOString(), orePerKwh,
+      projected: bounds[i] >= now.getTime(), area: segment.area ?? null, source: segment.source ?? null });
+  }
+  return points.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+export function contiguousKnownThrough(points: Array<{ at: string; endAt: string }>, from: Date): Date | null {
+  if (!points.length || !(from instanceof Date) || !Number.isFinite(from.getTime())) return null;
+  const start = Date.parse(points[0].at);
+  if (!Number.isFinite(start) || start > from.getTime() + 1) return null;
+  let end = Date.parse(points[0].endAt);
+  if (!Number.isFinite(end)) return null;
+  for (let i = 1; i < points.length; i++) {
+    const at = Date.parse(points[i].at);
+    const next = Date.parse(points[i].endAt);
+    if (!Number.isFinite(at) || at > end + 1) break;
+    if (Number.isFinite(next)) end = Math.max(end, next);
+  }
+  return new Date(end);
+}
+export function publishedPriceStatus(points: Array<{ at: string; endAt: string }>, from: Date, through: Date, hasContract: boolean): 'unavailable' | 'incomplete' | 'partial' | 'published' {
+  if (!hasContract) return 'unavailable';
+  const span = through.getTime() - from.getTime();
+  if (!Number.isFinite(span) || span <= 0) return 'incomplete';
+  const covered = points.reduce((sum, point) => sum + Math.max(0, Date.parse(point.endAt) - Date.parse(point.at)), 0);
+  if (covered <= 0) return 'incomplete';
+  return covered >= span ? 'published' : 'partial';
 }
 
 /** Household-total sharing defaults OFF: a missing or unknown value is off. */
@@ -586,4 +629,33 @@ export async function adminBudgetRecords(fromMonth: string, toMonth: string) {
     .orderBy(paypalMonthAllocations.month, paypalMonthAllocations.revision).limit(2001);
   if (statements.length > 2000 || allocations.length > 2000) throw new Error('EXPORT_TOO_LARGE');
   return { statements, allocations };
+}
+
+export async function energyPrices(now = new Date()) {
+  const { from, through } = publishedPriceWindow(now);
+  const empty = (status: 'unavailable' | 'incomplete') => ({
+    from, through, now, timeZone: 'Europe/Copenhagen', status, basis: null, area: null, source: null, knownThrough: null, points: [],
+  });
+  const contracts = await db.select().from(electricityContracts).where(and(eq(electricityContracts.active, true), lt(electricityContracts.valid_from, through),
+    sql`(${electricityContracts.valid_to} IS NULL OR ${electricityContracts.valid_to} > ${from})`))
+    .orderBy(electricityContracts.valid_from, electricityContracts.id);
+  if (!contracts.length) return empty('unavailable');
+  const inputs = await loadPricingInputs(db, contracts, from, through);
+  const byRef = new Map(contracts.map((row) => [String(row.id), row]));
+  const points = buildPublishedPricePoints(resolvePriceSegments(inputs, from, through).map((segment) => {
+    const contract = byRef.get(segment.contractRef);
+    return { ...segment, area: contract?.area ?? null, source: contract?.kind === 'spot' ? 'day_ahead' : contract ? 'fixed_contract' : null };
+  }), from, through, now);
+  const areas = [...new Set(points.map((point) => point.area).filter(Boolean))];
+  const sources = [...new Set(points.map((point) => point.source).filter(Boolean))];
+  const knownThrough = contiguousKnownThrough(points, from);
+  return {
+    from, through, now, timeZone: 'Europe/Copenhagen',
+    status: publishedPriceStatus(points, from, through, true),
+    basis: 'variable_retail_including_vat',
+    area: areas.length === 1 ? areas[0] : null,
+    source: sources.length === 1 ? sources[0] : null,
+    knownThrough,
+    points,
+  };
 }

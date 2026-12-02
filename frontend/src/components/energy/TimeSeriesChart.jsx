@@ -15,7 +15,7 @@ function barPath(left, right, top, bottom) {
 // readout that follow the pointer, a finger or the arrow keys. The readout
 // sits in its own band above the plot so it never covers the data, and every
 // value is also in the table the page renders below the chart.
-export default function TimeSeriesChart({ points, field, from, through, binSeconds, kind = 'line', color, label, empty, formatValue, detail, faded, markers = [], markerText }) {
+export default function TimeSeriesChart({ points, field, from, through, binSeconds, kind = 'line', color, label, empty, formatValue, detail, faded, markers = [], markerText, hourly = false, step = false, guide = null }) {
   const wrap = useRef(null);
   const [width, setWidth] = useState(640);
   const [active, setActive] = useState(null);
@@ -29,7 +29,7 @@ export default function TimeSeriesChart({ points, field, from, through, binSecon
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const chart = useMemo(() => buildTimeChart(points, field, from, through, binSeconds, { width, height: HEIGHT, margin: MARGIN, zero: kind === 'bar' }), [points, field, from, through, binSeconds, width, kind]);
+  const chart = useMemo(() => buildTimeChart(points, field, from, through, binSeconds, { width, height: HEIGHT, margin: MARGIN, zero: kind === 'bar', hourly, step }), [points, field, from, through, binSeconds, width, kind, hourly, step]);
   // A refresh of the same range keeps the reading position; a new range starts over.
   useEffect(() => { setActive(null); }, [binSeconds]);
   // The measured wrapper is always mounted, so a chart that appears after
@@ -51,7 +51,9 @@ export default function TimeSeriesChart({ points, field, from, through, binSecon
     if (next !== undefined) { event.preventDefault(); setActive(next); }
     else if (event.key === 'Escape') setActive(null);
   };
-  const extra = mark ? [detail?.(mark.point), ...here.map((marker) => `Mode change: ${markerText(marker)}`)].filter(Boolean) : [];
+  const guideAt = Date.parse(guide?.at);
+  const guideHit = mark && Number.isFinite(guideAt) && guideAt >= mark.at && guideAt < mark.to ? guide.label : null;
+  const extra = mark ? [detail?.(mark.point), guideHit, ...here.map((marker) => `Mode change: ${markerText(marker)}`)].filter(Boolean) : [];
   const readout = mark ? [`${binLabel(mark.at, mark.to)}: ${formatValue(mark.value)}`, ...extra].join(', ') : '';
   // Centred on the crosshair but kept inside the chart; full width when narrow.
   const narrow = width < 480;
@@ -77,6 +79,7 @@ export default function TimeSeriesChart({ points, field, from, through, binSecon
         <text x={tick.x} y={plot.bottom + 17} textAnchor={tick.x - plot.left < 24 ? 'start' : plot.right - tick.x < 24 ? 'end' : 'middle'} {...AXIS_TEXT}>{tick.label}</text>
       </g>)}
       {lines.map((marker, index) => <line key={`${marker.at}-${index}`} x1={marker.x} x2={marker.x} y1={plot.top} y2={plot.bottom} stroke="#6b7280" strokeDasharray="3 3" />)}
+      {Number.isFinite(guideAt) && <line x1={chart.x(guideAt)} x2={chart.x(guideAt)} y1={plot.top} y2={plot.bottom} stroke="#f59e0b" strokeDasharray="2 3" />}
       {kind === 'bar'
         ? marks.map((item) => <path key={item.at} d={barPath(item.left + 1, Math.max(item.left + 2, item.right - 1), item.y, plot.bottom)} fill={color} fillOpacity={faded?.(item.point) ? 0.45 : 1}
           stroke={mark === item ? '#f9fafb' : 'none'} strokeWidth="1.5" />)

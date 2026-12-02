@@ -15,6 +15,23 @@ test('the value axis ends on a round number that covers the data', () => {
   assert.equal(niceScale(NaN).max, 1);
 });
 
+test('a very small positive price still gets a finite axis', () => {
+  const chart = buildTimeChart([
+    { at: at(0), endAt: at(1), kr: 0.000001 },
+    { at: at(1), endAt: at(2), kr: 0.000004 },
+  ], 'kr', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true, zero: true });
+  assert.ok(chart.max > chart.min);
+  assert.ok(chart.marks.every((mark) => Number.isFinite(mark.y)));
+  assert.ok(chart.yTicks.every((tick) => Number.isFinite(tick.y)));
+});
+
+test('a negative price stays on the axis instead of being drawn as zero', () => {
+  const range = niceRange(-0.4, 1.2);
+  assert.ok(range.min < 0);
+  assert.ok(range.max >= 1.2);
+  assert.ok(range.ticks.includes(0));
+});
+
 test('a line axis fits the data unless the data comes near zero', () => {
   assert.deepEqual(niceRange(381, 458), { min: 380, max: 460, decimals: 0, ticks: [380, 400, 420, 440, 460] });
   assert.deepEqual(niceRange(412, 412), { min: 410, max: 420, decimals: 0, ticks: [410, 420] }, 'a flat series still gets a readable band');
@@ -48,6 +65,30 @@ test('marks sit at the middle of their interval and gaps are not bridged', () =>
   assert.deepEqual(chart.singles.map((mark) => mark.index), [2]);
   assert.equal(chart.yTicks[0].y, 190);
   assert.equal(chart.marks[2].point, points[2], 'the source point travels with its mark for the readout');
+});
+
+test('a step series holds each price until its end, including a single interval', () => {
+  const points = [
+    { at: at(0), endAt: at(1), watts: 200 },
+    { at: at(1), endAt: at(2), watts: 400 },
+  ];
+  const chart = buildTimeChart(points, 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true });
+  assert.match(chart.segments[0], /^M20\.0,100\.0 L40\.0,100\.0 L40\.0,10\.0 L60\.0,10\.0$/);
+  const alone = buildTimeChart([{ at: at(0), endAt: at(1), watts: 200 }], 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 }, step: true });
+  assert.equal(alone.segments.length, 1);
+  assert.equal(alone.singles.length, 0);
+});
+
+test('an explicit interval end is not stretched, and a gap inside it is not bridged', () => {
+  const points = [
+    { at: at(0), endAt: at(0.25), watts: 200 },
+    { at: at(0.25), endAt: at(0.5), watts: 400 },
+    { at: at(2), endAt: at(2.25), watts: 300 },
+  ];
+  const chart = buildTimeChart(points, 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 } });
+  assert.equal(chart.marks[0].to - chart.marks[0].at, 0.25 * 3_600_000);
+  assert.equal(chart.segments.length, 1);
+  assert.equal(chart.singles.length, 1);
 });
 
 test('no chart is built without a trend or a valid range', () => {

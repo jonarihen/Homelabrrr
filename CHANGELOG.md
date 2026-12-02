@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Published electricity price curve
+
+- Energy & Budget charts today's and tomorrow's electricity price, including hours that are already published but still ahead. The amber line is now. Hours after the last published quarter stay blank; they are not estimated.
+![Published electricity price curve with hours already published ahead](docs/screenshots/changelog/2026-12-02-published-price-curve.png)
+
 ## 2026-12-02 — Sign-in survives the nightly restart
 
 - Signing in no longer fails after the nightly container restart. The web server kept sending API calls to the backend's old address, so every login got a 502 until it was reloaded. It now looks the backend up again every few seconds.

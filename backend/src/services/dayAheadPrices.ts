@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { startOfLocalDateUtc } from './energyAccounting.ts';
 import { parseDkkPerKwh } from './powerPolicy.ts';
 
 const SOURCE = 'https://api.energidataservice.dk/dataset/DayAheadPrices';
@@ -11,6 +12,31 @@ function localQueryTime(date: Date): string {
   const parts = LOCAL_DATE_TIME.formatToParts(date);
   const part = (type: string) => parts.find((value) => value.type === type)?.value;
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+}
+function localDate(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const part = (type: string) => parts.find((value) => value.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+function addCalendarDays(day: string, days: number): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
+}
+// Previous 24 hours (a noon backfill still covers that UTC day) through the end
+// of the next Copenhagen day, which is the published day-ahead horizon.
+export function dayAheadWindow(at: Date): { start: Date; end: Date } {
+  const start = new Date(at.getTime() - 24 * 3600_000);
+  const endOfTomorrow = startOfLocalDateUtc(addCalendarDays(localDate(at), 2));
+  const plusDay = new Date(at.getTime() + 24 * 3600_000);
+  return { start, end: endOfTomorrow > plusDay ? endOfTomorrow : plusDay };
+}
+export function publishedPriceHorizon(at: Date): { from: Date; through: Date } {
+  const day = localDate(at);
+  return { from: startOfLocalDateUtc(day), through: startOfLocalDateUtc(addCalendarDays(day, 2)) };
+}
+export function inDayAheadPublicationWindow(at: Date): boolean {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23' }).format(at));
+  return hour >= 12 && hour < 16;
 }
 export interface DayAheadRow { area: 'DK1' | 'DK2'; startUtc: Date; endUtc: Date; dkkPerKwh: string; sourceRevision: string }
 export class DayAheadError extends Error {
@@ -56,10 +82,8 @@ async function boundedJson(response: Response): Promise<unknown> {
 }
 export async function fetchDayAheadPrices(area: 'DK1' | 'DK2', at = new Date(), fetcher: typeof fetch = fetch): Promise<DayAheadRow[]> {
   if (!['DK1', 'DK2'].includes(area) || !Number.isFinite(at.getTime())) throw new DayAheadError('INVALID_REQUEST');
-  // Two UTC days bound each request. The data source may return future-published
-  // prices; absence before publication stays missing in the cache.
-  const start = new Date(at.getTime() - 24 * 3600_000);
-  const end = new Date(at.getTime() + 24 * 3600_000);
+  // The source may return future-published prices; hours it omits stay missing.
+  const { start, end } = dayAheadWindow(at);
   // EDS interprets API range parameters as Copenhagen local wall time and
   // rejects ISO strings with a UTC suffix. Record TimeUTC remains the instant
   // used for storage, so DST does not create duplicate interval identities.

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { gte } from 'drizzle-orm';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
 import { electricityContracts, electricitySpotPrices } from '../db/schema/index.ts';
-import type { DayAheadRow } from './dayAheadPrices.ts';
+import { dayAheadWindow, type DayAheadRow } from './dayAheadPrices.ts';
 
 const fixture = await createTestDatabase();
 process.env.DATABASE_URL = fixture.url;
@@ -12,15 +13,17 @@ test.after(async () => { await closeDb(); await fixture.drop(); });
 
 const QUARTER = 900_000;
 const HOUR = 3_600_000;
-// Fixture provider: quarter-hour prices for at +/- 24 h, like the real request window.
+// Fixture provider: the same window the live fetcher asks for, through the end of the next local day.
 const requested: Date[] = [];
 function fixtureFetcher(fail: (at: Date) => Error | null = () => null) {
   return async (area: 'DK1' | 'DK2', at: Date): Promise<DayAheadRow[]> => {
     requested.push(at);
     const error = fail(at);
     if (error) throw error;
-    const first = Math.ceil((at.getTime() - 24 * HOUR) / QUARTER) * QUARTER;
-    return Array.from({ length: 192 }, (_, index) => ({ area, startUtc: new Date(first + index * QUARTER), endUtc: new Date(first + (index + 1) * QUARTER),
+    const { start, end } = dayAheadWindow(at);
+    const first = Math.ceil(start.getTime() / QUARTER) * QUARTER;
+    const length = Math.max(0, Math.floor((end.getTime() - first) / QUARTER));
+    return Array.from({ length }, (_, index) => ({ area, startUtc: new Date(first + index * QUARTER), endUtc: new Date(first + (index + 1) * QUARTER),
       dkkPerKwh: '0.500000', sourceRevision: `fixture-${first + index * QUARTER}` }));
   };
 }
@@ -59,4 +62,21 @@ test('a provider rate limit stops the backfill and is honoured; prices are never
   assert.deepEqual(await syncPublishedSpotPrices(new Date(later.getTime() + 3 * HOUR), fixtureFetcher()), { imported: 0, backfilledDays: 0 }, 'six-hour gate');
   await syncPublishedSpotPrices(new Date(later.getTime() + 7 * HOUR), fixtureFetcher());
   assert(requested.length > 0, 'resumes after Retry-After and the gate');
+});
+
+test('a short published horizon is refreshed during the day-ahead publication window', async () => {
+  const at = new Date('2026-10-10T11:00:00Z');
+  requested.length = 0;
+  await syncPublishedSpotPrices(at, fixtureFetcher());
+  assert.ok(requested.length > 0);
+  const requiredEnd = dayAheadWindow(at).end;
+  await fixture.db.delete(electricitySpotPrices).where(gte(electricitySpotPrices.start_utc, new Date(requiredEnd.getTime() - 2 * HOUR)));
+  requested.length = 0;
+  const during = new Date(at.getTime() + HOUR);
+  const refreshed = await syncPublishedSpotPrices(during, fixtureFetcher());
+  assert.equal(requested[0]?.toISOString(), during.toISOString());
+  assert.ok(refreshed.imported > 0);
+  requested.length = 0;
+  assert.deepEqual(await syncPublishedSpotPrices(new Date(during.getTime() + 30 * 60_000), fixtureFetcher()), { imported: 0, backfilledDays: 0 });
+  assert.equal(requested.length, 0);
 });
