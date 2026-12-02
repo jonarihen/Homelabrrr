@@ -51,6 +51,13 @@ test('published price points keep segment boundaries and omit unpriced gaps', ()
   assert.equal(publishedPriceStatus(gapped, from, through, true), 'partial');
   assert.equal(publishedPriceStatus([], from, through, true), 'incomplete');
   assert.equal(publishedPriceStatus([], from, through, false), 'unavailable');
+  const spanning = buildPublishedPricePoints([
+    { startUtc: from, endUtc: through, dkkPerKwh: '2.000000', status: 'valid', area: 'DK2', source: 'fixed_contract' },
+  ], from, new Date('2026-10-08T10:20:00Z'), now);
+  assert.deepEqual(spanning.map((point) => [point.at, point.projected]), [
+    ['2026-10-08T10:00:00.000Z', false],
+    ['2026-10-08T10:05:00.000Z', true],
+  ]);
 });
 
 const { fundingProgress, parseMonthCount, parseHouseholdShareMode } = await import('./energyDashboard.ts');

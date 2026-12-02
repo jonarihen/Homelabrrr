@@ -88,8 +88,10 @@ export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endU
     if (end <= start || segment.status !== 'valid' || segment.dkkPerKwh == null) continue;
     const orePerKwh = Number(segment.dkkPerKwh) * 100;
     if (!Number.isFinite(orePerKwh)) continue;
-    points.push({ at: new Date(start).toISOString(), endAt: new Date(end).toISOString(), orePerKwh, projected: start >= now.getTime(),
-      area: segment.area ?? null, source: segment.source ?? null });
+    // Split at now so a rate that began earlier is not labeled entirely elapsed.
+    const bounds = now.getTime() > start && now.getTime() < end ? [start, now.getTime(), end] : [start, end];
+    for (let i = 0; i < bounds.length - 1; i++) points.push({ at: new Date(bounds[i]).toISOString(), endAt: new Date(bounds[i + 1]).toISOString(), orePerKwh,
+      projected: bounds[i] >= now.getTime(), area: segment.area ?? null, source: segment.source ?? null });
   }
   return points.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
