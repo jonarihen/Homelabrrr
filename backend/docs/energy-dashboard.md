@@ -16,6 +16,7 @@ Member reads:
 - `/months?count=1..24` — monthly history from finalized statements, latest allocations and integrated kWh only; open/unfinalized months are labeled, nothing is recalculated.
 - `/hosts` — stable `Server NN` aliases (ranked over all connections ever created, so retiring one machine does not rename another; administrators additionally get `name`, the Proxmox node name, on `/hosts` and `/preview`), watts, observed mode, age/staleness, and the resolver's baseline, selected mode and reason (same input as the worker).
 - `/preview` — the next 24 hours of combined schedule/price decisions per host from the shared resolver and price boundaries; periods beyond the published price horizon have `selectedMode: null` with the baseline still shown, plus `nextKnownChangeAt` and `priceKnownUntil`.
+- `/prices` — published unit price from the start of the current Copenhagen day through the end of the next one, on the same retail basis as the summary tile. Each point is a 15-minute quarter; `projected` marks quarters that have not started. Missing quarters are omitted, never zero. `knownThrough` is the end of the last priced quarter. No upstream fetch.
 
 Administrator routes (`requireAdmin`):
 

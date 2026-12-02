@@ -25,7 +25,15 @@ export function niceScale(max, count = 4) {
 // Round axis around the data, for a line whose changes would vanish on a
 // zero-based axis. Falls back to zero-based when the data comes near zero.
 export function niceRange(min, max, count = 4) {
-  if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || min < max * 0.3) return { min: 0, ...niceScale(max, count) };
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return { min: 0, ...niceScale(1, count) };
+  if (min < 0) {
+    const { step, decimals } = niceStep(Math.max(Math.max(max, 0) - min, 0.01) / count);
+    const low = Math.floor(min / step + 1e-9);
+    const high = Math.max(low + 1, Math.ceil(Math.max(max, 0) / step - 1e-9));
+    const value = (index) => Number((step * index).toFixed(decimals));
+    return { min: value(low), max: value(high), decimals, ticks: Array.from({ length: high - low + 1 }, (_, index) => value(low + index)) };
+  }
+  if (min <= 0 || min < max * 0.3) return { min: 0, ...niceScale(max, count) };
   const { step, decimals } = niceStep(Math.max(max - min, max * 0.05) / count);
   const low = Math.floor(min / step + 1e-9);
   const high = Math.max(low + 1, Math.ceil(max / step - 1e-9));
@@ -35,8 +43,8 @@ export function niceRange(min, max, count = 4) {
 
 // Ticks on local clock boundaries: every four hours for about a day, local
 // midnights for longer spans. Thinned evenly when there is no room.
-export function timeTicks(start, end, maxTicks = 8) {
-  const daily = end - start > 36 * HOUR_MS;
+export function timeTicks(start, end, maxTicks = 8, hourly = false) {
+  const daily = !hourly && end - start > 36 * HOUR_MS;
   const all = [];
   for (let at = Math.ceil(start / HOUR_MS) * HOUR_MS; at <= end; at += HOUR_MS) {
     const hour = Number(HOUR.format(at));
@@ -54,7 +62,7 @@ export function binLabel(from, to) {
 // the data instead of starting at zero). Points more than 1.5 bins apart are
 // not connected, so missing coverage stays a visible gap. Null when there is
 // no trend to draw (fewer than two valid points).
-export function buildTimeChart(points, field, from, through, binSeconds, { width = 640, height = 220, margin = { top: 12, right: 12, bottom: 26, left: 46 }, zero = true } = {}) {
+export function buildTimeChart(points, field, from, through, binSeconds, { width = 640, height = 220, margin = { top: 12, right: 12, bottom: 26, left: 46 }, zero = true, hourly = false } = {}) {
   const start = Date.parse(from);
   const end = Date.parse(through);
   const bin = binSeconds * 1000;
@@ -79,7 +87,7 @@ export function buildTimeChart(points, field, from, through, binSeconds, { width
     segments: groups.filter((group) => group.length > 1).map((group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.x.toFixed(1)},${mark.y.toFixed(1)}`).join(' ')),
     singles: groups.filter((group) => group.length === 1).map((group) => group[0]),
     yTicks: scale.ticks.map((value) => ({ value, y: y(value), label: new Intl.NumberFormat('da-DK', { minimumFractionDigits: scale.decimals, maximumFractionDigits: scale.decimals }).format(value) })),
-    xTicks: timeTicks(start, end, Math.floor((plot.right - plot.left) / 72)).map((tick) => ({ ...tick, x: x(tick.at) })),
+    xTicks: timeTicks(start, end, Math.floor((plot.right - plot.left) / 72), hourly).map((tick) => ({ ...tick, x: x(tick.at) })),
     x };
 }
 

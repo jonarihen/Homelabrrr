@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAdmin, requireAuth, requireInteractiveSession, requireRecentReauthentication } from '../middleware/auth.ts';
 import {
-  adminBudgetRecords, energyHistory, energyHosts, energyMonths, energyPreview, energySummary, householdShareMode,
+  adminBudgetRecords, energyHistory, energyHosts, energyMonths, energyPreview, energyPrices, energySummary, householdShareMode,
   parseEnergyMonth, parseHistoryRange, parseHouseholdShareMode, parseMonthCount, setHouseholdShareMode,
   type HouseholdShareMode,
 } from '../services/energyDashboard.ts';
@@ -51,6 +51,9 @@ router.get('/hosts', async (req, res) => {
 router.get('/preview', async (req, res) => {
   try { res.json(await energyPreview(new Date(), { names: Boolean(req.session?.isAdmin) })); }
   catch (err) { res.status(500).json({ error: sanitizeError(err) }); }
+});
+router.get('/prices', async (_req, res) => {
+  try { res.json(await energyPrices()); } catch (err) { res.status(500).json({ error: sanitizeError(err) }); }
 });
 
 // Administrator view. Reads stored state only; the one setting it changes is

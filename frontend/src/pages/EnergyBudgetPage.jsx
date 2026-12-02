@@ -74,6 +74,29 @@ function HostCard({ host, preview, v }) {
   </div>;
 }
 
+function PriceCurve({ series, pending, failed }) {
+  if (pending) return <Skel className="mt-4 block h-40 w-full" />;
+  if (failed || !series) return null;
+  const points = (series.points || []).filter((point) => Number.isFinite(point.orePerKwh)).map((point) => ({ ...point, krPerKwh: point.orePerKwh / 100 }));
+  const ahead = series.source === 'fixed_contract' ? 'Agreed rate, still ahead' : 'Published day-ahead, still ahead';
+  const note = series.source === 'fixed_contract'
+    ? 'Fixed contract rate through tomorrow. This is not a spot projection.'
+    : 'Published day-ahead prices. Hours after the last published quarter are left blank and are not estimated.';
+  return <div>
+    <p className={eyebrow}>Published price / kr. per kWh{series.area ? ` · ${series.area}` : ''}</p>
+    <TimeSeriesChart points={points} field="krPerKwh" from={series.from} through={series.through} binSeconds={900} hourly color="#fb923c"
+      empty={series.status === 'unavailable' ? 'No electricity contract is configured.' : 'No published price curve yet.'}
+      label="Published electricity price, including hours already published ahead"
+      formatValue={(value) => `${quantity(value, 3)} kr./kWh`}
+      detail={(point) => (point.projected ? ahead : 'Already elapsed')}
+      guide={series.now ? { at: series.now, label: 'Now' } : null} />
+    <p className="mt-2 text-xs text-gray-500">{note}{series.knownThrough ? ` Published through ${localTime(series.knownThrough)}.` : ''}</p>
+    {points.length > 0 && <details className="mt-3 text-sm"><summary className={`cursor-pointer text-orange-300 ${focus}`}>Price quarters</summary>
+      <div className="mt-2 max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-gray-400"><th className="py-2 font-normal">Time</th><th className="font-normal">kr./kWh</th><th className="font-normal">When</th></tr></thead>
+        <tbody>{points.map((point) => <tr key={point.at} className="border-t border-gray-800"><td className="py-2">{localTime(point.at)}</td><td className="tabular-nums">{quantity(point.krPerKwh, 3)}</td><td>{point.projected ? 'Ahead' : 'Elapsed'}</td></tr>)}</tbody></table></div></details>}
+  </div>;
+}
+
 function PreviewTable({ preview }) {
   if (!preview?.segments?.length) return null;
   return <details className="text-sm"><summary className={`cursor-pointer text-orange-300 ${focus}`}>{preview.name || preview.alias}: next 24 hours</summary>
@@ -93,10 +116,11 @@ export default function EnergyBudgetPage() {
   const [hosts, setHosts] = useState(null);
   const [history, setHistory] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [prices, setPrices] = useState(null);
   const [months, setMonths] = useState(null);
   const [errors, setErrors] = useState({});
   // Per-fetch "first load / parameter changed" flag; background refreshes are silent.
-  const [pending, setPending] = useState({ summary: true, hosts: true, history: true, preview: true, months: true });
+  const [pending, setPending] = useState({ summary: true, hosts: true, history: true, preview: true, months: true, prices: true });
   const latest = useRef({});
   const inflight = useRef({});
 
@@ -123,6 +147,7 @@ export default function EnergyBudgetPage() {
   const loadHosts = useCallback((silent) => load('hosts', () => api.get('/energy/hosts'), setHosts, 'Server status is unavailable.', silent), [load]);
   const loadHistory = useCallback((silent) => load('history', () => api.get('/energy/history', { params: { range } }), setHistory, 'Power history is unavailable.', silent), [load, range]);
   const loadPreview = useCallback((silent) => load('preview', () => api.get('/energy/preview'), setPreview, 'Mode preview is unavailable.', silent), [load]);
+  const loadPrices = useCallback((silent) => load('prices', () => api.get('/energy/prices'), setPrices, 'Price curve is unavailable.', silent), [load]);
   const loadMonths = useCallback(() => load('months', () => api.get('/energy/months', { params: { count: 12 } }), setMonths, 'Monthly history is unavailable.'), [load]);
   // Flag the new selection pending in the same render, so old figures never show under it.
   const selectMonth = (next) => { if (next === month) return; setPending((old) => ({ ...old, summary: true })); setMonth(next); };
@@ -132,6 +157,7 @@ export default function EnergyBudgetPage() {
   useEffect(() => { void loadHistory(); }, [loadHistory]);
   useEffect(() => { void loadMonths(); }, [loadMonths]);
   useEffect(() => { void loadPreview(); const timer = setInterval(() => { void loadPreview('poll'); }, 15 * 60_000); return () => clearInterval(timer); }, [loadPreview]);
+  useEffect(() => { void loadPrices(); const timer = setInterval(() => { void loadPrices('poll'); }, 15 * 60_000); return () => clearInterval(timer); }, [loadPrices]);
   useEffect(() => { const timer = setInterval(() => { void loadSummary('poll'); void loadHosts('poll'); void loadHistory('poll'); }, 60_000); return () => clearInterval(timer); }, [loadSummary, loadHosts, loadHistory]);
 
   // Data only counts once its fetch has finished; before that (or for another month/range) it is hidden.
@@ -174,7 +200,9 @@ export default function EnergyBudgetPage() {
       <Tile label="Lab energy this month" value={v('summary', telemetry?.kwh == null ? 'Unknown' : `${quantity(telemetry.kwh, 2)} kWh`, tileSkel)} status={telemetry?.energyStatus} detail={v('summary', telemetry?.coveragePercent == null ? 'Coverage unknown' : `${quantity(telemetry.coveragePercent, 0)}% of server time monitored${telemetry.retiredHostsInPeriod ? ` · includes ${telemetry.retiredHostsInPeriod} retired server(s)` : ''}`, detailSkel)} />
       <Tile label="Electricity unit price" value={v('summary', price?.orePerKwh == null ? 'Unknown' : `${quantity(price.orePerKwh / 100, 3)} kr./kWh`, tileSkel)} status={price?.status} detail={v('summary', price?.basis ? `${basisLabel(price.basis)} · ${price.validUntil ? `valid until ${localTime(price.validUntil)}` : 'validity unavailable'}` : 'Price basis not configured', detailSkel)} />
       <Tile label="Lab electricity cost" value={v('summary', dkk(cost?.actualOre), tileSkel)} status={cost?.status && costStatusLabel(cost.status)} detail={v('summary', cost?.statementRevision ? `Finalized statement, revision ${cost.statementRevision}` : estimate.total == null ? 'Month estimate unavailable' : `Estimated month total: ${estimate.total}`, detailSkel)} />
-    </div><p className="text-xs text-gray-500">Watts are instantaneous input power. kWh is energy integrated over monitored time. A unit price (kr./kWh) is not the servers’ running cost per hour. Missing coverage or price components make the cost partial, never zero.</p></Section>
+    </div>
+      <PriceCurve series={prices} pending={pending.prices} failed={Boolean(errors.prices)} />
+      <p className="text-xs text-gray-500">Watts are instantaneous input power. kWh is energy integrated over monitored time. A unit price (kr./kWh) is not the servers’ running cost per hour. Missing coverage or price components make the cost partial, never zero.</p></Section>
 
     <Section number="02" id="energy-cost" title="Cost breakdown" busy={pending.summary}><div className="grid gap-4 lg:grid-cols-2">
       <div className={panel}>

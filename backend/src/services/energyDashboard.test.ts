@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // The dashboard imports DB-backed funding services; these pure helpers do not
 // connect, but client initialization still requires a configured URL.
 process.env.DATABASE_URL ||= 'postgres://postgres:postgres@127.0.0.1:5432/unused';
-const { parseEnergyMonth, parseHistoryRange, safeHosts } = await import('./energyDashboard.ts');
+const { parseEnergyMonth, parseHistoryRange, safeHosts, buildPublishedPricePoints, publishedPriceStatus } = await import('./energyDashboard.ts');
 
 test('Copenhagen month follows local clock at UTC day boundaries', () => {
   assert.equal(parseEnergyMonth(undefined, new Date('2026-10-31T23:30:00Z')), '2026-11');
@@ -26,6 +26,27 @@ test('member host DTO allows only safe aliases and observations', () => {
   assert.equal(JSON.stringify(host).includes('secret'), false);
   assert.equal(JSON.stringify(host).includes('private'), false);
   assert.equal(JSON.stringify(host).includes('admin'), false);
+});
+
+test('published price points keep gaps empty and mark future quarters projected', () => {
+  const from = new Date('2026-10-08T00:00:00Z');
+  const through = new Date('2026-10-08T01:00:00Z');
+  const now = new Date('2026-10-08T00:30:00Z');
+  const segments = [
+    { startUtc: from, endUtc: new Date('2026-10-08T00:15:00Z'), dkkPerKwh: '1.500000', status: 'valid' },
+    { startUtc: new Date('2026-10-08T00:15:00Z'), endUtc: new Date('2026-10-08T00:30:00Z'), dkkPerKwh: null, status: 'incomplete' },
+    { startUtc: new Date('2026-10-08T00:30:00Z'), endUtc: through, dkkPerKwh: '0.250000', status: 'valid' },
+  ];
+  const points = buildPublishedPricePoints(segments, from, through, now);
+  assert.deepEqual(points.map((point) => point.at), ['2026-10-08T00:00:00.000Z', '2026-10-08T00:30:00.000Z', '2026-10-08T00:45:00.000Z']);
+  assert.equal(points[0].projected, false);
+  assert.equal(points[1].projected, true);
+  assert.equal(points[0].orePerKwh, 150);
+  assert.equal(points.some((point) => point.orePerKwh === 0), false);
+  assert.equal(publishedPriceStatus(points.length, from, through, true), 'partial');
+  assert.equal(publishedPriceStatus(4, from, through, true), 'published');
+  assert.equal(publishedPriceStatus(0, from, through, true), 'incomplete');
+  assert.equal(publishedPriceStatus(0, from, through, false), 'unavailable');
 });
 
 const { fundingProgress, parseMonthCount, parseHouseholdShareMode } = await import('./energyDashboard.ts');

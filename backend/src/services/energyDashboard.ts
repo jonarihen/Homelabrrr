@@ -2,7 +2,7 @@ import { and, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { electricityBills, electricityContracts, electricityCostStatements, paypalMonthAllocations } from '../db/schema/index.ts';
 import { HARDWARE_POLL_INTERVAL_MS } from './hardwareTelemetry.ts';
-import { getApplicablePrice } from './electricityPricing.ts';
+import { getApplicablePrice, loadPricingInputs, resolvePriceSegments } from './electricityPricing.ts';
 import { latestFinalizedStatement, previewMonthlyElectricity } from './monthlyElectricity.ts';
 import { monthlyEnergyFunding } from './energyFunding.ts';
 import { allocateMonth } from './paypalAllocation.ts';
@@ -66,6 +66,39 @@ export function parseMonthCount(value: unknown): number {
 export function parseHouseholdShareMode(value: unknown): HouseholdShareMode {
   if (value === 'off' || value === 'invoiced' || value === 'paid') return value;
   throw new Error('INVALID_SHARE_MODE');
+}
+
+const QUARTER_MS = 15 * 60_000;
+
+function copenhagenDate(now: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+function addCalendarDays(day: string, days: number): string {
+  const [year, month, date] = day.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, date + days)).toISOString().slice(0, 10);
+}
+export function publishedPriceWindow(now: Date): { from: Date; through: Date } {
+  const day = copenhagenDate(now);
+  return { from: startOfLocalDateUtc(day), through: startOfLocalDateUtc(addCalendarDays(day, 2)) };
+}
+export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endUtc: Date; dkkPerKwh: string | null; status: string }>, from: Date, through: Date, now: Date) {
+  const points: Array<{ at: string; orePerKwh: number; projected: boolean }> = [];
+  if (!(from instanceof Date) || !(through instanceof Date) || !(now instanceof Date) || through <= from) return points;
+  const start = Math.ceil(from.getTime() / QUARTER_MS) * QUARTER_MS;
+  for (let at = start; at < through.getTime(); at += QUARTER_MS) {
+    const segment = segments.find((item) => item.startUtc.getTime() <= at && at < item.endUtc.getTime());
+    if (!segment || segment.status !== 'valid' || segment.dkkPerKwh == null) continue;
+    const orePerKwh = Number(segment.dkkPerKwh) * 100;
+    if (!Number.isFinite(orePerKwh)) continue;
+    points.push({ at: new Date(at).toISOString(), orePerKwh, projected: at >= now.getTime() });
+  }
+  return points;
+}
+export function publishedPriceStatus(covered: number, from: Date, through: Date, hasContract: boolean): 'unavailable' | 'incomplete' | 'partial' | 'published' {
+  if (!hasContract) return 'unavailable';
+  const expected = Math.round((through.getTime() - from.getTime()) / QUARTER_MS);
+  if (!Number.isFinite(expected) || expected <= 0 || covered <= 0) return 'incomplete';
+  return covered >= expected ? 'published' : 'partial';
 }
 
 /** Household-total sharing defaults OFF: a missing or unknown value is off. */
@@ -586,4 +619,29 @@ export async function adminBudgetRecords(fromMonth: string, toMonth: string) {
     .orderBy(paypalMonthAllocations.month, paypalMonthAllocations.revision).limit(2001);
   if (statements.length > 2000 || allocations.length > 2000) throw new Error('EXPORT_TOO_LARGE');
   return { statements, allocations };
+}
+
+export async function energyPrices(now = new Date()) {
+  const { from, through } = publishedPriceWindow(now);
+  const empty = (status: 'unavailable' | 'incomplete') => ({
+    from, through, now, timeZone: 'Europe/Copenhagen', status, basis: null, area: null, source: null, knownThrough: null, points: [],
+  });
+  const contracts = await db.select().from(electricityContracts).where(and(eq(electricityContracts.active, true), lt(electricityContracts.valid_from, through),
+    sql`(${electricityContracts.valid_to} IS NULL OR ${electricityContracts.valid_to} > ${from})`))
+    .orderBy(electricityContracts.valid_from, electricityContracts.id);
+  if (!contracts.length) return empty('unavailable');
+  const inputs = await loadPricingInputs(db, contracts, from, through);
+  const segments = resolvePriceSegments(inputs, from, through);
+  const points = buildPublishedPricePoints(segments, from, through, now);
+  const current = contracts.find((row) => row.valid_from <= now && (row.valid_to == null || row.valid_to > now)) || contracts[contracts.length - 1];
+  const knownThrough = points.length ? new Date(Date.parse(points[points.length - 1].at) + QUARTER_MS) : null;
+  return {
+    from, through, now, timeZone: 'Europe/Copenhagen',
+    status: publishedPriceStatus(points.length, from, through, true),
+    basis: 'variable_retail_including_vat',
+    area: current.area,
+    source: contracts.some((row) => row.kind === 'spot') ? 'day_ahead' : 'fixed_contract',
+    knownThrough,
+    points,
+  };
 }

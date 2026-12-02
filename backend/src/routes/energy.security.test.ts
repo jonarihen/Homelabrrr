@@ -61,7 +61,7 @@ async function login(sid: string, data: Record<string, unknown>) {
   return `connect.sid=${encodeURIComponent(`s:${signature.sign(sid, SECRET)}`)}`;
 }
 const ORIGIN = { Origin: 'https://portal.example' };
-const MEMBER_READS = ['/api/energy/summary', '/api/energy/summary.csv', '/api/energy/history?range=7d', '/api/energy/months', '/api/energy/hosts', '/api/energy/preview'];
+const MEMBER_READS = ['/api/energy/summary', '/api/energy/summary.csv', '/api/energy/history?range=7d', '/api/energy/months', '/api/energy/hosts', '/api/energy/preview', '/api/energy/prices'];
 const ADMIN_READS = ['/api/energy/admin/overview', '/api/energy/admin/export.csv'];
 let member = ''; let admin = ''; let staleAdmin = ''; let enrollment = ''; let deleted = ''; let revoked = '';
 

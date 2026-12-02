@@ -1,7 +1,7 @@
 import { and, eq, lte, gt, desc, lt, inArray, sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import { electricityContracts, electricityTariffs, electricitySpotPrices, electricityExtraLoads, hardwareEnergyIntervals } from '../db/schema/index.ts';
-import { fetchDayAheadPrices, type DayAheadRow } from './dayAheadPrices.ts';
+import { dayAheadWindow, fetchDayAheadPrices, inDayAheadPublicationWindow, type DayAheadRow } from './dayAheadPrices.ts';
 import { resolveApplicablePrice, type ApplicablePrice, type ContractPriceInput, type TariffPriceInput } from './electricityPriceMath.ts';
 import { calculateIntervalCost } from './costMath.ts';
 import type { PriceBasis } from './powerPolicy.ts';
@@ -69,12 +69,31 @@ export async function missingSpotDays(area: string, now: Date, earliest: Date): 
 }
 
 // The scheduler may call this every hour. A six-hour gate prevents repeated
-// unchanged fetches; 429 Retry-After is respected. Cached valid intervals remain
-// usable through provider outages, and a bounded number of recent outage gaps
-// are re-fetched per run. Only this function contacts Energi Data Service.
+// unchanged fetches; between 12:00 and 16:00 Copenhagen an incomplete horizon
+// (tomorrow not cached yet) may refresh hourly, after the ~13:00 publication.
+// 429 Retry-After is respected. Cached valid intervals remain usable through
+// provider outages, and a bounded number of recent outage gaps are re-fetched
+// per run. Only this function contacts Energi Data Service.
+async function publishedHorizonShort(now: Date): Promise<boolean> {
+  const requiredEnd = dayAheadWindow(now).end;
+  const contracts = await db.select({ area: electricityContracts.area }).from(electricityContracts)
+    .where(and(eq(electricityContracts.active, true), eq(electricityContracts.kind, 'spot')));
+  const areas = [...new Set(contracts.map((row) => row.area))].filter((area): area is 'DK1' | 'DK2' => area === 'DK1' || area === 'DK2');
+  if (!areas.length) return false;
+  for (const area of areas) {
+    const result = await db.execute(sql`SELECT max(${electricitySpotPrices.end_utc}) AS end FROM ${electricitySpotPrices} WHERE ${electricitySpotPrices.area} = ${area}`);
+    const end = (result.rows[0] as { end: Date | string | null } | undefined)?.end;
+    if (!end || new Date(end).getTime() < requiredEnd.getTime()) return true;
+  }
+  return false;
+}
 export async function syncPublishedSpotPrices(now = new Date(), fetcher = fetchDayAheadPrices): Promise<{ imported: number; backfilledDays: number }> {
   if (spotRefresh) return spotRefresh;
-  if (now.getTime() < Math.max(lastAttempt + 6 * 3600_000, retryAfter)) return { imported: 0, backfilledDays: 0 };
+  if (now.getTime() < retryAfter) return { imported: 0, backfilledDays: 0 };
+  if (now.getTime() < lastAttempt + 6 * 3600_000) {
+    const hourly = now.getTime() < lastAttempt + 3600_000;
+    if (hourly || !inDayAheadPublicationWindow(now) || !await publishedHorizonShort(now)) return { imported: 0, backfilledDays: 0 };
+  }
   const work = startBackgroundWork(async () => {
     const contracts = await db.select({ area: electricityContracts.area, valid_from: electricityContracts.valid_from }).from(electricityContracts)
       .where(and(eq(electricityContracts.active, true), eq(electricityContracts.kind, 'spot')));
@@ -101,7 +120,7 @@ export async function syncPublishedSpotPrices(now = new Date(), fetcher = fetchD
         if (fetches >= SPOT_BACKFILL_FETCHES_PER_RUN) break;
         fetches++;
         try {
-          // One request (noon +/- 24 h) covers the whole UTC day.
+          // One request around noon still covers that whole UTC day.
           const added = await storeSpotRows(await fetcher(area, new Date(day.getTime() + 12 * 3600_000)), now);
           imported += added;
           if (added) backfilledDays++;

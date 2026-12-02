@@ -27,8 +27,10 @@ function summary(overrides = {}) {
 }
 const emptyHistory = { from: '2026-10-07T12:00:00Z', through: '2026-10-08T12:00:00Z', points: [], energy: { points: [], binSeconds: 3600 }, modeChanges: [] };
 
+const emptyPrices = { from: '2026-10-08T00:00:00Z', through: '2026-10-10T00:00:00Z', now: '2026-10-08T12:00:00Z', timeZone: 'Europe/Copenhagen', status: 'unavailable', basis: null, area: null, source: null, knownThrough: null, points: [] };
+
 async function mockEnergy(page, { values = summary(), hosts = { status: 'available', hosts: [] }, history = emptyHistory,
-  preview = { hosts: [] }, months = { months: [] }, user = member, overview = null } = {}) {
+  preview = { hosts: [] }, months = { months: [] }, prices = emptyPrices, user = member, overview = null } = {}) {
   const writes = [];
   page.on('request', (request) => { if (request.url().includes('/api/') && request.method() !== 'GET') writes.push(`${request.method()} ${new URL(request.url()).pathname}`); });
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user }));
@@ -37,6 +39,7 @@ async function mockEnergy(page, { values = summary(), hosts = { status: 'availab
   await page.route('**/api/energy/hosts', (route) => route.fulfill({ json: hosts }));
   await page.route('**/api/energy/history**', (route) => route.fulfill({ json: history }));
   await page.route('**/api/energy/preview', (route) => route.fulfill({ json: preview }));
+  await page.route('**/api/energy/prices', (route) => route.fulfill({ json: prices }));
   await page.route('**/api/energy/months**', (route) => route.fulfill({ json: months }));
   if (overview) await page.route('**/api/energy/admin/overview', (route) => route.fulfill({ json: overview }));
   return writes;
@@ -133,6 +136,27 @@ test('history range selection asks only for the bounded seven-day series', async
   await page.getByRole('button', { name: '7d' }).click();
   await expect.poll(() => ranges.includes('7d')).toBe(true);
   await expect(page.getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the price curve shows published hours ahead and does not invent a zero', async ({ page }) => {
+  await mockEnergy(page, { prices: {
+    from: '2026-10-08T10:00:00Z', through: '2026-10-09T22:00:00Z', now: '2026-10-08T12:00:00Z', timeZone: 'Europe/Copenhagen',
+    status: 'partial', basis: 'variable_retail_including_vat', area: 'DK2', source: 'day_ahead', knownThrough: '2026-10-08T13:00:00Z',
+    points: [
+      { at: '2026-10-08T11:30:00Z', orePerKwh: 200, projected: false },
+      { at: '2026-10-08T11:45:00Z', orePerKwh: 180, projected: false },
+      { at: '2026-10-08T12:00:00Z', orePerKwh: 90, projected: true },
+      { at: '2026-10-08T12:15:00Z', orePerKwh: 90, projected: true },
+      { at: '2026-10-08T12:30:00Z', orePerKwh: 40, projected: true },
+    ],
+  } });
+  await page.goto('/energy');
+  await expect(page.getByRole('img', { name: /published electricity price/i })).toBeVisible();
+  await expect(page.getByText('Hours after the last published quarter are left blank and are not estimated.')).toBeVisible();
+  await page.getByText('Price quarters').click();
+  await expect(page.getByRole('cell', { name: 'Ahead' }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: '0,9' })).toHaveCount(2);
+  await expect(page.getByRole('cell', { name: '0,4' })).toHaveCount(1);
 });
 
 test('keyboard navigation reaches month controls and monthly history; no horizontal scroll on a phone', async ({ page }) => {

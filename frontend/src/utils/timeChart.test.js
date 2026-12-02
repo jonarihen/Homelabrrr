@@ -15,6 +15,13 @@ test('the value axis ends on a round number that covers the data', () => {
   assert.equal(niceScale(NaN).max, 1);
 });
 
+test('a negative price stays on the axis instead of being drawn as zero', () => {
+  const range = niceRange(-0.4, 1.2);
+  assert.ok(range.min < 0);
+  assert.ok(range.max >= 1.2);
+  assert.ok(range.ticks.includes(0));
+});
+
 test('a line axis fits the data unless the data comes near zero', () => {
   assert.deepEqual(niceRange(381, 458), { min: 380, max: 460, decimals: 0, ticks: [380, 400, 420, 440, 460] });
   assert.deepEqual(niceRange(412, 412), { min: 410, max: 420, decimals: 0, ticks: [410, 420] }, 'a flat series still gets a readable band');

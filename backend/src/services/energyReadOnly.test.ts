@@ -59,6 +59,12 @@ test('every Energy & Budget read succeeds on a read-only connection without upst
   assert.equal(preview.hosts[0].status, 'available');
   const history = await dashboard.energyHistory('7d', now);
   assert.ok(history.points.length >= 1);
+  const prices = await dashboard.energyPrices(now);
+  assert.equal(prices.status, 'published');
+  assert.equal(prices.source, 'fixed_contract');
+  assert.ok(prices.points.some((point) => point.projected));
+  assert.equal(prices.points[0].orePerKwh, 200);
+  assert.equal(JSON.stringify(prices).includes('fixture'), false);
   const months = await dashboard.energyMonths(3, now);
   assert.ok(months.months.every((month) => month.fundingStatus !== 'error'));
   const overview = await energyAdminOverview(now);

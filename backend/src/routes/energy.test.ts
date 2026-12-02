@@ -39,7 +39,7 @@ test('private energy routes reject anonymous and machine-token reads', async () 
 });
 
 test('member responses are no-store aggregates without management identifiers', async () => {
-  for (const path of ['/summary?month=2026-10', '/history?range=24h', '/hosts']) {
+  for (const path of ['/summary?month=2026-10', '/history?range=24h', '/hosts', '/prices']) {
     const response = await request(app).get(path).set('x-test-session', 'member');
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assert.match(response.headers['cache-control'], /private, no-store/);
