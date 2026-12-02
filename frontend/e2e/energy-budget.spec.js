@@ -152,8 +152,8 @@ test('the price curve shows published hours ahead and does not invent a zero', a
   } });
   await page.goto('/energy');
   await expect(page.getByRole('img', { name: /published electricity price/i })).toBeVisible();
-  await expect(page.getByText('Hours after the last published quarter are left blank and are not estimated.')).toBeVisible();
-  await page.getByText('Price quarters').click();
+  await expect(page.getByText('Hours after the last published interval are left blank and are not estimated.')).toBeVisible();
+  await page.getByText('Price intervals').click();
   await expect(page.getByRole('cell', { name: 'Ahead' }).first()).toBeVisible();
   await expect(page.getByRole('cell', { name: '0,9' })).toHaveCount(2);
   await expect(page.getByRole('cell', { name: '0,4' })).toHaveCount(1);

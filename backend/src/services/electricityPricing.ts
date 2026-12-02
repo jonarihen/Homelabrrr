@@ -90,11 +90,12 @@ async function publishedHorizonShort(now: Date): Promise<boolean> {
 export async function syncPublishedSpotPrices(now = new Date(), fetcher = fetchDayAheadPrices): Promise<{ imported: number; backfilledDays: number }> {
   if (spotRefresh) return spotRefresh;
   if (now.getTime() < retryAfter) return { imported: 0, backfilledDays: 0 };
-  if (now.getTime() < lastAttempt + 6 * 3600_000) {
-    const hourly = now.getTime() < lastAttempt + 3600_000;
-    if (hourly || !inDayAheadPublicationWindow(now) || !await publishedHorizonShort(now)) return { imported: 0, backfilledDays: 0 };
-  }
+  const withinSixHours = now.getTime() < lastAttempt + 6 * 3600_000;
+  if (withinSixHours && (now.getTime() < lastAttempt + 3600_000 || !inDayAheadPublicationWindow(now))) return { imported: 0, backfilledDays: 0 };
+  // Reserve the refresh before any await so a concurrent scheduler tick and
+  // manual sync share one job instead of both passing the null check.
   const work = startBackgroundWork(async () => {
+    if (withinSixHours && !await publishedHorizonShort(now)) return { imported: 0, backfilledDays: 0 };
     const contracts = await db.select({ area: electricityContracts.area, valid_from: electricityContracts.valid_from }).from(electricityContracts)
       .where(and(eq(electricityContracts.active, true), eq(electricityContracts.kind, 'spot')));
     const areas = [...new Set(contracts.map((row) => row.area))].filter((area): area is 'DK1' | 'DK2' => area === 'DK1' || area === 'DK2');

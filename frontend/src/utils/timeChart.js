@@ -75,12 +75,18 @@ export function buildTimeChart(points, field, from, through, binSeconds, { width
   const scale = zero ? { min: 0, ...niceScale(Math.max(...values)) } : niceRange(Math.min(...values), Math.max(...values));
   const x = (at) => plot.left + Math.max(0, Math.min(1, (at - start) / (end - start))) * (plot.right - plot.left);
   const y = (value) => plot.bottom - (Math.max(scale.min, value) - scale.min) / (scale.max - scale.min) * (plot.bottom - plot.top);
-  const marks = valid.map((item, index) => ({ index, at: item.at, to: item.at + bin, value: item.value, point: item.point,
-    left: x(item.at), right: x(item.at + bin), x: x(item.at + bin / 2), y: y(item.value) }));
+  const marks = valid.map((item, index) => {
+    const end = Date.parse(item.point?.endAt);
+    const to = Number.isFinite(end) && end > item.at ? end : item.at + bin;
+    return { index, at: item.at, to, value: item.value, point: item.point,
+      left: x(item.at), right: x(to), x: x(item.at + (to - item.at) / 2), y: y(item.value) };
+  });
   const groups = [];
   for (const mark of marks) {
     const current = groups[groups.length - 1];
-    if (current && mark.at - current[current.length - 1].at <= bin * 1.5) current.push(mark);
+    const previous = current?.[current.length - 1];
+    const contiguous = previous && (previous.point?.endAt ? mark.at <= previous.to + 1 : mark.at - previous.at <= bin * 1.5);
+    if (contiguous) current.push(mark);
     else groups.push([mark]);
   }
   return { plot, marks, min: scale.min, max: scale.max,

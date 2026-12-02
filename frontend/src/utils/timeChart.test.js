@@ -57,6 +57,18 @@ test('marks sit at the middle of their interval and gaps are not bridged', () =>
   assert.equal(chart.marks[2].point, points[2], 'the source point travels with its mark for the readout');
 });
 
+test('an explicit interval end is not stretched, and a gap inside it is not bridged', () => {
+  const points = [
+    { at: at(0), endAt: at(0.25), watts: 200 },
+    { at: at(0.25), endAt: at(0.5), watts: 400 },
+    { at: at(2), endAt: at(2.25), watts: 300 },
+  ];
+  const chart = buildTimeChart(points, 'watts', FROM, THROUGH, 3600, { width: 520, height: 220, margin: { top: 10, right: 20, bottom: 30, left: 20 } });
+  assert.equal(chart.marks[0].to - chart.marks[0].at, 0.25 * 3_600_000);
+  assert.equal(chart.segments.length, 1);
+  assert.equal(chart.singles.length, 1);
+});
+
 test('no chart is built without a trend or a valid range', () => {
   assert.equal(buildTimeChart([{ at: at(0), watts: 1 }], 'watts', FROM, THROUGH, 3600), null);
   assert.equal(buildTimeChart([], 'watts', FROM, THROUGH, 3600), null);

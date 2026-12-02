@@ -68,8 +68,6 @@ export function parseHouseholdShareMode(value: unknown): HouseholdShareMode {
   throw new Error('INVALID_SHARE_MODE');
 }
 
-const QUARTER_MS = 15 * 60_000;
-
 function copenhagenDate(now: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
@@ -81,24 +79,27 @@ export function publishedPriceWindow(now: Date): { from: Date; through: Date } {
   const day = copenhagenDate(now);
   return { from: startOfLocalDateUtc(day), through: startOfLocalDateUtc(addCalendarDays(day, 2)) };
 }
-export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endUtc: Date; dkkPerKwh: string | null; status: string }>, from: Date, through: Date, now: Date) {
-  const points: Array<{ at: string; orePerKwh: number; projected: boolean }> = [];
+export function buildPublishedPricePoints(segments: Array<{ startUtc: Date; endUtc: Date; dkkPerKwh: string | null; status: string; area?: string | null; source?: string | null }>, from: Date, through: Date, now: Date) {
+  const points: Array<{ at: string; endAt: string; orePerKwh: number; projected: boolean; area: string | null; source: string | null }> = [];
   if (!(from instanceof Date) || !(through instanceof Date) || !(now instanceof Date) || through <= from) return points;
-  const start = Math.ceil(from.getTime() / QUARTER_MS) * QUARTER_MS;
-  for (let at = start; at < through.getTime(); at += QUARTER_MS) {
-    const segment = segments.find((item) => item.startUtc.getTime() <= at && at < item.endUtc.getTime());
-    if (!segment || segment.status !== 'valid' || segment.dkkPerKwh == null) continue;
+  for (const segment of segments) {
+    const start = Math.max(segment.startUtc.getTime(), from.getTime());
+    const end = Math.min(segment.endUtc.getTime(), through.getTime());
+    if (end <= start || segment.status !== 'valid' || segment.dkkPerKwh == null) continue;
     const orePerKwh = Number(segment.dkkPerKwh) * 100;
     if (!Number.isFinite(orePerKwh)) continue;
-    points.push({ at: new Date(at).toISOString(), orePerKwh, projected: at >= now.getTime() });
+    points.push({ at: new Date(start).toISOString(), endAt: new Date(end).toISOString(), orePerKwh, projected: start >= now.getTime(),
+      area: segment.area ?? null, source: segment.source ?? null });
   }
-  return points;
+  return points.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
-export function publishedPriceStatus(covered: number, from: Date, through: Date, hasContract: boolean): 'unavailable' | 'incomplete' | 'partial' | 'published' {
+export function publishedPriceStatus(points: Array<{ at: string; endAt: string }>, from: Date, through: Date, hasContract: boolean): 'unavailable' | 'incomplete' | 'partial' | 'published' {
   if (!hasContract) return 'unavailable';
-  const expected = Math.round((through.getTime() - from.getTime()) / QUARTER_MS);
-  if (!Number.isFinite(expected) || expected <= 0 || covered <= 0) return 'incomplete';
-  return covered >= expected ? 'published' : 'partial';
+  const span = through.getTime() - from.getTime();
+  if (!Number.isFinite(span) || span <= 0) return 'incomplete';
+  const covered = points.reduce((sum, point) => sum + Math.max(0, Date.parse(point.endAt) - Date.parse(point.at)), 0);
+  if (covered <= 0) return 'incomplete';
+  return covered >= span ? 'published' : 'partial';
 }
 
 /** Household-total sharing defaults OFF: a missing or unknown value is off. */
@@ -631,16 +632,20 @@ export async function energyPrices(now = new Date()) {
     .orderBy(electricityContracts.valid_from, electricityContracts.id);
   if (!contracts.length) return empty('unavailable');
   const inputs = await loadPricingInputs(db, contracts, from, through);
-  const segments = resolvePriceSegments(inputs, from, through);
-  const points = buildPublishedPricePoints(segments, from, through, now);
-  const current = contracts.find((row) => row.valid_from <= now && (row.valid_to == null || row.valid_to > now)) || contracts[contracts.length - 1];
-  const knownThrough = points.length ? new Date(Date.parse(points[points.length - 1].at) + QUARTER_MS) : null;
+  const byRef = new Map(contracts.map((row) => [String(row.id), row]));
+  const points = buildPublishedPricePoints(resolvePriceSegments(inputs, from, through).map((segment) => {
+    const contract = byRef.get(segment.contractRef);
+    return { ...segment, area: contract?.area ?? null, source: contract?.kind === 'spot' ? 'day_ahead' : contract ? 'fixed_contract' : null };
+  }), from, through, now);
+  const areas = [...new Set(points.map((point) => point.area).filter(Boolean))];
+  const sources = [...new Set(points.map((point) => point.source).filter(Boolean))];
+  const knownThrough = points.length ? new Date(Date.parse(points[points.length - 1].endAt)) : null;
   return {
     from, through, now, timeZone: 'Europe/Copenhagen',
-    status: publishedPriceStatus(points.length, from, through, true),
+    status: publishedPriceStatus(points, from, through, true),
     basis: 'variable_retail_including_vat',
-    area: current.area,
-    source: contracts.some((row) => row.kind === 'spot') ? 'day_ahead' : 'fixed_contract',
+    area: areas.length === 1 ? areas[0] : null,
+    source: sources.length === 1 ? sources[0] : null,
     knownThrough,
     points,
   };

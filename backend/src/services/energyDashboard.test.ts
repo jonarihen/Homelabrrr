@@ -28,25 +28,29 @@ test('member host DTO allows only safe aliases and observations', () => {
   assert.equal(JSON.stringify(host).includes('admin'), false);
 });
 
-test('published price points keep gaps empty and mark future quarters projected', () => {
-  const from = new Date('2026-10-08T00:00:00Z');
-  const through = new Date('2026-10-08T01:00:00Z');
-  const now = new Date('2026-10-08T00:30:00Z');
+test('published price points keep segment boundaries and omit unpriced gaps', () => {
+  const from = new Date('2026-10-08T10:00:00Z');
+  const through = new Date('2026-10-08T10:15:00Z');
+  const now = new Date('2026-10-08T10:05:00Z');
   const segments = [
-    { startUtc: from, endUtc: new Date('2026-10-08T00:15:00Z'), dkkPerKwh: '1.500000', status: 'valid' },
-    { startUtc: new Date('2026-10-08T00:15:00Z'), endUtc: new Date('2026-10-08T00:30:00Z'), dkkPerKwh: null, status: 'incomplete' },
-    { startUtc: new Date('2026-10-08T00:30:00Z'), endUtc: through, dkkPerKwh: '0.250000', status: 'valid' },
+    { startUtc: from, endUtc: new Date('2026-10-08T10:05:00Z'), dkkPerKwh: '1.500000', status: 'valid', area: 'DK1', source: 'day_ahead' },
+    { startUtc: new Date('2026-10-08T10:05:00Z'), endUtc: through, dkkPerKwh: '0.250000', status: 'valid', area: 'DK2', source: 'fixed_contract' },
   ];
   const points = buildPublishedPricePoints(segments, from, through, now);
-  assert.deepEqual(points.map((point) => point.at), ['2026-10-08T00:00:00.000Z', '2026-10-08T00:30:00.000Z', '2026-10-08T00:45:00.000Z']);
-  assert.equal(points[0].projected, false);
-  assert.equal(points[1].projected, true);
-  assert.equal(points[0].orePerKwh, 150);
-  assert.equal(points.some((point) => point.orePerKwh === 0), false);
-  assert.equal(publishedPriceStatus(points.length, from, through, true), 'partial');
-  assert.equal(publishedPriceStatus(4, from, through, true), 'published');
-  assert.equal(publishedPriceStatus(0, from, through, true), 'incomplete');
-  assert.equal(publishedPriceStatus(0, from, through, false), 'unavailable');
+  assert.deepEqual(points, [
+    { at: '2026-10-08T10:00:00.000Z', endAt: '2026-10-08T10:05:00.000Z', orePerKwh: 150, projected: false, area: 'DK1', source: 'day_ahead' },
+    { at: '2026-10-08T10:05:00.000Z', endAt: '2026-10-08T10:15:00.000Z', orePerKwh: 25, projected: true, area: 'DK2', source: 'fixed_contract' },
+  ]);
+  const gapped = buildPublishedPricePoints([
+    segments[0],
+    { startUtc: new Date('2026-10-08T10:05:00Z'), endUtc: through, dkkPerKwh: null, status: 'incomplete' },
+  ], from, through, now);
+  assert.equal(gapped.length, 1);
+  assert.equal(gapped.some((point) => point.orePerKwh === 0), false);
+  assert.equal(publishedPriceStatus(points, from, through, true), 'published');
+  assert.equal(publishedPriceStatus(gapped, from, through, true), 'partial');
+  assert.equal(publishedPriceStatus([], from, through, true), 'incomplete');
+  assert.equal(publishedPriceStatus([], from, through, false), 'unavailable');
 });
 
 const { fundingProgress, parseMonthCount, parseHouseholdShareMode } = await import('./energyDashboard.ts');

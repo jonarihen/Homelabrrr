@@ -78,22 +78,30 @@ function PriceCurve({ series, pending, failed }) {
   if (pending) return <Skel className="mt-4 block h-40 w-full" />;
   if (failed || !series) return null;
   const points = (series.points || []).filter((point) => Number.isFinite(point.orePerKwh)).map((point) => ({ ...point, krPerKwh: point.orePerKwh / 100 }));
-  const ahead = series.source === 'fixed_contract' ? 'Agreed rate, still ahead' : 'Published day-ahead, still ahead';
-  const note = series.source === 'fixed_contract'
-    ? 'Fixed contract rate through tomorrow. This is not a spot projection.'
-    : 'Published day-ahead prices. Hours after the last published quarter are left blank and are not estimated.';
+  const known = series.knownThrough ? ` Published through ${localTime(series.knownThrough)}.` : '';
+  const note = !series.source && points.length
+    ? `This window spans more than one agreement. Each interval uses the agreement in force then.${known}`
+    : series.source === 'fixed_contract'
+      ? series.status === 'published'
+        ? `Fixed contract rate through tomorrow. This is not a spot projection.${known}`
+        : `Fixed contract rate only where the agreement covers this window. Later hours are not filled in.${known}`
+      : `Published day-ahead prices. Hours after the last published interval are left blank and are not estimated.${known}`;
+  const when = (point) => {
+    const text = point.source === 'fixed_contract' ? (point.projected ? 'Agreed rate, still ahead' : 'Agreed rate') : (point.projected ? 'Published day-ahead, still ahead' : 'Already elapsed');
+    return point.area ? `${text} · ${point.area}` : text;
+  };
   return <div>
-    <p className={eyebrow}>Published price / kr. per kWh{series.area ? ` · ${series.area}` : ''}</p>
+    <p className={eyebrow}>Published price / kr. per kWh{series.area ? ` · ${series.area}` : points.some((point) => point.area) ? ' · mixed areas' : ''}</p>
     <TimeSeriesChart points={points} field="krPerKwh" from={series.from} through={series.through} binSeconds={900} hourly color="#fb923c"
       empty={series.status === 'unavailable' ? 'No electricity contract is configured.' : 'No published price curve yet.'}
       label="Published electricity price, including hours already published ahead"
       formatValue={(value) => `${quantity(value, 3)} kr./kWh`}
-      detail={(point) => (point.projected ? ahead : 'Already elapsed')}
+      detail={when}
       guide={series.now ? { at: series.now, label: 'Now' } : null} />
-    <p className="mt-2 text-xs text-gray-500">{note}{series.knownThrough ? ` Published through ${localTime(series.knownThrough)}.` : ''}</p>
-    {points.length > 0 && <details className="mt-3 text-sm"><summary className={`cursor-pointer text-orange-300 ${focus}`}>Price quarters</summary>
-      <div className="mt-2 max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-gray-400"><th className="py-2 font-normal">Time</th><th className="font-normal">kr./kWh</th><th className="font-normal">When</th></tr></thead>
-        <tbody>{points.map((point) => <tr key={point.at} className="border-t border-gray-800"><td className="py-2">{localTime(point.at)}</td><td className="tabular-nums">{quantity(point.krPerKwh, 3)}</td><td>{point.projected ? 'Ahead' : 'Elapsed'}</td></tr>)}</tbody></table></div></details>}
+    <p className="mt-2 text-xs text-gray-500">{note}</p>
+    {points.length > 0 && <details className="mt-3 text-sm"><summary className={`cursor-pointer text-orange-300 ${focus}`}>Price intervals</summary>
+      <div className="mt-2 max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr className="text-gray-400"><th className="py-2 font-normal">From</th><th className="font-normal">Until</th><th className="font-normal">kr./kWh</th><th className="font-normal">When</th></tr></thead>
+        <tbody>{points.map((point) => <tr key={`${point.at}-${point.endAt || ''}`} className="border-t border-gray-800"><td className="py-2">{localTime(point.at)}</td><td>{point.endAt ? localTime(point.endAt) : '—'}</td><td className="tabular-nums">{quantity(point.krPerKwh, 3)}</td><td>{point.projected ? 'Ahead' : 'Elapsed'}</td></tr>)}</tbody></table></div></details>}
   </div>;
 }
 
