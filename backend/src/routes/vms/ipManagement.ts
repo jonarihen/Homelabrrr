@@ -1,3 +1,4 @@
+import { normalizeIpv4 } from '../../utils/publicIpPools.ts';
 import { Router } from 'express';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
@@ -506,15 +507,18 @@ router.get('/:node/:vmid/detected-ips', async (req, res) => {
 
 router.put('/:node/:vmid/ip-management/:netInterface/reservation', async (req, res) => {
   const { node, vmid, netInterface } = req.params;
-  const { firewallId = null, ip, description = '' } = req.body;
+  const { firewallId = null, ip: requestedIp, description = '' } = req.body;
 
   if (!(await allowOp(req, node, vmid, 'vm.ipManagement.write'))) {
     return res.status(403).json({ error: 'Access denied' });
   }
-  if (!ip) {
+  if (!requestedIp) {
     return res.status(400).json({ error: 'Reservation IP is required' });
   }
-  if (!parseIpv4(ip)) {
+  // Canonical dotted quad only: the gateway and duplicate checks below compare
+  // strings, and "010.0.0.1" must not pass as a different address.
+  const ip = normalizeIpv4(requestedIp);
+  if (!ip || ip !== String(requestedIp).trim()) {
     return res.status(400).json({ error: 'Invalid IPv4 address' });
   }
 

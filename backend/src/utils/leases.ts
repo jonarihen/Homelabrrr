@@ -72,6 +72,13 @@ export async function getLeaseRow(node: unknown, vmid: unknown, database: DbOrTx
   return row ?? null;
 }
 
+// An expired lease stops the VM once; every other way of starting it has to ask
+// here, or it would run on and never be swept again. Renewing clears the flag.
+export async function leaseBlocksStart(node: unknown, vmid: unknown, database: DbOrTx = db) {
+  const lease = await getLeaseRow(node, vmid, database);
+  return Boolean(lease?.expired && !lease.exempt);
+}
+
 // Create a lease for a VM at provisioning time (no-op if one already exists).
 // `leaseDays` overrides the configured default; 0 / unlimited → expires_at NULL.
 export async function createLeaseForVm(node: unknown, vmid: unknown, { createdBy = '', leaseDays, actor }: { createdBy?: string; leaseDays?: unknown; actor?: PolicyActor } = {}) {

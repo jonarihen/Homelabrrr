@@ -10,6 +10,7 @@ import { derivePublicKey } from '../../utils/sshPublicKey.ts';
 import { decryptSecret } from '../../utils/secrets.ts';
 import { validatePassword } from '../../utils/validation.ts';
 import { allowOp, serializeNodeIdentity } from './shared.ts';
+import { leaseBlocksStart } from '../../utils/leases.ts';
 
 const router = Router();
 
@@ -148,7 +149,7 @@ router.post('/:node/:vmid/cloudinit-credentials', async (req, res) => {
     // Best-effort inline reboot so the change takes effect immediately: reboot a
     // running VM, or start a stopped one (a stopped guest can't be rebooted).
     let rebooted = false;
-    if (reboot) {
+    if (reboot && (req.session.isAdmin || !await leaseBlocksStart(node, vmid))) {
       try {
         const status = await getVMStatus(node, vmid);
         if (status?.status === 'running') {

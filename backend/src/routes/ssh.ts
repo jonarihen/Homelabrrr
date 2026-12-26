@@ -4,11 +4,13 @@ import { execFile } from 'child_process';
 import { writeFile, readFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
+import rateLimit from 'express-rate-limit';
+import { assertSafePrivateKey } from '../utils/sshKeyGuard.ts';
 import { db } from '../db/client.ts';
 import { sshKeys, vmSshConfigs, vmSshUserConfigs } from '../db/schema/index.ts';
 import { requireAuth } from '../middleware/auth.ts';
-import { userCanPerformVmOp } from '../utils/vmAccess.ts';
+import { userCanPerformVmOp, userOwnsVm } from '../utils/vmAccess.ts';
 import { normalizeSshHostFingerprint, scanSshHostFingerprint } from '../utils/sshHostKey.ts';
 import { decryptSecret, encryptSecret } from '../utils/secrets.ts';
 import { derivePublicKey } from '../utils/sshPublicKey.ts';
@@ -20,6 +22,7 @@ import { log } from '../utils/logger.ts';
 import { withVmPolicyWrite } from '../utils/vmMigrationLock.ts';
 import { getVMConfig } from '../proxmox.ts';
 import { getGlobalSshConfig, getUserSshConfig } from '../utils/sshConfigLookup.ts';
+import { validateVmRouteParams } from './vms/shared.ts';
 
 // Convert a PPK key (any version) to OpenSSH PEM using puttygen.
 // passphrase is the PPK decryption passphrase (empty string if unencrypted).
@@ -37,7 +40,7 @@ async function ppkToOpenSSH(ppkContent, passphrase = '') {
       const args = [inPath, '-O', 'private-openssh', '-o', outPath,
         '--old-passphrase', oldPassPath,
         '--new-passphrase', newPassPath];
-      execFile('puttygen', args, (err, _stdout, stderr) => {
+      execFile('puttygen', args, { timeout: PUTTYGEN_TIMEOUT_MS, killSignal: 'SIGKILL' }, (err, _stdout, stderr) => {
         if (err) reject(new Error(stderr?.trim() || err.message));
         else resolve();
       });
@@ -51,8 +54,23 @@ async function ppkToOpenSSH(ppkContent, passphrase = '') {
   }
 }
 
+const PUTTYGEN_TIMEOUT_MS = 20_000;
+const MAX_KEYS_PER_USER = 50;
+
+// Each upload parses (and for PuTTY keys converts) a member-supplied file, so it
+// is limited per account.
+const keyUploadLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: any) => `ssh-key:${req.session?.userId ?? 'anonymous'}`,
+  message: { error: 'Too many key uploads, please try again later.' },
+});
+
 const router = Router();
 router.use(requireAuth);
+router.use('/config/:node/:vmid', validateVmRouteParams);
 
 function sendSshError(req, res, err) {
   if (err?.status && err.status < 500) return sendError(res, err);
@@ -110,13 +128,20 @@ router.get('/keys', async (req, res) => {
   res.json(result);
 });
 
-router.post('/keys', async (req, res) => {
+router.post('/keys', keyUploadLimiter, async (req, res) => {
   const { name, privateKey, publicKey, passphrase = '' } = req.body;
   if (!name || !privateKey) {
     return res.status(400).json({ error: 'Name and private key required' });
   }
+  // Size and KDF cost are checked before anything reads the key.
+  try { assertSafePrivateKey(privateKey, passphrase); }
+  catch (err: any) { return res.status(400).json({ error: err.message }); }
   if (!privateKey.includes('PRIVATE KEY') && !privateKey.includes('PuTTY-User-Key-File')) {
     return res.status(400).json({ error: 'Invalid key format (must be OpenSSH/PEM or PuTTY PPK)' });
+  }
+  const [{ c: existingKeys }] = await db.select({ c: count() }).from(sshKeys).where(eq(sshKeys.user_id, req.session.userId));
+  if (existingKeys >= MAX_KEYS_PER_USER) {
+    return res.status(400).json({ error: `You can store at most ${MAX_KEYS_PER_USER} SSH keys — delete one first` });
   }
 
   let finalKey = privateKey;
@@ -219,6 +244,16 @@ router.put('/config/:node/:vmid', async (req, res) => {
       userId: req.session.userId, isAdmin: req.session.isAdmin, node, vmid, host, port,
     });
   } catch (err) { return sendError(res, err); }
+
+  // One saved target and host key per VM, used by everyone who connects: only
+  // the VM's assignee (or an admin) may repoint an existing one. Re-saving the
+  // same values (the connect form does) is fine for any operator.
+  const saved = await getGlobalSshConfig(node, vmid);
+  if (saved?.host && !req.session.isAdmin
+    && (saved.host !== target.host || Number(saved.port || 22) !== target.port || normalizeSshHostFingerprint(saved.host_fingerprint) !== normalizedFingerprint)
+    && !await userOwnsVm(req.session.userId, node, vmid)) {
+    return res.status(403).json({ error: 'Only the VM\'s assigned user or an administrator can change its saved SSH target' });
+  }
 
   try {
     await withVmPolicyWrite(node, parseInt(vmid, 10), async (tx, currentNode) => {

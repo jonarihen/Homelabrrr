@@ -196,6 +196,16 @@ export const OPTIONAL_ENV_VARS = [
     effect: 'deadline for one Caddyfile snippet deploy over SSH; a stalled host fails the sync instead of blocking the server queue',
   },
   {
+    name: 'MAX_SITES_PER_MEMBER',
+    defaultValue: '10',
+    effect: 'how many websites a member without website-management rights may publish',
+  },
+  {
+    name: 'PORT_FORWARD_RESERVED_PORTS',
+    defaultValue: '',
+    effect: 'external ports restricted users may not forward on the shared WAN address (empty = built-in list)',
+  },
+  {
     name: 'AUDIT_RETENTION_DAYS',
     defaultValue: '365',
     effect: 'retention window for security audit records',

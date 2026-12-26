@@ -89,6 +89,10 @@ test('delegate cannot reset the password of a user with permissions it lacks', a
 test('delegate can still manage a user whose permissions are a subset of its own', async () => {
   const res = await request(delegateApp).put(`/users/${plainId}/password`).send({ password: 'N3w-passw0rd-long!' });
   assert.equal(res.status, 200);
+  // A password reset is a recovery step: the account's API tokens end with it.
+  assert.equal((await testDb.db.select().from(apiTokens).where(eq(apiTokens.user_id, plainId))).length, 0);
+  [{ id: plainTokenId }] = await testDb.db.insert(apiTokens)
+    .values([{ user_id: plainId, name: 'plain-token', token_hash: 'h3' }]).returning({ id: apiTokens.id });
 });
 
 test('admin bypasses the guard', async () => {

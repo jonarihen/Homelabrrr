@@ -4,6 +4,8 @@ import { users } from '../db/schema/index.ts';
 import { userHasPermission } from '../utils/permissions.ts';
 import { logAudit } from '../utils/audit.ts';
 import { log } from '../utils/logger.ts';
+import { redactPath } from '../utils/redactPath.ts';
+import { sessionTooOld } from '../utils/sessionAge.ts';
 
 // Denial audits are fire-and-forget (conventions M13): the 401/403 payload —
 // including machine-read codes like REAUTHENTICATION_REQUIRED — must reach the
@@ -23,7 +25,10 @@ export async function loadSessionUser(req, res, next) {
   if (req.apiToken) return next();
 
   const [user] = await db
-    .select({ username: users.username, is_admin: users.is_admin, credentials_version: users.credentials_version })
+    .select({
+      username: users.username, is_admin: users.is_admin, credentials_version: users.credentials_version,
+      require_2fa: users.require_2fa, totp_enabled: users.totp_enabled,
+    })
     .from(users)
     .where(eq(users.id, req.session.userId))
     .limit(1);
@@ -31,9 +36,14 @@ export async function loadSessionUser(req, res, next) {
   if (!user || Number(req.session.credentialsVersion ?? 0) < user.credentials_version) {
     return req.session.destroy(() => next());
   }
+  // A sliding 24 h expiry alone never ends a session that is used daily.
+  req.session.createdAt ||= Date.now();
+  if (sessionTooOld(req.session.createdAt)) return req.session.destroy(() => next());
 
   req.session.username = user.username;
   req.session.isAdmin = user.is_admin === true;
+  // Turning "require 2FA" on applies to sessions that are already open.
+  req.session.twoFactorEnrollmentOnly = user.require_2fa === true && user.totp_enabled !== true;
   if (!req.session.lastSeenAt || Date.now() - Number(req.session.lastSeenAt) > 5 * 60 * 1000) {
     req.session.lastSeenAt = Date.now();
     req.session.clientIp = String(req.ip || '').slice(0, 128);
@@ -56,7 +66,7 @@ export function requireAuth(req, res, next) {
  */
 export function requireInteractiveSession(req, res, next) {
   if (req.apiToken) {
-    auditDenial(req, 'api_token_interactive_operation_denied', String(req.originalUrl || req.path).split('?')[0], 'interactive session required');
+    auditDenial(req, 'api_token_interactive_operation_denied', redactPath(String(req.originalUrl || req.path).split('?')[0]), 'interactive session required');
     return res.status(403).json({ error: 'This operation requires an interactive session and cannot be performed with an API token' });
   }
   next();
@@ -64,13 +74,13 @@ export function requireInteractiveSession(req, res, next) {
 
 export function requireRecentReauthentication(req, res, next) {
   if (req.apiToken) {
-    auditDenial(req, 'api_token_interactive_operation_denied', String(req.originalUrl || req.path).split('?')[0], 'recent reauthentication required');
+    auditDenial(req, 'api_token_interactive_operation_denied', redactPath(String(req.originalUrl || req.path).split('?')[0]), 'recent reauthentication required');
     return res.status(403).json({ error: 'This operation requires an interactive session' });
   }
   const maxAgeMs = 15 * 60 * 1000;
   const reauthenticatedAt = Number(req.session?.reauthenticatedAt || 0);
   if (!reauthenticatedAt || Date.now() - reauthenticatedAt > maxAgeMs) {
-    auditDenial(req, 'recent_reauthentication_required', String(req.originalUrl || req.path).split('?')[0], 'sensitive operation denied');
+    auditDenial(req, 'recent_reauthentication_required', redactPath(String(req.originalUrl || req.path).split('?')[0]), 'sensitive operation denied');
     return res.status(403).json({
       error: 'Please confirm your password and second factor before continuing',
       code: 'REAUTHENTICATION_REQUIRED',

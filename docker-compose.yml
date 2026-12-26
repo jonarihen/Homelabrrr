@@ -78,6 +78,8 @@ services:
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
       - BACKUP_INTERVAL_MS=${BACKUP_INTERVAL_MS:-86400000}
       - PORT=3000
+      - MAX_SITES_PER_MEMBER=${MAX_SITES_PER_MEMBER:-10}
+      - PORT_FORWARD_RESERVED_PORTS=${PORT_FORWARD_RESERVED_PORTS:-}
       # PostgreSQL connection. Points at the postgres service on the internal
       # network; the password comes from POSTGRES_PASSWORD in .env.
       - DATABASE_URL=${DATABASE_URL:-postgres://${POSTGRES_USER:-homelabrrr}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-homelabrrr}}

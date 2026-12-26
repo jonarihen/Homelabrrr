@@ -3,6 +3,7 @@ import { vmAction, lxcAction } from '../../proxmox.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { allowOp } from './shared.ts';
+import { leaseBlocksStart } from '../../utils/leases.ts';
 
 const router = Router();
 
@@ -21,6 +22,9 @@ router.post('/:node/:vmid/action', async (req, res) => {
   }
 
   try {
+    if ((action === 'start' || action === 'reboot') && !req.session.isAdmin && await leaseBlocksStart(node, vmid)) {
+      return res.status(409).json({ error: 'This VM\'s lease has expired — renew it before starting the VM' });
+    }
     let upid;
     try {
       upid = await vmAction(node, vmid, action);

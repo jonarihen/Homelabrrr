@@ -75,16 +75,23 @@ router.post('/', async (req, res) => {
   const { hostId: dlHostId } = decodeNodeRef(node);
   const defStoreMap = defStore && dlHostId != null ? { [dlHostId]: defStore } : null;
   // The PVE host fetches this URL server-side — refuse internal targets (SSRF)
+  let downloadUrl: string;
   try {
-    await assertPublicDownloadUrl(url);
+    downloadUrl = await assertPublicDownloadUrl(url);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+  // A hidden pool is hidden from delegated template managers too.
+  try {
+    await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin });
+  } catch (err: any) {
+    return sendError(res, err);
   }
 
   const slug = String(name).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'cloud-image';
 
   const [inserted] = await db.insert(cloudImages).values({
-    name, url, node, storage, default_storage: defStore, default_storage_map: defStoreMap,
+    name, url: downloadUrl, node, storage, default_storage: defStore, default_storage_map: defStoreMap,
     status: 'downloading', request_id: req.requestId || '',
   }).returning({ id: cloudImages.id });
   const id = inserted.id;
@@ -97,7 +104,7 @@ router.post('/', async (req, res) => {
   const volid = `${storage}:import/${filename}`;
 
   try {
-    const upid = await downloadUrlToStorage(node, storage, url, filename, checksum?.trim() || undefined);
+    const upid = await downloadUrlToStorage(node, storage, downloadUrl, filename, checksum?.trim() || undefined);
     await db.update(cloudImages).set({ volid, upid: upid || '' }).where(eq(cloudImages.id, id));
     await logAudit(req, 'cloud_image_download', name, `storage=${storage}; requestId=${req.requestId || ''}`);
 
@@ -232,6 +239,7 @@ router.post('/:id/patch-console', async (req, res) => {
     return res.status(400).json({ error: 'Image volume path is not patchable' });
   }
   const imgPath = `/mnt/pve/${storageId}/${rel}`;
+  const imageFormat = /\.raw$/i.test(rel) ? 'raw' : /\.vmdk$/i.test(rel) ? 'vmdk' : 'qcow2';
 
   await db.update(cloudImages)
     .set({ console_patch_status: 'patching', console_patch_detail: '' })
@@ -243,7 +251,9 @@ router.post('/:id/patch-console', async (req, res) => {
       'export LIBGUESTFS_BACKEND=direct',
       'command -v virt-customize >/dev/null 2>&1 || { echo HL_NO_LIBGUESTFS; exit 0; }',
       `test -f ${shq(imgPath)} || { echo HL_NO_IMAGE; exit 0; }`,
-      `virt-customize -a ${shq(imgPath)} --run-command ${shq(OSC_GUEST_CMD)} 2>&1`,
+      // No guest network (the image's own binaries run in the appliance) and a
+      // pinned format, so a crafted file cannot pick how it is opened.
+      `virt-customize --no-network --format ${imageFormat} -a ${shq(imgPath)} --run-command ${shq(OSC_GUEST_CMD)} 2>&1`,
     ].join('\n');
     let status = 'error';
     let detail = '';

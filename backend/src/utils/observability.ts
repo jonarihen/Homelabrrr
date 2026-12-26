@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { sql } from 'drizzle-orm';
 import { db, pool } from '../db/client.ts';
 import { log } from './logger.ts';
+import { redactPath } from './redactPath.ts';
 import { metricEvents } from './metricRegistry.ts';
 
 const startedAt = Date.now();
@@ -24,7 +25,7 @@ export function observeRequests(req: Request, res: Response, next: NextFunction)
     log(res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info', 'http_request', {
       requestId: (req as Request & { requestId?: string }).requestId,
       method: req.method,
-      path: req.originalUrl?.split('?')[0],
+      path: redactPath(req.originalUrl?.split('?')[0]),
       status: res.statusCode,
       durationMs: Math.round(durationMs * 100) / 100,
       actor: req.session?.username || 'anonymous',

@@ -4,7 +4,8 @@ import { eq } from 'drizzle-orm';
 import { db, closeDb } from './db/client.ts';
 import { initDatabase } from './db/init.ts';
 import { DrizzleSessionStore } from './db/sessionStore.ts';
-import { sshKeys } from './db/schema/index.ts';
+import { sshKeys, users } from './db/schema/index.ts';
+import { userCanPerformVmOp } from './utils/vmAccess.ts';
 import cors from 'cors';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -59,7 +60,7 @@ import { trustProxyCheck, inspectProxyChain } from './middleware/trustProxyCheck
 import { buildConfigReport, formatConfigReport } from './utils/configReport.ts';
 import { startScheduler, stopScheduler, waitForSchedulerIdle } from './scheduler.ts';
 import { collectBoundedBody } from './utils/boundedBody.ts';
-import { trackConsoleSocket } from './utils/consoleSockets.ts';
+import { revalidateConsoles, trackConsoleSocket } from './utils/consoleSockets.ts';
 import { installConsoleRedaction, log, redactText, requestContext } from './utils/logger.ts';
 import { csrfProtection } from './middleware/requestSecurity.ts';
 import { liveness, metricsText, observeRequests, readiness } from './utils/observability.ts';
@@ -224,6 +225,8 @@ app.use(globalErrorHandler);
 
 const vncWss = new WebSocketServer({
   noServer: true,
+  // Client to guest: keyboard, mouse and clipboard messages only.
+  maxPayload: 4 * 1024 * 1024,
   handleProtocols: (protocols) => {
     if (protocols.has('binary')) return 'binary';
     return false;
@@ -234,6 +237,7 @@ const vncWss = new WebSocketServer({
 
 const sshWss = new WebSocketServer({
   noServer: true,
+  maxPayload: 1024 * 1024,
   handleProtocols: (protocols) => {
     if (protocols.has('vmmgr-shell')) return 'vmmgr-shell';
     return false;
@@ -252,6 +256,21 @@ const wsHeartbeatTimer = setInterval(() => {
   }
 }, 30_000);
 wsHeartbeatTimer.unref?.();
+
+// Open consoles are re-checked against the user's current access, so taking a
+// VM (or a permission) away also ends the console they already had on it.
+let revalidatingConsoles = false;
+const consoleAccessTimer = setInterval(() => {
+  if (revalidatingConsoles) return;
+  revalidatingConsoles = true;
+  revalidateConsoles(async (userId, { node, vmid, op }) => {
+    const [user] = await db.select({ is_admin: users.is_admin }).from(users).where(eq(users.id, userId)).limit(1);
+    return !!user && userCanPerformVmOp(userId, node, vmid, user.is_admin === true, op);
+  })
+    .catch((err) => log('warn', 'console_revalidation_failed', { errorName: err?.name || 'Error' }))
+    .finally(() => { revalidatingConsoles = false; });
+}, 30_000);
+consoleAccessTimer.unref?.();
 for (const wss of [vncWss, sshWss]) {
   wss.on('connection', (ws) => {
     wsAlive.add(ws);
@@ -308,11 +327,16 @@ function loadUpgradeSession(request) {
 }
 
 server.on('upgrade', async (request, socket, head) => {
+  // Node removes its own error listener from an upgraded socket. Without one, a
+  // reset while the session is being loaded would crash the process.
+  socket.on('error', () => socket.destroy());
   if (shuttingDown) {
     rejectUpgrade(socket, 503, 'Service Unavailable');
     return;
   }
-  const url = new URL(request.url, `http://${request.headers.host}`);
+  let url: URL;
+  try { url = new URL(request.url, `http://${request.headers.host}`); }
+  catch { socket.destroy(); return; }
   log('info', 'websocket_upgrade_requested', { path: url.pathname, origin: request.headers.origin || '' });
 
   if (url.pathname !== '/api/vnc' && url.pathname !== '/api/ssh') {
@@ -359,7 +383,8 @@ server.on('upgrade', async (request, socket, head) => {
     sess._consumed = true;
     vncWss.handleUpgrade(request, socket, head, async (ws) => {
       vncSessions.delete(token);
-      if (!await trackConsoleSocket(ws, request.sessionID, request.session.userId, sessionStore)) return;
+      const target = { node: sess.node, vmid: sess.vmid, op: 'vm.vnc' };
+      if (!await trackConsoleSocket(ws, request.sessionID, request.session.userId, sessionStore, target)) return;
       vncWss.emit('connection', ws, sess);
     });
   } else if (url.pathname === '/api/ssh') {
@@ -376,7 +401,8 @@ server.on('upgrade', async (request, socket, head) => {
     sess._consumed = true;
     sshWss.handleUpgrade(request, socket, head, async (ws) => {
       sshSessions.delete(token);
-      if (!await trackConsoleSocket(ws, request.sessionID, request.session.userId, sessionStore)) return;
+      const target = { node: sess.node, vmid: sess.vmid, op: 'vm.ssh.connect' };
+      if (!await trackConsoleSocket(ws, request.sessionID, request.session.userId, sessionStore, target)) return;
       sshWss.emit('connection', ws, sess);
     });
   } else {
@@ -386,7 +412,7 @@ server.on('upgrade', async (request, socket, head) => {
 
 // ─── VNC connection handler ──────────────────────────────────────────────────
 
-import { getHostForNode } from './proxmox.ts';
+import { getHostForNode, vncWebsocketPath } from './proxmox.ts';
 
 // Mirror a peer's close onto the other side, degrading an unsendable code to a
 // plain no-status close instead of throwing.
@@ -401,6 +427,10 @@ function relayClose(ws, code, reason) {
     try { ws.close(); } catch { /* already gone */ }
   }
 }
+
+const CONSOLE_LOW_WATER = 1024 * 1024;
+const CONSOLE_HIGH_WATER = 4 * 1024 * 1024;
+const CONSOLE_HARD_LIMIT = 64 * 1024 * 1024;
 
 vncWss.on('connection', async (clientWs, vncSession) => {
   const { node, vmid, ticket, port, vmtype = 'qemu', createdAt } = vncSession;
@@ -421,8 +451,17 @@ vncWss.on('connection', async (clientWs, vncSession) => {
   if (clientWs.readyState !== WebSocket.OPEN) return; // client left while the host was resolving
 
   const TOKEN = `PVEAPIToken=${pveHost.tokenId}=${pveHost.tokenSecret}`;
-  const vncUrl = `wss://${pveHost.host}:${pveHost.port}/api2/json/nodes/${proxmoxNode}/${vmtype}/${vmid}/vncwebsocket`
-    + `?port=${port}&vncticket=${encodeURIComponent(ticket)}`;
+  // Node, guest type, id and port are validated by the shared path builder, so
+  // nothing in the handoff record can steer this token-bearing upgrade to
+  // another guest or endpoint.
+  let vncUrl;
+  try {
+    vncUrl = `wss://${pveHost.host}:${pveHost.port}${vncWebsocketPath(proxmoxNode, vmtype, vmid, port, ticket)}`;
+  } catch (err) {
+    log('warn', 'vnc_proxy_rejected', { reason: err.message });
+    clientWs.close();
+    return;
+  }
 
   log('info', 'vnc_upstream_connecting', { node: proxmoxNode, vmtype, vmid, port, verifyTls: pveHost.verifyTls, pinned: pveHost.pinned });
 
@@ -441,11 +480,21 @@ vncWss.on('connection', async (clientWs, vncSession) => {
     console.log(`[VNC-ws] proxy OPEN: ${proxmoxNode}/${vmid} (${Date.now() - createdAt}ms since ticket)`);
   });
 
-  proxmoxWs.on('message', (data, isBinary) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      clientWs.send(data, { binary: isBinary });
+  // Neither direction may buffer without limit: pause the fast side while the
+  // slow one is behind, and drop a connection that never drains.
+  const relay = (from, to) => (data, isBinary) => {
+    if (to.readyState !== WebSocket.OPEN) return;
+    to.send(data, { binary: isBinary }, () => {
+      if (from.isPaused && to.bufferedAmount < CONSOLE_LOW_WATER) from.resume();
+    });
+    if (to.bufferedAmount > CONSOLE_HARD_LIMIT) {
+      to.terminate();
+      from.terminate();
+    } else if (to.bufferedAmount > CONSOLE_HIGH_WATER) {
+      from.pause();
     }
-  });
+  };
+  proxmoxWs.on('message', relay(proxmoxWs, clientWs));
 
   proxmoxWs.on('close', (code, reason) => {
     relayClose(clientWs, code, reason);
@@ -469,11 +518,7 @@ vncWss.on('connection', async (clientWs, vncSession) => {
     if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
   });
 
-  clientWs.on('message', (data, isBinary) => {
-    if (proxmoxWs.readyState === WebSocket.OPEN) {
-      proxmoxWs.send(data, { binary: isBinary });
-    }
-  });
+  clientWs.on('message', relay(clientWs, proxmoxWs));
 
   // Terminate in any state: a CONNECTING upstream would otherwise open later and never close.
   const closeUpstream = () => {
@@ -511,6 +556,7 @@ async function convertPpkKey(ppkContent) {
     await new Promise((resolve, reject) => {
       execFile('puttygen', [inPath, '-O', 'private-openssh', '-o', outPath,
         '--old-passphrase', oldPassPath, '--new-passphrase', newPassPath],
+        { timeout: 20_000, killSignal: 'SIGKILL' },
         (err, _stdout, stderr) => err ? reject(new Error(stderr?.trim() || err.message)) : resolve());
     });
     return await readFile(outPath, 'utf8');
@@ -643,6 +689,7 @@ async function shutdown(signal) {
 
   clearInterval(maintenanceTimer);
   clearInterval(wsHeartbeatTimer);
+  clearInterval(consoleAccessTimer);
   clearTimeout(leaseStartTimer);
   clearInterval(leaseTimer);
   clearTimeout(maintenanceStartTimer);

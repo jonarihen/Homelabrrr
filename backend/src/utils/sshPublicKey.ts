@@ -1,4 +1,5 @@
 import ssh2 from 'ssh2';
+import { assertSafePrivateKey } from './sshKeyGuard.ts';
 
 // ssh2 is CommonJS; `utils` isn't picked up as a named ESM export, so reach it
 // through the default (module.exports) object.
@@ -13,6 +14,9 @@ const { parseKey } = ssh2.utils;
 // caller treats '' as "no public key" and warns the user.
 export function derivePublicKey(privateKey, passphrase = '') {
   try {
+    // Refuse keys whose parse would stall the event loop (also for keys stored
+    // before this limit existed). '' is the same answer as an unusable key.
+    assertSafePrivateKey(privateKey, passphrase);
     const result = parseKey(privateKey, passphrase ? passphrase : undefined);
     const key = Array.isArray(result) ? result[0] : result;
     if (!key || key instanceof Error || typeof key.getPublicSSH !== 'function') return '';

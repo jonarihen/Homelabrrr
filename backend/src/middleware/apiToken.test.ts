@@ -202,3 +202,21 @@ test('API token scopes distinguish reads, VM writes, infrastructure, and admin w
   assert.equal(requiredScopeForRequest({ method: 'DELETE', path: '/api/admin/users/1' }), 'admin');
   assert.equal(requiredScopeForRequest({ method: 'POST', path: '/api/auth/tokens' }), null);
 });
+
+test('scope classification ignores letter case, like Express routing does', () => {
+  // Express routes /api/ADMIN/... to the same handlers as /api/admin/..., so a
+  // case-sensitive classification would let a vm:operate token perform admin
+  // or infrastructure writes, and reach identity routes meant to be
+  // interactive-only, just by changing the case of the path.
+  for (const path of ['/api/ADMIN/pve-hosts/1', '/API/admin/settings/x', '/Api/Admin/firewalls', '/api/aDmIn']) {
+    assert.equal(requiredScopeForRequest({ method: 'DELETE', path }), 'admin', path);
+  }
+  for (const path of ['/api/AUTH/tokens', '/API/Auth/change-password', '/api/auth/2FA/disable']) {
+    assert.equal(requiredScopeForRequest({ method: 'POST', path }), null, path);
+  }
+  for (const path of ['/api/Websites/sites', '/API/CLOUD-IMAGES/1', '/api/Public-IPs/pools', '/api/WORKFLOWS/1/steps']) {
+    assert.equal(requiredScopeForRequest({ method: 'PUT', path }), 'infrastructure:write', path);
+  }
+  assert.equal(requiredScopeForRequest({ method: 'POST', path: '/API/VMS/1~pve/100/action' }), 'vm:operate');
+  assert.equal(requiredScopeForRequest({ method: 'GET', path: '/API/ADMIN/users' }), 'read');
+});

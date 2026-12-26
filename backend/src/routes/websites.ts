@@ -15,6 +15,7 @@ import { createCaddyClient, managedRouteId, hostCoveredByWildcard } from '../uti
 import { nodeLookupCandidates } from '../utils/nodeRef.ts';
 import { probeSite, probeAddressFor, PROBE_PORT } from '../utils/caddyProbe.ts';
 import { sshConfigured, deploySnippet, isSafeRemotePath } from '../utils/caddySnippet.ts';
+import { assertManagementTargetAddress } from '../utils/urlGuard.ts';
 import {
   normalizeDomain, isValidDomain, isValidUpstreamHost, parsePort,
   validateDomainDns, userCanReachUpstream, getUserAllowedUpstreams, ipv4InCidr, type HostResolutionMemo,
@@ -60,14 +61,15 @@ async function setSiteStep(siteId, key, status, note) {
   const step = steps.find((s) => s.key === key);
   if (!step) return;
   step.status = status;
-  if (note !== undefined) step.note = note;
+  if (note !== undefined) step.note = note ? sanitizeError(note) : note;
   await db.update(caddySites).set({ steps }).where(eq(caddySites.id, siteId));
 }
 
 // Flow and probe writes never overwrite a revocation (see isRevoked): only a
 // save or retry, which re-check the upstream first, clears one.
 async function setSiteStatus(siteId, status, detail) {
-  await db.update(caddySites).set({ status, status_detail: detail ?? '' })
+  // Shown to the site's owner: no upstream addresses or database text.
+  await db.update(caddySites).set({ status, status_detail: detail ? sanitizeError(detail) : '' })
     .where(and(eq(caddySites.id, siteId), or(isNull(caddySites.status), ne(caddySites.status, 'error'),
       isNull(caddySites.status_detail), notInArray(caddySites.status_detail, REVOCATION_DETAILS))));
 }
@@ -108,6 +110,12 @@ async function recordConflict(site, conflicts) {
     detail: `shadowed on caddy server "${conflicts[0].server}" by a route to ${conflicts[0].upstream || conflicts[0].kinds.join(',') || 'unknown'}`,
   });
   console.warn(`[websites] site ${site.id} (${site.domain}) is shadowed by a pre-existing Caddy route — ${message}`);
+}
+
+// The earlier route may match only part of the traffic (one path, one client
+// range), so leaving ours in place would serve the rest of it.
+async function withdrawConflictingRoute(caddy, siteId) {
+  await caddy.deleteRoute(siteId).catch((err) => console.warn(`[websites] could not remove the conflicting route of site ${siteId}: ${err.message}`));
 }
 
 // One HTTPS request to the published domain, aimed straight at the Caddy host so
@@ -329,8 +337,10 @@ function deriveCertCandidates(domain, wildcard = '') {
 //      under it;
 //   3. exact name equality against the older hand-rolled derivations, kept for
 //      certs synced by other tooling;
-//   4. the legacy normalized-substring fallback, last because it is loose
-//      enough to return an apex cert for a subdomain.
+//   4. the domain itself followed only by date-like numbers, for tooling that
+//      stamps names differently. Deliberately no looser than that: a substring
+//      match can adopt (and later detach) a certificate that belongs to another
+//      service, such as `my-app.…` for `app.…`, or the apex for a subdomain.
 //
 // Within a tier the newest date stamp wins, so a freshly renewed cert is
 // preferred over the predecessor still sitting in the store.
@@ -338,15 +348,14 @@ async function findSyncedCert(fwClient, rootVdom, domain, wildcard = '') {
   const certs = await fwClient.getLocalCertificates(rootVdom);
   const candidates = deriveCertCandidates(domain, wildcard);
   const normalize = (s) => String(s || '').toLowerCase().replace(/[_-]/g, '.');
-  const targets = [domain.toLowerCase()];
-  if (wildcard) targets.push(wildcard.replace(/^\*\./, '').toLowerCase());
+  const datedDomain = new RegExp(`^${normalize(domain).replace(/\./g, '\\.')}(\\.\\d+)+$`);
 
   const tierOf = (name) => {
     const subject = certNameToSubject(name);
     if (subject && subject === domain.toLowerCase()) return 1;
     if (certWildcardCovers(name, domain)) return 2;
     if (candidates.includes(String(name || '').toLowerCase())) return 3;
-    if (targets.some((t) => normalize(name).includes(t))) return 4;
+    if (datedDomain.test(normalize(name))) return 4;
     return 99;
   };
 
@@ -480,6 +489,7 @@ export async function reconcileManagedRoutes(server, hostResolutionMemo: HostRes
     const conflicts = await checkForConflicts(caddy, site.id, site.domain);
     if (conflicts?.length) {
       await recordConflict(site, conflicts);
+      await withdrawConflictingRoute(caddy, site.id);
       conflicted.push(site.domain);
       continue;
     }
@@ -838,6 +848,7 @@ export async function runSiteFlow(siteId) {
         await setSiteStep(siteId, 'push', 'done', 'Route pushed, but the live config could not be read back to check for conflicting routes.');
       } else if (conflicts.length) {
         await recordConflict(site, conflicts);
+        await withdrawConflictingRoute(caddy, siteId);
         return;
       } else if (wildcard) {
         await setSiteStep(siteId, 'push', 'done', `Nested under the existing ${wildcard} block — its wildcard certificate covers this site`);
@@ -1036,8 +1047,33 @@ function validateServerBody(body) {
   return null;
 }
 
+// Scheme + host + port of an admin API URL ('' when unparseable). Two URLs
+// with the same origin reach the same listener, whatever their path.
+function apiOrigin(apiUrl) {
+  try { return new URL(apiUrl).origin; } catch { return ''; }
+}
+
+function apiHostname(apiUrl) {
+  try { return new URL(apiUrl).hostname; } catch { return ''; }
+}
+
+// Registering a Caddy server tells the backend where to connect, with the
+// stored credentials attached. Refuse targets that can only be the portal
+// itself or a metadata service; private addresses stay allowed, since that is
+// where a Caddy host lives. Returns an error message, or null when acceptable.
+async function checkServerTargets({ apiUrl, sshHost }: { apiUrl?: string; sshHost?: string }) {
+  try {
+    if (apiUrl) await assertManagementTargetAddress(apiHostname(apiUrl), 'The admin API host');
+    if (sshHost) await assertManagementTargetAddress(sshHost, 'The SSH host');
+  } catch (e) {
+    return e.message;
+  }
+  return null;
+}
+
 router.post('/servers', pWebsites, async (req, res) => {
-  const err = validateServerBody(req.body);
+  const err = validateServerBody(req.body)
+    || await checkServerTargets({ apiUrl: req.body.apiUrl, sshHost: String(req.body.sshHost ?? '').trim() });
   if (err) return res.status(400).json({ error: err });
   const {
     name, apiUrl, authType = 'none', authSecret = '', serverName = '', verifyTls = true, wanIp = '', fortigateId = null, inspectionProfile = '', inspectionBundleCert = '',
@@ -1108,6 +1144,37 @@ router.put('/servers/:id', pWebsites, async (req, res) => withServerSnippetLock(
   const sshSecret = req.body.sshSecret ? encryptSecret(req.body.sshSecret) : existing.ssh_secret;
   // A different SSH host means a different host key — drop the pinned one.
   const sshHostKey = sshHost === (existing.ssh_host || '') ? existing.ssh_host_key : '';
+
+  // Only targets that actually change are re-checked, so a server registered
+  // before this rule existed can still be edited.
+  const targetErr = await checkServerTargets({
+    apiUrl: apiHostname(apiUrl) !== apiHostname(existing.api_url) ? apiUrl : '',
+    sshHost: sshHost !== (existing.ssh_host || '') ? sshHost : '',
+  });
+  if (targetErr) return res.status(400).json({ error: targetErr });
+
+  // Stored secrets are write-only. Keeping one while the place it is sent to
+  // changes would hand it to whatever host the editor names: the admin API
+  // secret rides on the next status check, an SSH password on the next sync.
+  // Same rule as the PVE host, firewall and iLO forms.
+  const apiTargetChanged = apiOrigin(apiUrl) !== apiOrigin(existing.api_url)
+    || authType !== (existing.auth_type || 'none')
+    || (!verifyTls && existing.verify_tls !== false);
+  if (apiTargetChanged && existing.auth_secret && !req.body.authSecret && authType !== 'none') {
+    return res.status(400).json({
+      error: 'Re-enter the admin API secret when changing the address, auth type or TLS verification',
+      field: 'authSecret',
+    });
+  }
+  const sshTargetChanged = sshHost !== (existing.ssh_host || '')
+    || sshPort !== Number(existing.ssh_port || 22)
+    || sshAuthType !== (existing.ssh_auth_type || 'key');
+  if (sshHost && sshTargetChanged && existing.ssh_secret && !req.body.sshSecret) {
+    return res.status(400).json({
+      error: 'Re-enter the SSH secret when changing the SSH address or auth type',
+      field: 'sshSecret',
+    });
+  }
   const snippetPath = merged.snippetPath || '/etc/caddy/homelabrrr.caddy';
   const caddyfilePath = merged.caddyfilePath || '/etc/caddy/Caddyfile';
 
@@ -1193,7 +1260,7 @@ router.get('/servers/:id/status', pWebsites, async (req, res) => {
     }
     res.json(info);
   } catch (e) {
-    res.json({ online: false, mode, error: e.message });
+    res.json({ online: false, mode, error: sanitizeError(e.message) });
   }
 });
 
@@ -1479,13 +1546,52 @@ router.post('/validate-dns', dnsLimiter, async (req, res) => {
   const server = await getServerRow(req.body.serverId);
   if (!server) return res.status(404).json({ error: 'Caddy server not found' });
   try {
-    const result = await validateDomainDns(domain, await effectiveWanIp(server));
+    const wanIp = await effectiveWanIp(server);
+    const result = await validateDomainDns(domain, wanIp);
     // Admins aren't blocked by a failing check (see POST /sites) — let the UI say so.
-    res.json({ ...result, adminOverride: !!req.session.isAdmin });
+    res.json({ ...(req.session.isAdmin ? result : memberDnsResult(result, domain, wanIp)), adminOverride: !!req.session.isAdmin });
   } catch (e) {
     res.status(500).json({ error: sanitizeError(e.message) });
   }
 });
+
+// The resolver answers for internal names too, so what a name resolves to is
+// only shown to admins.
+function memberDnsResult(result, domain, wanIp) {
+  const message = result.ok
+    ? `${domain} points at ${wanIp}.`
+    : wanIp
+      ? `${domain} does not point at this server yet. Create an A record for it pointing at ${wanIp} (DNS changes can take a few minutes).`
+      : result.message;
+  return { ok: result.ok, addresses: [], cname: null, message };
+}
+
+// Names the portal itself answers on: a member publishing one would take over
+// the sign-in page.
+function portalHostnames(): Set<string> {
+  const names = new Set<string>();
+  for (const value of [process.env.ALLOWED_ORIGIN, process.env.WEBAUTHN_ORIGIN, process.env.PORTAL_BASE_URL]) {
+    try { if (value) names.add(new URL(value).hostname.toLowerCase()); } catch { /* not a URL */ }
+  }
+  return names;
+}
+
+const MAX_SITES_PER_MEMBER = Math.max(1, Number.parseInt(process.env.MAX_SITES_PER_MEMBER || '10', 10) || 10);
+
+// Why a member may not publish this new domain, or null. Admins skip all of it.
+async function refuseMemberDomain(req, server, domain: string): Promise<string | null> {
+  if (portalHostnames().has(domain)) return 'That domain is used by this portal and cannot be published.';
+  const [{ c }] = await db.select({ c: count() }).from(caddySites).where(eq(caddySites.owner_user_id, req.session.userId));
+  if (c >= MAX_SITES_PER_MEMBER) return `You already have ${c} published sites — the limit is ${MAX_SITES_PER_MEMBER}. Remove one first.`;
+  // A host the operator already serves (by hand, in the Caddyfile) must not be
+  // taken over by a new member route. Unreadable config: the publish itself
+  // reports the unreachable server.
+  try {
+    const { sites } = await createCaddyClient(server).discoverSites();
+    if (sites.some((site) => site.domain === domain)) return 'That domain is already served by this Caddy server — ask an administrator.';
+  } catch { /* see above */ }
+  return null;
+}
 
 // Shared validation for create/update.
 async function validateSiteInput(req, { domain, upstreamHost, upstreamPort }) {
@@ -1539,6 +1645,11 @@ router.post('/sites', dnsLimiter, async (req, res) => {
     return res.status(409).json({ error: mine ? 'You have already published this domain.' : 'This domain is already published by another user.' });
   }
 
+  if (!req.session.isAdmin) {
+    const refusal = await refuseMemberDomain(req, server, domain);
+    if (refusal) return res.status(409).json({ error: refusal });
+  }
+
   // DNS must point at the WAN IP before we create anything — for non-admins.
   // Admins may publish ahead of the check: legitimate setups fail it (a fresh
   // subdomain whose record isn't created yet, Cloudflare-proxied records that
@@ -1551,7 +1662,7 @@ router.post('/sites', dnsLimiter, async (req, res) => {
   } catch (e) {
     return res.status(500).json({ error: sanitizeError(e.message) });
   }
-  if (!dnsResult.ok && !req.session.isAdmin) return res.status(400).json({ error: dnsResult.message });
+  if (!dnsResult.ok && !req.session.isAdmin) return res.status(400).json({ error: memberDnsResult(dnsResult, domain, wanIp).message });
 
   // Inspection wiring defaults come from the server; only admins may override.
   const fortigateId = req.session.isAdmin && req.body.fortigateId !== undefined

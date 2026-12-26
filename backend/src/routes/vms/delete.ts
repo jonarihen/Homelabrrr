@@ -11,6 +11,7 @@ import { decodeNodeRef, nodeLookupCandidates } from '../../utils/nodeRef.ts';
 import { isUniqueViolation } from '../../db/errors.ts';
 import { assertVmPolicyLocation, vmMigrationPending, withVmMigrationLock } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
+import { retireVmid } from '../../utils/vmidRetention.ts';
 
 const router = Router();
 
@@ -22,7 +23,8 @@ router.delete('/:node/:vmid', async (req, res) => {
   // Admins can delete any VM; regular users only VMs assigned to them.
   // 'vm.delete' is an owner-only op — neither see_all_vms nor
   // can_operate_all_vms grants deletion.
-  if (!(await allowOp(req, node, vmid, 'vm.delete'))) {
+  // Legacy rows are verified below, under the VM lock, against the live host.
+  if (!(await allowOp(req, node, vmid, 'vm.delete', { hostVerifiedByCaller: true }))) {
     return res.status(403).json({ error: 'You can only delete VMs assigned to you' });
   }
 
@@ -80,9 +82,11 @@ router.delete('/:node/:vmid', async (req, res) => {
         }
       }
       let backups = [];
+      let backupListingFailed = false;
       try {
-        backups = await getVMBackups(currentNode, vmid, database);
+        backups = await getVMBackups(currentNode, vmid, database, { onIncomplete: () => { backupListingFailed = true; } });
       } catch (err) {
+        backupListingFailed = true;
         console.warn(`[vm-delete] Could not list backups for ${node}/${vmid}: ${err.message}`);
       }
       const deleted = await deleteVM(currentNode, vmid, { allowMissing: true }, database);
@@ -97,6 +101,9 @@ router.delete('/:node/:vmid', async (req, res) => {
           failedBackups.push(backup.volid);
         }
       }
+      // Archives that survive the guest stay readable by VM id, so a later guest
+      // must not be given this one. Recorded before the portal rows go.
+      if (backupListingFailed || failedBackups.length) await retireVmid(parsedVmid, database);
       if (currentNode) {
         await database.transaction(async (tx) => {
           await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);

@@ -16,6 +16,7 @@ import { createSshConnection } from '../utils/sshConnect.ts';
 import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTargetPolicy.ts';
 import { logAudit } from '../utils/audit.ts';
 import { sftpClientError } from '../utils/sftpError.ts';
+import { readDirectory } from '../utils/sftpList.ts';
 import { log } from '../utils/logger.ts';
 import { boundedString } from '../utils/validation.ts';
 import { sftpSessions, revokeUserSftpSessions } from '../utils/sftpSessions.ts';
@@ -130,6 +131,37 @@ async function openSftp(sess, signal?: AbortSignal) {
   });
 }
 
+// The server is the member's own guest, so no reply from it can be counted on.
+// Each short operation (connect, subsystem and command) is raced against one
+// deadline that also drops the connection; it ends early if the client leaves.
+// Listings are additionally capped in utils/sftpList.ts.
+const SFTP_OP_TIMEOUT_MS = 60_000;
+
+async function runSftpOperation<T>(sess, res, operation: (sftp) => Promise<T>): Promise<T> {
+  const abort = new AbortController();
+  let conn;
+  let timer;
+  res.on('close', () => { abort.abort(); conn?.end(); });
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      conn?.end();
+      reject(Object.assign(new Error('SFTP operation timed out'), { code: 'ETIMEDOUT' }));
+    }, SFTP_OP_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([expired, (async () => {
+      const opened = await openSftp(sess, abort.signal);
+      conn = opened.conn;
+      return operation(opened.sftp);
+    })()]);
+  } finally {
+    clearTimeout(timer);
+    conn?.end();
+  }
+}
+
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
 /** Create an SFTP session token. */
@@ -201,19 +233,16 @@ router.post('/ls', async (req, res) => {
   const sess = await resolveSession(req, token, (status, body) => res.status(status).json(body));
   if (!sess) return;
 
-  let conn, sftp;
   try {
-    ({ conn, sftp } = await openSftp(sess));
-
-    // Resolve '.' or '~' to the actual absolute path. This one deliberately has
-    // no `reject`: a server that cannot realpath still gets the listing attempt
-    // against the path as given, and readdir below reports the real failure.
-    const resolvedPath = await new Promise((resolve) => {
-      sftp.realpath(dirPath, (err, absPath) => (err ? resolve(dirPath) : resolve(absPath)));
-    });
-
-    const list = await new Promise((resolve, reject) => {
-      sftp.readdir(resolvedPath, (err, entries) => (err ? reject(err) : resolve(entries)));
+    const { resolvedPath, list, truncated } = await runSftpOperation(sess, res, async (sftp) => {
+      // Resolve '.' or '~' to the actual absolute path. This one deliberately has
+      // no `reject`: a server that cannot realpath still gets the listing attempt
+      // against the path as given, and readdir below reports the real failure.
+      const resolvedPath = await new Promise((resolve) => {
+        sftp.realpath(dirPath, (err, absPath) => (err ? resolve(dirPath) : resolve(absPath)));
+      });
+      const listing = await readDirectory(sftp, resolvedPath as string);
+      return { resolvedPath, list: listing.entries, truncated: listing.truncated };
     });
 
     const entries = list.map((e) => ({
@@ -230,11 +259,9 @@ router.post('/ls', async (req, res) => {
       return a.name.localeCompare(b.name);
     });
 
-    res.json({ path: resolvedPath, entries });
+    res.json({ path: resolvedPath, entries, ...(truncated ? { truncated: true } : {}) });
   } catch (err) {
     sendSftpError(req, res, err);
-  } finally {
-    conn?.end();
   }
 });
 
@@ -318,7 +345,10 @@ router.get('/download', async (req, res) => {
 router.post('/upload', (req, res) => {
   let bb;
   try {
-    bb = Busboy({ headers: req.headers, limits: { files: 1 } });
+    // 'token' and 'path' come before the one file. Without limits busboy
+    // buffers unlimited fields of up to 1 MiB each before any token check.
+    // (partsLimit fires on reaching the number, hence one more than needed.)
+    bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 2, parts: 4, fieldSize: 8192 } });
   } catch {
     return res.status(400).json({ error: 'Expected a multipart/form-data upload' });
   }
@@ -365,9 +395,17 @@ router.post('/upload', (req, res) => {
     discardPartial(() => { conn?.end(); conn = null; });
   });
 
-  bb.on('field', (name, value) => { fields[name] = value; });
+  bb.on('field', (name, value, info) => {
+    if ((name !== 'token' && name !== 'path') || info?.valueTruncated) return fail(400, 'Unexpected form field');
+    fields[name] = value;
+  });
+  bb.on('fieldsLimit', () => fail(400, 'Too many form fields'));
+  bb.on('partsLimit', () => fail(400, 'Too many form parts'));
 
   bb.on('file', (name, fileStream, info) => {
+    // Busboy destroys a part's stream with an error when the body is cut short;
+    // a part with no listener would take the whole process down.
+    fileStream.on('error', () => {});
     if (settled || sawFile || name !== 'file') return fileStream.resume();
     sawFile = true;
 
@@ -542,20 +580,15 @@ router.post('/mkdir', async (req, res) => {
   if (!sess) return;
   if (!dirPath) return res.status(400).json({ error: 'path is required' });
 
-  let conn, sftp;
   try {
-    ({ conn, sftp } = await openSftp(sess));
-
-    await new Promise((resolve, reject) => {
+    await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
       sftp.mkdir(dirPath, (err) => (err ? reject(err) : resolve()));
-    });
+    }));
 
     await logAudit(req, 'sftp_mkdir', `${sess.node}/${sess.vmid}`, pathAuditMetadata(dirPath));
     res.json({ ok: true });
   } catch (err) {
     sendSftpError(req, res, err);
-  } finally {
-    conn?.end();
   }
 });
 
@@ -566,21 +599,16 @@ router.post('/delete', async (req, res) => {
   if (!sess) return;
   if (!targetPath) return res.status(400).json({ error: 'path is required' });
 
-  let conn, sftp;
   try {
-    ({ conn, sftp } = await openSftp(sess));
-
-    await new Promise((resolve, reject) => {
+    await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
       const op = isDirectory ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
       op(targetPath, (err) => (err ? reject(err) : resolve()));
-    });
+    }));
 
     await logAudit(req, isDirectory ? 'sftp_rmdir' : 'sftp_delete', `${sess.node}/${sess.vmid}`, pathAuditMetadata(targetPath));
     res.json({ ok: true });
   } catch (err) {
     sendSftpError(req, res, err);
-  } finally {
-    conn?.end();
   }
 });
 
@@ -597,16 +625,14 @@ router.post('/rename', async (req, res) => {
   if (!sourcePath) return res.status(400).json({ error: 'path is required' });
   const targetPath = posix.join(posix.dirname(sourcePath), name);
 
-  let conn, sftp;
   try {
-    ({ conn, sftp } = await openSftp(sess));
-    await new Promise((resolve, reject) => sftp.rename(sourcePath, targetPath, (err) => (err ? reject(err) : resolve())));
+    await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
+      sftp.rename(sourcePath, targetPath, (err) => (err ? reject(err) : resolve()));
+    }));
     await logAudit(req, 'sftp_rename', `${sess.node}/${sess.vmid}`, `${pathAuditMetadata(sourcePath)}; sameDirectory=true`);
     res.json({ ok: true });
   } catch (err) {
     sendSftpError(req, res, err);
-  } finally {
-    conn?.end();
   }
 });
 

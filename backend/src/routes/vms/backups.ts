@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { pipeline } from 'node:stream';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { backupTasks, users } from '../../db/schema/index.ts';
@@ -10,11 +11,13 @@ import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { notify, portalLink } from '../../utils/notify.ts';
 import { decodeNodeRef, nodeLookupCandidates } from '../../utils/nodeRef.ts';
-import { assertStorageExposed } from '../../utils/storageVisibility.ts';
+import { assertStorageExposed, filterExposedStorages } from '../../utils/storageVisibility.ts';
+import { assertRestoreAllowed } from '../../utils/restoreGuard.ts';
 import { readTaskProgress } from '../../utils/taskProgress.ts';
 import { parseUpid, inProgressVolids } from '../../utils/backupTask.ts';
 import { resolveRestoreGuestType } from '../../utils/backupGuestType.ts';
 import { allowOp } from './shared.ts';
+import { canonicalVmid } from '../../utils/validation.ts';
 
 const router = Router();
 
@@ -25,15 +28,20 @@ const router = Router();
 // backups by naming a foreign volid (IDOR). Unparseable volids are rejected.
 function volidBelongsToVm(volid, vmid) {
   const s = String(volid || '');
-  const target = Number.parseInt(vmid, 10);
+  const target = canonicalVmid(vmid);
+  if (target === null) return false;
+  // A volume id never contains dot-segments, backslashes or control characters.
+  // Refuse them outright so no later path resolution can make the id name a
+  // different archive than the one inspected here.
+  if (/(?:^|[/:])\.\.?(?:\/|$)|\\|[\x00-\x1f]/.test(s)) return false;
   const found = [];
   // Classic vzdump archives: <storage>:backup/vzdump-qemu-100-2024_05_01-….vma.zst
-  const vzdump = s.match(/vzdump-(?:qemu|lxc|openvz)-(\d+)-/);
-  if (vzdump) found.push(Number.parseInt(vzdump[1], 10));
+  for (const m of s.matchAll(/vzdump-(?:qemu|lxc|openvz)-(\d+)-/g)) found.push(Number.parseInt(m[1], 10));
   // PBS snapshots: <storage>:backup/vm/100/2026-07-06T22:37:18Z
-  const pbs = s.match(/(?:^|[:/])backup\/(?:vm|ct)\/(\d+)(?:\/|$)/);
-  if (pbs) found.push(Number.parseInt(pbs[1], 10));
-  // A volid that matches both forms must agree with the route VMID in both
+  for (const m of s.matchAll(/(?:^|[:/])backup\/(?:vm|ct)\/(\d+)(?=\/|$)/g)) found.push(Number.parseInt(m[1], 10));
+  // EVERY VMID the volid mentions, in either form, must be the route's VM. A
+  // first-match check would accept an id that names this VM once and another
+  // VM's archive afterwards.
   return found.length > 0 && found.every(id => id === target);
 }
 
@@ -194,7 +202,7 @@ router.get('/:node/:vmid/backup-storages', async (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
   try {
-    res.json(await getBackupStorages(node));
+    res.json(await filterExposedStorages(node, await getBackupStorages(node), { isAdmin: req.session.isAdmin }));
   } catch (err) {
     sendError(res, err);
   }
@@ -209,7 +217,17 @@ router.post('/:node/:vmid/backup', async (req, res) => {
   const { nodeName } = decodeNodeRef(node);
   const vmLabel = `#${vmid}${nodeName ? ` on ${nodeName}` : ''}`;
   try {
+    // Without a storage name Proxmox uses its default pool, which may be hidden.
+    if (!req.session.isAdmin && !storage) return res.status(400).json({ error: 'Choose a backup storage' });
     await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
+    // Rows are only brought up to date when someone reads them, so refresh the
+    // running ones before refusing on their account.
+    const running = await db.select().from(backupTasks)
+      .where(and(eq(backupTasks.vmid, parseInt(vmid, 10)), inArray(backupTasks.node, nodeLookupCandidates(node)), eq(backupTasks.status, 'running')));
+    await refreshBackupTasks(running);
+    if (running.some((task) => task.status === 'running')) {
+      return res.status(409).json({ error: 'A backup of this VM is already running' });
+    }
     const upid = await createVMBackup(node, vmid, { mode, compress, storage, notes });
     await logAudit(req, 'backup_create', `${node}/${vmid}`, storage || '');
     // Track the task so the UI can mark the archive as in progress instead of
@@ -251,6 +269,7 @@ router.delete('/:node/:vmid/backups/:storage/*volid', async (req, res) => {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   try {
+    await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
     await deleteVMBackup(node, storage, volid);
     await logAudit(req, 'backup_delete', `${node}/${vmid}`, volid);
     res.json({ ok: true });
@@ -284,6 +303,9 @@ router.post('/:node/:vmid/restore', async (req, res) => {
     const detected = await getGuestType(node, vmid);
     const guest = resolveRestoreGuestType({ volid: archive, detected, vmid });
     if (guest.error) return res.status(guest.status).json({ error: guest.error });
+    // The archived configuration replaces the current one: a member must not get
+    // back onto a VLAN they lost, or past their quota, through an old backup.
+    if (!req.session.isAdmin) await assertRestoreAllowed(req.session.userId, node, vmid, archive, detected ? guest.vmtype : null);
     const upid = await restoreVMBackup(node, vmid, archive, storage, guest.vmtype);
     await logAudit(req, 'vm_restore', `${node}/${vmid}`, archive);
     res.json({ ok: true, upid });
@@ -305,6 +327,7 @@ router.get('/:node/:vmid/backup-files/:storage/*volid', async (req, res) => {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   try {
+    await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
     const files = await listBackupFiles(node, storage, volid, filepath);
     res.json(files);
   } catch (err) {
@@ -323,8 +346,13 @@ router.get('/:node/:vmid/backup-download/:storage/*volid', async (req, res) => {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   if (!filepath) return res.status(400).json({ error: 'filepath is required' });
+  // Registered before the first await, so a client that leaves early still ends
+  // the upstream transfer (pipe() would leave it open).
+  const abort = new AbortController();
+  res.on('close', () => abort.abort());
   try {
-    const { stream, headers } = await downloadBackupFile(node, storage, volid, filepath);
+    await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
+    const { stream, headers } = await downloadBackupFile(node, storage, volid, filepath, abort.signal);
     const contentType = headers['content-type'] || 'application/octet-stream';
     // filepath is base64-encoded by Proxmox — decode to get real path
     let realName = 'download';
@@ -341,9 +369,11 @@ router.get('/:node/:vmid/backup-download/:storage/*volid', async (req, res) => {
     const safeName = realName.replace(/["\\\r\n]/g, '_').replace(/[^\x20-\x7E]/g, '_');
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-    stream.pipe(res);
+    pipeline(stream, res, (err) => {
+      if (err && !abort.signal.aborted) console.warn(`[backup-download] ${node}/${vmid}: ${err.message}`);
+    });
   } catch (err) {
-    sendError(res, err);
+    if (!res.headersSent && !abort.signal.aborted) sendError(res, err);
   }
 });
 

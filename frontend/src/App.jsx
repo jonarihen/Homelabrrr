@@ -1,6 +1,5 @@
-import {
-  createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet,
-} from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams } from 'react-router-dom';
+import { isValidVmRoute } from './utils/apiPath.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { ConsoleSessionsProvider } from './contexts/ConsoleSessionsContext.jsx';
 import { FeedbackProvider } from './contexts/FeedbackContext.jsx';
@@ -37,6 +36,12 @@ import EnergyBudgetPage from './pages/EnergyBudgetPage.jsx';
 import SupportPage from './pages/SupportPage.jsx';
 import PayPalPage from './pages/admin/PayPalPage.jsx';
 import { adminRoutePermissions, makeCan } from './utils/navSections.js';
+
+// Refuse a console or VM page whose URL would send requests somewhere else.
+function VmRoute({ children }) {
+  const { node, vmid } = useParams();
+  return isValidVmRoute(node, vmid) ? children : <Navigate to="/" replace />;
+}
 
 function PrivateRoute({ children, allow2faBypass }) {
   const { user, loading } = useAuth();
@@ -125,9 +130,9 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/energy" element={<PrivateRoute><EnergyBudgetPage /></PrivateRoute>} />
     <Route path="/support" element={<PrivateRoute><SupportPage /></PrivateRoute>} />
 
-    <Route path="/vm/:node/:vmid" element={<PrivateRoute><VMPage /></PrivateRoute>} />
-    <Route path="/vnc/:node/:vmid" element={<PrivateRoute><VNCPage /></PrivateRoute>} />
-    <Route path="/ssh/:node/:vmid" element={<PrivateRoute><SSHPage /></PrivateRoute>} />
+    <Route path="/vm/:node/:vmid" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />
+    <Route path="/vnc/:node/:vmid" element={<PrivateRoute><VmRoute><VNCPage /></VmRoute></PrivateRoute>} />
+    <Route path="/ssh/:node/:vmid" element={<PrivateRoute><VmRoute><SSHPage /></VmRoute></PrivateRoute>} />
     <Route path="/provision" element={<PrivateRoute><ProvisionPage /></PrivateRoute>} />
     <Route path="/websites" element={<PrivateRoute><WebsitesPage /></PrivateRoute>} />
     <Route path="/ssh-keys" element={<PrivateRoute><SSHKeysPage /></PrivateRoute>} />

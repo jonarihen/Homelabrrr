@@ -32,6 +32,8 @@ export function redact(value: unknown, seen = new WeakSet<object>()): unknown {
 
 export function redactText(value: unknown): string {
   return String(value || '')
+    // Drizzle puts the bound values (hashes, session ids) after "params:".
+    .replace(/(Failed query:[\s\S]*?\nparams:)[\s\S]*/g, `$1 ${REDACTED}`)
     .replace(/(PVEAPIToken=)[^\s"']+/gi, `$1${REDACTED}`)
     .replace(/(vmmgr-token-)[A-Za-z0-9._~+\/-]+/gi, `$1${REDACTED}`)
     .replace(/([?&](?:vncticket|token|secret|password)=)[^&\s]+/gi, `$1${REDACTED}`)

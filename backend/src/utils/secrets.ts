@@ -70,7 +70,9 @@ function encryptWithKey(value: string, key: Buffer, prefix: string): string {
 export function encryptSecret<T extends string | null | undefined>(value: T): T;
 export function encryptSecret(value: string | null | undefined): string | null | undefined {
   if (value === null || value === undefined || value === '') return value;
-  if (typeof value === 'string' && value.startsWith(`${V2_PREFIX}${CURRENT_KEY_ID}:`)) return value;
+  // Always encrypt. Returning input that merely looks encrypted would let a
+  // caller store a broken envelope (blocking key rotation), or paste another
+  // row's ciphertext into a field the server will later decrypt for them.
   return encryptWithKey(value, assertSecretEncryptionKey(), `${V2_PREFIX}${CURRENT_KEY_ID}:`);
 }
 

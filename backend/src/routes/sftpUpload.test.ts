@@ -603,3 +603,34 @@ test('a malformed file part preserves the original and discards the partial uplo
   assertCleaned(f);
   assert.deepEqual(f.renamed, []);
 });
+
+// A part the route skips used to have no 'error' listener, so a body cut short
+// inside it crashed the whole process. Form fields are bounded as well.
+async function rawUpload(t: test.TestContext, body: string) {
+  const server = app().listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as { port: number };
+  return new Promise<number>((resolve, reject) => {
+    const client = httpRequest({
+      host: '127.0.0.1', port, method: 'POST', path: '/api/sftp/upload',
+      headers: { 'Content-Type': 'multipart/form-data; boundary=upload-boundary' },
+    }, (response) => { response.resume(); resolve(response.statusCode!); });
+    client.on('error', reject);
+    client.end(body);
+  });
+}
+const part = (name: string, value: string) => `--upload-boundary\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+
+test('a cut-off part under an unexpected name is refused without taking the process down', async (t) => {
+  const status = await rawUpload(t, `--upload-boundary\r\nContent-Disposition: form-data; name="notfile"; filename="a"\r\n\r\nabc`);
+  assert.equal(status, 400);
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test('unexpected, oversized or excess form fields are refused', async (t) => {
+  assert.equal(await rawUpload(t, `${part('other', 'x')}--upload-boundary--\r\n`), 400);
+  assert.equal(await rawUpload(t, `${part('path', 'x'.repeat(9000))}--upload-boundary--\r\n`), 400);
+  assert.equal(await rawUpload(t, `${part('token', 'a')}${part('path', '/tmp')}${part('path', '/etc')}--upload-boundary--\r\n`), 400);
+});
+

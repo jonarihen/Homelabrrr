@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readBackupSanity, type BackupSanity } from './backupSanity.ts';
+import { pgCommandTarget } from './pgCommand.ts';
 
 const execFileAsync = promisify(execFile);
 const MAGIC = Buffer.from('HOMELABRRR-BACKUP-V1\n');
@@ -85,10 +86,11 @@ export async function verifyPostgresDump(path: string, options: RestoreVerificat
     created = true;
     await admin.query(`REVOKE CONNECT ON DATABASE "${name}" FROM PUBLIC`);
     phase = 'restore archive data';
+    const target = pgCommandTarget(targetUrl.toString());
     await execFileAsync('pg_restore', [
       '--exit-on-error', '--single-transaction', '--no-owner', '--no-privileges',
-      '--dbname', targetUrl.toString(), path,
-    ], { timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024 });
+      '--dbname', target.dbname, path,
+    ], { timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024, env: target.env });
     phase = 'check restored migrations and critical table row counts';
     const restored = new pg.Client({ connectionString: targetUrl.toString(), connectionTimeoutMillis: 10_000, query_timeout: 60_000 });
     let sanity: BackupSanity;

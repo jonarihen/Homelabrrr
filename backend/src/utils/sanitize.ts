@@ -6,6 +6,8 @@
  */
 export function redactUpstream(text) {
   return String(text ?? '')
+    // Drizzle query errors carry the SQL and every bound value.
+    .replace(/Failed query:[\s\S]*/g, 'A database error occurred')
     .replace(/https?:\/\/[\d.:]+\/api2\/json\S*/g, '[proxmox-api]')
     .replace(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?/g, '[internal-host]');
 }

@@ -12,4 +12,8 @@ fi
 
 git checkout main
 git pull --ff-only origin main
-docker compose up -d --build
+# Pick up patched base images and PostgreSQL minor releases; without the pull
+# the images already on this host are reused forever.
+docker compose pull postgres
+docker compose build --pull
+docker compose up -d

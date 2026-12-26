@@ -332,3 +332,13 @@ test('an unknown role is rejected without writing', async () => {
   const afterState = await readUser(targetId);
   assert.equal(afterState.row.can_manage_hosts, before.row.can_manage_hosts);
 });
+
+test('a batch cannot assign an owned guest under its other node spelling, or a non-canonical id', async () => {
+  await testDb.db.insert(vmAssignments).values({ user_id: otherId, node: 'pve', vmid: 901 });
+  const before = await readUser(targetId);
+  for (const add of [{ node: '1~pve', vmid: 901 }, { node: 'pve', vmid: 900 }, { node: '1~pve', vmid: 7 }, { node: '1~pve/101', vmid: 902 }]) {
+    const res = await request(adminApp).patch(`/users/${targetId}`).send({ vms: { add: [add] } });
+    assert.equal(res.status, 400, `${JSON.stringify(add)} -> ${JSON.stringify(res.body)}`);
+  }
+  assert.deepEqual((await readUser(targetId)).vms, before.vms);
+});

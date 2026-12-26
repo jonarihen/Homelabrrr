@@ -1,3 +1,4 @@
+import { sanitizeError } from '../../utils/sanitize.ts';
 import { Router } from 'express';
 import { eq, desc, getTableColumns } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
@@ -55,10 +56,10 @@ router.get('/status/:id', async (req: any, res: any) => {
       const task = await getTaskStatus(row.node, row.upid);
       if (task.status === 'stopped' && task.exitstatus !== 'OK') {
         await db.update(provisionedVms)
-          .set({ status: 'error', status_detail: task.exitstatus || 'Task failed' })
+          .set({ status: 'error', status_detail: sanitizeError(task.exitstatus || 'Task failed') })
           .where(eq(provisionedVms.id, row.id));
         row.status = 'error';
-        row.status_detail = task.exitstatus || 'Task failed';
+        row.status_detail = sanitizeError(task.exitstatus || 'Task failed');
       }
     } catch { /* ignore */ }
   }

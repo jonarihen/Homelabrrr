@@ -279,3 +279,25 @@ test('a download cancelled during the SSH handshake releases the connection', as
     listener.close();
   }
 });
+
+test('listing, mkdir and delete succeed, even when the guest never acknowledges CLOSE', async () => {
+  let reads = 0;
+  replies = {
+    REALPATH: (sftp, id) => sftp.name(id, [{ filename: '/home/operator', longname: '', attrs: {} }]),
+    OPENDIR: (sftp, id) => sftp.handle(id, Buffer.from('h')),
+    READDIR: (sftp, id) => (reads++ === 0
+      ? sftp.name(id, [{ filename: 'notes.txt', longname: '', attrs: { mode: 0o100644, size: 5, uid: 0, gid: 0, atime: 0, mtime: 0 } }])
+      : sftp.status(id, STATUS_CODE.EOF)),
+    CLOSE: () => {},
+    MKDIR: (sftp, id) => sftp.status(id, STATUS_CODE.OK),
+    REMOVE: (sftp, id) => sftp.status(id, STATUS_CODE.OK),
+  };
+  const listing = await request(app()).post('/api/sftp/ls').send({ token: TOKEN, path: '.' });
+  assert.equal(listing.status, 200, JSON.stringify(listing.body));
+  assert.equal(listing.body.path, '/home/operator');
+  assert.deepEqual(listing.body.entries.map((entry) => entry.name), ['notes.txt']);
+  assert.equal((await request(app()).post('/api/sftp/mkdir').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
+  assert.equal((await request(app()).post('/api/sftp/delete').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
+  await waitForConnectionsToClose();
+  replies = {};
+});

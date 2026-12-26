@@ -179,3 +179,33 @@ test('a transport error after ready reaches the browser as an error frame', asyn
     ssh2.Client.prototype.connect = originalConnect;
   }
 });
+
+// The server above accepts any method, including `none`, so it cannot show that
+// the key was actually used. This one only accepts a verified signature.
+async function strictServer(t, publicKey: string) {
+  const allowed = utils.parseKey(publicKey) as ssh2.ParsedKey;
+  const strict = new Server({ hostKeys: [hostKey.private] }, (client) => {
+    client.on('error', () => {});
+    client.on('authentication', (ctx) => {
+      if (ctx.method !== 'publickey' || !ctx.key.data.equals(allowed.getPublicSSH())) return ctx.reject(['publickey']);
+      if (ctx.signature && allowed.verify(ctx.blob!, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject(['publickey']);
+      return ctx.accept();
+    });
+  });
+  await new Promise<void>((resolve) => strict.listen(0, '127.0.0.1', resolve));
+  t.after(() => { strict.close(); });
+  return (strict.address() as { port: number }).port;
+}
+
+for (const [type, options] of [['ed25519', {}], ['rsa', { bits: 2048 }]] as const) {
+  test(`a passphrase-protected ${type} key authenticates, on the first use and from the parsed cache`, async (t) => {
+    const pair = utils.generateKeyPairSync(type as 'ed25519', { ...options, passphrase: 'key-pass', cipher: 'aes256-cbc', rounds: 16 });
+    const port = await strictServer(t, pair.public);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const conn = await createSshConnection({
+        host: '127.0.0.1', port, username: 'operator', privateKey: pair.private, passphrase: 'key-pass', hostFingerprint,
+      }) as ssh2.Client;
+      conn.end();
+    }
+  });
+}

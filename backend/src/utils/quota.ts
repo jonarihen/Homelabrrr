@@ -117,8 +117,9 @@ export async function refreshHardwareAllocation(
     if (new Set(rows.map(row => row.user_id)).size > 1) return;
     for (const row of rows) {
       const prev = row.resource_allocation;
-      if (!prev && !addDiskGb) continue;
-      // VMs assigned without an allocation get one seeded from their config.
+      // VMs assigned without an allocation get one seeded from their config,
+      // for CPU and memory growth as much as for disk growth.
+      if (!prev && !addDiskGb && !updates.config) continue;
       const base = prev ?? {
         cores: (Number(updates.config?.sockets) || 1) * (Number(updates.config?.cores) || 1),
         memoryMb: parseInt(String(updates.config?.memory ?? ''), 10) || 0,

@@ -2,6 +2,7 @@ import https from 'https';
 import http from 'http';
 import { URL } from 'url';
 import { decryptSecret } from './secrets.ts';
+import { limitUpstreamRequest, capUpstreamBody } from './upstreamLimits.ts';
 
 const ALLOW_INSECURE_UPSTREAM_TLS = process.env.ALLOW_INSECURE_UPSTREAM_TLS === 'true';
 
@@ -270,7 +271,9 @@ export class CaddyClient {
       const lib = this.protocol === 'https:' ? https : http;
       const req = lib.request(options, (res) => {
         const chunks = [];
-        res.on('data', (c) => chunks.push(c));
+        // Same size cap as the Proxmox and FortiGate clients: the registered
+        // URL is operator-supplied, so its response is not trusted to be small.
+        capUpstreamBody(req, res, 'Caddy', (c) => chunks.push(c));
         res.on('end', () => {
           const raw = Buffer.concat(chunks).toString();
           let parsed;
@@ -278,7 +281,11 @@ export class CaddyClient {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             resolve({ status: res.statusCode, body: parsed });
           } else {
-            const msg = parsed?.error || (typeof parsed === 'string' && parsed) || `HTTP ${res.statusCode}`;
+            // Caddy reports failures as {"error": "..."}. Anything else is not
+            // Caddy talking, and its body is never echoed: whatever answers at
+            // a registered URL must not be readable through an error message.
+            const reported = parsed && typeof parsed === 'object' && typeof parsed.error === 'string' ? parsed.error.slice(0, 300) : '';
+            const msg = reported || `HTTP ${res.statusCode}`;
             const err = new Error(`Caddy admin API error: ${msg}`);
             err.statusCode = res.statusCode;
             // Remote status, reflected for caller branching. Upstream text —
@@ -290,6 +297,7 @@ export class CaddyClient {
       });
       req.on('error', (err) => reject(new Error(`Caddy connection error: ${err.message}`)));
       req.setTimeout(15000, () => { req.destroy(); reject(new Error('Caddy admin API request timeout')); });
+      limitUpstreamRequest(req, 'Caddy');
       if (body) req.write(body);
       req.end();
     });

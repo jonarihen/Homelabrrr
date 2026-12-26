@@ -35,3 +35,11 @@ updates:
     directory: /
     patterns: ["*"]
     multi-ecosystem-group: monthly-maintenance
+  - package-ecosystem: docker-compose
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: monthly-maintenance
+    ignore:
+      # A PostgreSQL major needs a data migration of the pg_data volume.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

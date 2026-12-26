@@ -8,7 +8,9 @@ import { requirePermission } from '../../middleware/auth.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { teardownArtifacts } from '../../workflows/runner.ts';
 import { syncedSubnet } from '../../workflows/subnet.ts';
-import { pAssignments, pVlans, serializeNodeIdentity, userOwnsVlan } from './shared.ts';
+import { pAssignments, pVlans, refusedSelfGrant, serializeNodeIdentity, userOwnsVlan, refusedSharedVlan } from './shared.ts';
+import { revokeUserSftpSessions } from '../../utils/sftpSessions.ts';
+import { closeUserConsoles } from '../../utils/consoleSockets.ts';
 import {
   cleanupVlanPortForwards,
   deleteSyncUnlessForwarded,
@@ -184,6 +186,7 @@ router.put('/vlans/:id', pVlans, async (req, res) => {
   if (!req.session.isAdmin && !await userOwnsVlan(req.session.userId, existing.id)) {
     return res.status(403).json({ error: 'Access denied' });
   }
+  if (await refusedSharedVlan(req, res, existing.id)) return;
 
   const nextMode = mode || existing.mode || 'managed';
   if (!['managed', 'tagged_only'].includes(nextMode)) {
@@ -240,6 +243,7 @@ router.delete('/vlans/:id', pVlans, async (req, res) => {
   if (!req.session.isAdmin && !await userOwnsVlan(req.session.userId, vlan.id)) {
     return res.status(403).json({ error: 'Access denied' });
   }
+  if (await refusedSharedVlan(req, res, vlan.id)) return;
 
   const syncs = await db.select({
     // firewall_vlan_sync columns (was fvs.*)
@@ -317,7 +321,7 @@ router.delete('/vlans/:id', pVlans, async (req, res) => {
     );
     return res.status(409).json({
       error: 'VLAN cleanup did not complete on all synced firewalls. The VLAN was kept in the portal so you can retry safely.',
-      firewallCleanup: fwResults,
+      firewallCleanup: req.session.isAdmin ? fwResults : fwResults.map(({ firewall, status }) => ({ firewall, status })),
     });
   }
 
@@ -358,8 +362,10 @@ router.get('/users/:id/vlans', pAssignments, async (req, res) => {
 router.post('/users/:id/vlans', pAssignments, async (req, res) => {
   const { vlanId } = req.body;
   if (!vlanId) return res.status(400).json({ error: 'vlanId required' });
+  if (refusedSelfGrant(req, res, req.params.id)) return;
   try {
     await db.insert(userVlans).values({ user_id: Number(req.params.id), vlan_id: vlanId });
+    await logAudit(req, 'admin_assign_vlan', String(req.params.id), String(vlanId));
     res.json({ ok: true });
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -371,6 +377,11 @@ router.post('/users/:id/vlans', pAssignments, async (req, res) => {
 
 router.delete('/users/:id/vlans/:vlanId', pAssignments, async (req, res) => {
   await db.delete(userVlans).where(and(eq(userVlans.user_id, Number(req.params.id)), eq(userVlans.vlan_id, Number(req.params.vlanId))));
+  // The network grant is what SSH and SFTP targets are authorized against, so
+  // connections opened under it end now.
+  revokeUserSftpSessions(Number(req.params.id));
+  closeUserConsoles(Number(req.params.id));
+  await logAudit(req, 'admin_unassign_vlan', String(req.params.id), String(req.params.vlanId));
   res.json({ ok: true });
 });
 

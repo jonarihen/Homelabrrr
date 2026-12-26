@@ -194,6 +194,10 @@ router.post('/policies', pPolicies, async (req, res) => {
 router.delete('/policies/:policyId', pPolicies, async (req, res) => {
   const { firewallId } = req.query;
   if (!firewallId) return res.status(400).json({ error: 'firewallId required' });
+  // The id goes into a FortiGate REST path. It must be a plain policy id, so
+  // the policy inspected for ownership below is the policy that gets deleted.
+  const policyId = String(req.params.policyId);
+  if (!/^\d{1,10}$/.test(policyId)) return res.status(400).json({ error: 'Invalid policy id' });
 
   const fw = (await db.select().from(firewalls).where(eq(firewalls.id, Number(firewallId))).limit(1))[0];
   if (!fw) return res.status(404).json({ error: 'Firewall not found' });
@@ -203,26 +207,34 @@ router.delete('/policies/:policyId', pPolicies, async (req, res) => {
 
     // Non-admins can only delete policies involving their assigned VLANs
     if (!req.session.isAdmin) {
-      const policy = await client.getPolicy(req.params.policyId);
-      if (policy) {
-        const policyIntfs = [
-          ...((policy.srcintf || []).map(i => i.name)),
-          ...((policy.dstintf || []).map(i => i.name)),
-        ];
-        // Get user's VLAN interfaces on this firewall
-        const userSyncs = await db.select({ interface_name: firewallVlanSync.interface_name }).from(firewallVlanSync)
-          .innerJoin(userVlans, and(eq(userVlans.vlan_id, firewallVlanSync.vlan_id), eq(userVlans.user_id, req.session.userId)))
-          .where(eq(firewallVlanSync.firewall_id, Number(firewallId)));
-        const userIntfs = new Set(userSyncs.map(s => s.interface_name));
-        const hasAccess = policyIntfs.some(i => userIntfs.has(i));
-        if (!hasAccess) {
-          return res.status(403).json({ error: 'You do not have access to the VLANs in this policy' });
-        }
+      const policy = await client.getPolicy(policyId);
+      // Fail closed: without a policy to inspect there is no ownership to
+      // establish, so nothing is deleted on this caller's behalf.
+      if (!policy || typeof policy !== 'object' || String(policy.policyid ?? '') !== policyId) {
+        return res.status(404).json({ error: 'Policy not found' });
+      }
+      const sources = (policy.srcintf || []).map(i => i.name);
+      const destinations = (policy.dstintf || []).map(i => i.name);
+      // Get user's VLAN interfaces on this firewall
+      const userSyncs = await db.select({ interface_name: firewallVlanSync.interface_name }).from(firewallVlanSync)
+        .innerJoin(userVlans, and(eq(userVlans.vlan_id, firewallVlanSync.vlan_id), eq(userVlans.user_id, req.session.userId)))
+        .where(eq(firewallVlanSync.firewall_id, Number(firewallId)));
+      const userIntfs = new Set(userSyncs.map(s => s.interface_name));
+      // Both ends must be the caller's: a policy that merely touches one of their
+      // VLANs may be another tenant's access or an admin's isolation rule. Deny
+      // rules are only ever placed by an admin or a delegate, never removed here.
+      const labLink = fw.lab_vdom_link || 'lab-root0';
+      const hasAccess = sources.length > 0 && destinations.length > 0
+        && sources.every(i => userIntfs.has(i))
+        && destinations.every(i => userIntfs.has(i) || i === labLink)
+        && policy.action !== 'deny';
+      if (!hasAccess) {
+        return res.status(403).json({ error: 'You do not have access to the VLANs in this policy' });
       }
     }
 
-    await client.deletePolicy(req.params.policyId);
-    await logAudit(req, 'admin_delete_policy', `Policy ${req.params.policyId}`, `Firewall: ${fw.name}`);
+    await client.deletePolicy(policyId);
+    await logAudit(req, 'admin_delete_policy', `Policy ${policyId}`, `Firewall: ${fw.name}`);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: sanitizeError(err.message) });

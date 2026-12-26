@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-26 — Security hardening
+
+- Fixes from a full security review. The most serious let any signed-in user reach other VMs through a crafted address; several others could crash or freeze the portal.
+- Dependencies, Node.js and nginx are updated to their current patch releases.
+- You are signed out after 14 days even if you use the portal daily. A new password or 2FA reset by an administrator now also ends your API tokens.
+- Members: restoring or rolling back to a version on a VLAN you no longer have is refused, an expired lease must be renewed before the VM starts, and saved SSH targets can only be repointed by the VM's assigned user.
+- On a VLAN shared with others, members can only remove port forwards they created, and only an administrator can rename, unsync or delete it. Some external ports are reserved on the shared address.
+- Members publishing websites are limited to 10 sites and cannot take over a host the web server already serves.
+
 ## 2026-12-02 — Published electricity price curve
 
 - Energy & Budget charts today's and tomorrow's electricity price, including hours that are already published but still ahead. The amber line is now. Hours after the last published quarter stay blank; they are not estimated.

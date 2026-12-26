@@ -46,6 +46,12 @@ import {
 } from '../utils/publicIpAccess.ts';
 
 const router = Router();
+// These names end up in FortiGate requests and property strings.
+const FORTI_NAME_RE = /^[A-Za-z0-9._-]{1,35}$/;
+function invalidFortiName(values: Record<string, unknown>): string | null {
+  return Object.entries(values).find(([, v]) => v && !FORTI_NAME_RE.test(String(v)))?.[0] ?? null;
+}
+
 router.use(requireAuth);
 
 // Pools, addresses and assignments are administrative. Port-forward permissions
@@ -236,6 +242,12 @@ router.post('/pools', pPublicIps, async (req, res) => {
   if (!firewallId || !name || !externalInterface) {
     return res.status(400).json({ error: 'firewallId, name and externalInterface are required' });
   }
+  const badName = invalidFortiName({
+    externalInterface,
+    vdom: String(req.body.vdom || 'root').trim(),
+    labIngressInterface: String(req.body.labIngressInterface ?? req.body.lab_ingress_interface ?? '').trim(),
+  });
+  if (badName) return res.status(400).json({ error: `${badName} may only contain letters, digits, dot, underscore and hyphen` });
   const [firewall] = await db.select({ id: firewalls.id }).from(firewalls).where(eq(firewalls.id, firewallId)).limit(1);
   if (!firewall) {
     return res.status(404).json({ error: 'Firewall not found' });
@@ -310,6 +322,10 @@ router.patch('/pools/:id', pPublicIps, async (req, res) => {
     enabled: boolOr(req.body.enabled, pool.enabled),
     notes: req.body.notes === undefined ? pool.notes : String(req.body.notes || ''),
   };
+  const badName = invalidFortiName({
+    externalInterface: next.external_interface, vdom: next.vdom, labIngressInterface: next.lab_ingress_interface,
+  });
+  if (badName) return res.status(400).json({ error: `${badName} may only contain letters, digits, dot, underscore and hyphen` });
   if (!next.name || !next.external_interface) {
     return res.status(400).json({ error: 'name and externalInterface cannot be empty' });
   }
