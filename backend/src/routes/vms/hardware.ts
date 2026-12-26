@@ -1,10 +1,11 @@
 import { Router } from 'express';
-import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getSnapshots } from '../../proxmox.ts';
+import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getAllVMs, getSnapshots } from '../../proxmox.ts';
 import { withUserQuotaLock } from '../../utils/userQuotaLock.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
-import { assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
+import { usageByVm, assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
+import { db } from '../../db/client.ts';
 import { computeCpuTopology } from '../../utils/cpuTopology.ts';
 import { assertVmPolicyLocation, vmMigrationPending, withVmMigrationLock } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
@@ -59,18 +60,23 @@ router.put('/:node/:vmid/hardware', pHardware, async (req, res) => {
     // Check and apply one at a time per owner, so parallel edits cannot each
     // pass against the same usage.
     await withUserQuotaLock(quotaUserId, async () => {
-      // The VM's own config (pending changes included) is the baseline: the
-      // cached cluster list lags behind, and shows a running guest's old values.
       const config = await getVMConfig(node, vmid);
       if (!req.session.isAdmin) {
-        const curCores = (Number(config?.sockets) || 1) * (Number(config?.cores) || 1);
-        const curMemMb = Number(String(config?.memory ?? '').match(/(?:^|current=)(\d+)/)?.[1]) || 512;
+        // Measure the increase against what the quota already counts for this
+        // VM. That covers pending changes (kept in the allocation floor) and a
+        // running guest still at a larger size than its pending one. A VM that
+        // is not counted against this user is measured from its config.
+        const liveVms = await getAllVMs();
+        const counted = (await usageByVm(quotaUserId, db, liveVms)).get(Number(vmid));
+        const curCores = counted?.cores || (Number(config?.sockets) || 1) * (Number(config?.cores) || 1);
+        const curMemMb = (counted?.memoryGb || 0) * 1024
+          || Number(String(config?.memory ?? '').match(/(?:^|current=)(\d+)/)?.[1]) || 512;
         const newCores = updates.cores ? updates.sockets * updates.cores : curCores;
         const newMemMb = updates.memory || curMemMb;
         const addCores = Math.max(0, newCores - curCores);
         const addMemoryMb = Math.max(0, newMemMb - curMemMb);
         if (addCores > 0 || addMemoryMb > 0) {
-          await assertUserQuota(quotaUserId, { addCores, addMemoryMb });
+          await assertUserQuota(quotaUserId, { addCores, addMemoryMb }, db, liveVms);
         }
       }
 

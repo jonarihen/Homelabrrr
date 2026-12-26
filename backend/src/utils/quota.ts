@@ -36,6 +36,21 @@ export async function getUserResourceUsage(
   userId: number, database: DbOrTx = db, liveVms?: any[],
   diskFloor?: { vmid: number; diskGb: number },
 ): Promise<ResourceUsage> {
+  const usage: ResourceUsage = { cores: 0, memoryGb: 0, diskGb: 0, vmCount: 0 };
+  for (const resource of (await usageByVm(userId, database, liveVms, diskFloor)).values()) {
+    usage.cores += resource.cores;
+    usage.memoryGb += resource.memoryGb;
+    usage.diskGb += resource.diskGb;
+    usage.vmCount += resource.vmCount;
+  }
+  return usage;
+}
+
+/** The same total broken down by VM id, so an edit can be measured against what is counted. */
+export async function usageByVm(
+  userId: number, database: DbOrTx = db, liveVms?: any[],
+  diskFloor?: { vmid: number; diskGb: number },
+): Promise<Map<number, ResourceUsage>> {
   const assignments = await database.select({ vmid: vmAssignments.vmid, resource_allocation: vmAssignments.resource_allocation })
     .from(vmAssignments).where(eq(vmAssignments.user_id, userId));
   const jobs = await database.select({ id: provisionedVms.id, vmid: provisionedVms.vmid, steps: provisionedVms.steps, status: provisionedVms.status })
@@ -80,14 +95,7 @@ export async function getUserResourceUsage(
       diskGb: Math.max(diskFloor.diskGb, current?.diskGb || 0), vmCount: 1,
     });
   }
-  const usage: ResourceUsage = { cores: 0, memoryGb: 0, diskGb: 0, vmCount: 0 };
-  for (const resource of allocated.values()) {
-    usage.cores += resource.cores;
-    usage.memoryGb += resource.memoryGb;
-    usage.diskGb += resource.diskGb;
-    usage.vmCount += resource.vmCount;
-  }
-  return usage;
+  return allocated;
 }
 
 /**

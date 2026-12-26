@@ -72,10 +72,10 @@ test('a legacy row is pinned when resolved and then survives another host being 
   secondIsDown = false;
   assert.equal(await access.userOwnsVm(userId, `${first}~pve`, 105), true);
   assert.equal(await rowNode(105), `${first}~pve`);
-  // A bookmark or script still using the bare name keeps working.
-  assert.equal(await access.userOwnsVm(userId, 'pve', 105), true);
-  secondIsDown = true;
+  // Once pinned, the bare name no longer matches: leases and other per-VM rows
+  // are kept under the host-qualified ref.
   assert.equal(await access.userOwnsVm(userId, 'pve', 105), false);
+  secondIsDown = true;
   assert.equal(await access.userOwnsVm(userId, `${first}~pve`, 105), true);
   assert.equal(await access.userOwnsVm(userId, `${second}~pve`, 105), false);
 });

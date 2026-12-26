@@ -107,6 +107,17 @@ beforeEach(async () => {
   await testDb.db.delete(vmMigrations);
 });
 
+test('naming a VM without its host does not step around an expired lease', async () => {
+  const { leaseBlocksStart } = await import('./leases.ts');
+  await testDb.db.insert(vmLeases).values({ node: '1~pve1', vmid: 140, expires_at: new Date(Date.now() - 1000), expired: true });
+  assert.equal(await leaseBlocksStart('1~pve1', 140), true);
+  assert.equal(await leaseBlocksStart('pve1', 140), true);
+  assert.equal(await leaseBlocksStart('pve2', 140), false);
+  assert.equal(await leaseBlocksStart('pve1', 141), false);
+  await testDb.db.update(vmLeases).set({ exempt: true }).where(eq(vmLeases.vmid, 140));
+  assert.equal(await leaseBlocksStart('pve1', 140), false);
+});
+
 test('when a lease is renewed during the sweep, the sweep detects the updated expires_at, does not stop the VM, and does not mark it expired', async () => {
   await testDb.db.insert(vmLeases).values({
     node: '1~pve1',

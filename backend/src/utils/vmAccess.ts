@@ -60,7 +60,7 @@ export async function userOwnsVm(
       eq(vmAssignments.vmid, parsedVmid),
       inArray(vmAssignments.node, candidates),
     ));
-  if (rows.length === 0) return bareNameOwnsPinnedRow(userId, node, parsedVmid);
+  if (rows.length === 0) return false;
   if (rows.some((row) => row.node === String(node).trim())) return true;
   // Only a legacy bare-node row is left, and the request names a specific
   // host. Such a row must not stand for the same VM id on every registered
@@ -68,22 +68,6 @@ export async function userOwnsVm(
   // host id in the request. (VM deletion does its own, stricter verification of
   // legacy rows under the VM lock, and says so.)
   return hostVerifiedByCaller || legacyRowBelongsToHost(node, parsedVmid);
-}
-
-// A request naming only the node (bookmarks, API scripts) still has to match a
-// host-qualified row, on the host the action itself will resolve to.
-async function bareNameOwnsPinnedRow(userId: number, node: string, vmid: number): Promise<boolean> {
-  const { hostId, nodeName } = decodeNodeRef(node);
-  if (hostId !== null) return false;
-  const rows = await db.select({ node: vmAssignments.node }).from(vmAssignments)
-    .where(and(eq(vmAssignments.user_id, userId), eq(vmAssignments.vmid, vmid)));
-  if (!rows.some((row) => decodeNodeRef(row.node).nodeName === nodeName)) return false;
-  try {
-    const host = await hostForNode(nodeName, { vmid, strict: true });
-    return rows.some((row) => row.node === `${host.id}~${nodeName}`);
-  } catch {
-    return false;
-  }
 }
 
 // Whether a bare-node assignment row means the VM on the host this node ref

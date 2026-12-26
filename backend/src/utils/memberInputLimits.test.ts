@@ -4,7 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import ssh2 from 'ssh2';
 import {
   assertSafePrivateKey, MAX_BCRYPT_ROUNDS, MAX_PRIVATE_KEY_BYTES,
 } from './sshKeyGuard.ts';
@@ -12,8 +11,9 @@ import { derivePublicKey } from './sshPublicKey.ts';
 import { MAX_LIST_ENTRIES, MAX_LIST_ROUNDS, readDirectory } from './sftpList.ts';
 import { proxySshShell } from './sshConnect.ts';
 import { Client as SSHClient } from 'ssh2';
+import { fixtureKeyPair } from '../testUtils/sshKeys.ts';
 
-const encryptedKey = (rounds: number) => ssh2.utils.generateKeyPairSync('ed25519', {
+const encryptedKey = (rounds: number) => fixtureKeyPair('ed25519', {
   passphrase: 'pw', cipher: 'aes256-ctr', rounds,
 }).private;
 
@@ -21,7 +21,7 @@ test('keys with an ordinary KDF cost are accepted and still parse', () => {
   const key = encryptedKey(16);
   assert.doesNotThrow(() => assertSafePrivateKey(key, 'pw'));
   assert.match(derivePublicKey(key, 'pw'), /^ssh-ed25519 /);
-  assert.doesNotThrow(() => assertSafePrivateKey(ssh2.utils.generateKeyPairSync('ed25519').private));
+  assert.doesNotThrow(() => assertSafePrivateKey(fixtureKeyPair().private));
 });
 
 test('a key that states an excessive KDF cost is refused before it is parsed', () => {

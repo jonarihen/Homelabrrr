@@ -1142,8 +1142,15 @@ export async function getVMBackups(node, vmid, database: DbOrTx = db, { onIncomp
   const storages = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/storage`);
   const backupStorages = storages.filter(s => s.active && s.enabled && s.content?.includes('backup'));
   // Disabled entries include storages limited to other nodes, so only an enabled
-  // storage that is not responding makes the list partial.
+  // storage that is not responding makes the list partial. One an administrator
+  // switched off looks the same here; only the cluster config tells them apart.
   if (storages.some(s => s.enabled && !s.active && s.content?.includes('backup'))) onIncomplete?.();
+  else if (onIncomplete) {
+    try {
+      const configured = await makeRequest(host, 'GET', '/storage');
+      if (configured.some(s => s.disable && s.content?.includes('backup'))) onIncomplete();
+    } catch { onIncomplete(); }
+  }
   const allBackups = [];
   for (const s of backupStorages) {
     try {

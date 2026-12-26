@@ -4,16 +4,9 @@ import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import ssh2 from 'ssh2';
 import { createSshConnection, proxySshShell } from './sshConnect.ts';
+import { fixtureKeyPair } from '../testUtils/sshKeys.ts';
 
 const { Server, utils } = ssh2;
-
-function fixtureKeyPair() {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const key = utils.generateKeyPairSync('ed25519');
-    if (!(utils.parseKey(key.private) instanceof Error)) return key;
-  }
-  throw new Error('Could not generate a parseable SSH fixture key');
-}
 
 const hostKey = fixtureKeyPair();
 const clientKey = fixtureKeyPair();
@@ -199,7 +192,7 @@ async function strictServer(t, publicKey: string) {
 
 for (const [type, options] of [['ed25519', {}], ['rsa', { bits: 2048 }]] as const) {
   test(`a passphrase-protected ${type} key authenticates, on the first use and from the parsed cache`, async (t) => {
-    const pair = utils.generateKeyPairSync(type as 'ed25519', { ...options, passphrase: 'key-pass', cipher: 'aes256-cbc', rounds: 16 });
+    const pair = fixtureKeyPair(type, { ...options, passphrase: 'key-pass', cipher: 'aes256-cbc', rounds: 16 });
     const port = await strictServer(t, pair.public);
     for (let attempt = 0; attempt < 2; attempt++) {
       const conn = await createSshConnection({

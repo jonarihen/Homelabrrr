@@ -9,6 +9,7 @@ import { sshClientError } from '../utils/sshError.ts';
 import { requestContext } from '../utils/logger.ts';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
 import { sessions, users, vmAssignments } from '../db/schema/index.ts';
+import { fixtureKeyPair } from '../testUtils/sshKeys.ts';
 
 const { Server, utils } = ssh2;
 const { STATUS_CODE } = utils.sftp;
@@ -55,14 +56,6 @@ ssh2.Client.prototype.connect = function (...args) {
     throw err;
   }
 };
-
-function fixtureKeyPair() {
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const key = utils.generateKeyPairSync('ed25519');
-    if (!(utils.parseKey(key.private) instanceof Error)) return key;
-  }
-  throw new Error('Could not generate a parseable SSH fixture key');
-}
 
 const hostKey = fixtureKeyPair();
 const clientKey = fixtureKeyPair();
