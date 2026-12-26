@@ -183,6 +183,26 @@ export async function getUserQuota(userId: number, database: DbOrTx = db): Promi
 }
 
 /**
+ * Quota check for resizing an existing VM (hardware edit, restore, rollback).
+ * The increase is measured against what the quota already counts for it, which
+ * covers pending changes and a running guest still at its larger size. A VM not
+ * counted against this user is measured from `current`, its configuration.
+ * An omitted size in `next` is unchanged.
+ */
+export async function assertResizeQuota(
+  userId: number, vmid: number,
+  current: { cores: number; memoryMb: number }, next: { cores?: number; memoryMb?: number },
+): Promise<void> {
+  const liveVms = await getAllVMs();
+  const counted = (await usageByVm(userId, db, liveVms)).get(vmid);
+  const cores = counted?.cores || current.cores;
+  const memoryMb = (counted?.memoryGb || 0) * 1024 || current.memoryMb;
+  const addCores = Math.max(0, (next.cores || 0) - cores);
+  const addMemoryMb = Math.max(0, (next.memoryMb || 0) - memoryMb);
+  if (addCores || addMemoryMb) await assertUserQuota(userId, { addCores, addMemoryMb }, db, liveVms);
+}
+
+/**
  * Throws a 403-tagged error (utils/httpError.ts) when the requested additional
  * allocation would push the user over any of their quotas. Admins and users with no quotas
  * set pass straight through. Deltas are what the request ADDS on top of the

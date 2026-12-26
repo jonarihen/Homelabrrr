@@ -1,11 +1,10 @@
 import { Router } from 'express';
-import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getAllVMs, getSnapshots } from '../../proxmox.ts';
+import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getSnapshots } from '../../proxmox.ts';
 import { withUserQuotaLock } from '../../utils/userQuotaLock.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
-import { usageByVm, assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
-import { db } from '../../db/client.ts';
+import { assertResizeQuota, assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
 import { computeCpuTopology } from '../../utils/cpuTopology.ts';
 import { assertVmPolicyLocation, vmMigrationPending, withVmMigrationLock } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
@@ -62,22 +61,10 @@ router.put('/:node/:vmid/hardware', pHardware, async (req, res) => {
     await withUserQuotaLock(quotaUserId, async () => {
       const config = await getVMConfig(node, vmid);
       if (!req.session.isAdmin) {
-        // Measure the increase against what the quota already counts for this
-        // VM. That covers pending changes (kept in the allocation floor) and a
-        // running guest still at a larger size than its pending one. A VM that
-        // is not counted against this user is measured from its config.
-        const liveVms = await getAllVMs();
-        const counted = (await usageByVm(quotaUserId, db, liveVms)).get(Number(vmid));
-        const curCores = counted?.cores || (Number(config?.sockets) || 1) * (Number(config?.cores) || 1);
-        const curMemMb = (counted?.memoryGb || 0) * 1024
-          || Number(String(config?.memory ?? '').match(/(?:^|current=)(\d+)/)?.[1]) || 512;
-        const newCores = updates.cores ? updates.sockets * updates.cores : curCores;
-        const newMemMb = updates.memory || curMemMb;
-        const addCores = Math.max(0, newCores - curCores);
-        const addMemoryMb = Math.max(0, newMemMb - curMemMb);
-        if (addCores > 0 || addMemoryMb > 0) {
-          await assertUserQuota(quotaUserId, { addCores, addMemoryMb }, db, liveVms);
-        }
+        await assertResizeQuota(quotaUserId, Number(vmid), {
+          cores: (Number(config?.sockets) || 1) * (Number(config?.cores) || 1),
+          memoryMb: Number(String(config?.memory ?? '').match(/(?:^|current=)(\d+)/)?.[1]) || 512,
+        }, { cores: updates.cores ? updates.sockets * updates.cores : undefined, memoryMb: updates.memory });
       }
 
       await updateVMConfig(node, vmid, updates);

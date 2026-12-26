@@ -1,5 +1,5 @@
 import { db } from '../db/client.ts';
-import { assertUserQuota } from './quota.ts';
+import { assertResizeQuota } from './quota.ts';
 import { checkVlanAssignment } from './vlanAccess.ts';
 import { httpError } from './httpError.ts';
 import { getBackupConfig, getGuestType, getLXCConfig, getSnapshotConfig, getVMConfigCurrent } from '../proxmox.ts';
@@ -36,7 +36,7 @@ export function parseConfigText(text: string): Record<string, string> {
   return config;
 }
 
-async function assertConfigAllowed(userId: number, current: Record<string, unknown>, restored: Record<string, unknown>) {
+async function assertConfigAllowed(userId: number, vmid: string, current: Record<string, unknown>, restored: Record<string, unknown>) {
   const present = nicsOf(current);
   // Members are placed on the default bridge; keep to the bridges the VM is on.
   const bridges = present.length ? present.map((nic) => nic.bridge) : ['vmbr0'];
@@ -48,11 +48,9 @@ async function assertConfigAllowed(userId: number, current: Record<string, unkno
       throw httpError(409, 'That version puts the VM on a network you are no longer assigned to — ask an administrator to restore it');
     }
   }
-  const was = sizeOf(current);
-  const becomes = sizeOf(restored);
-  const addCores = Math.max(0, becomes.cores - was.cores);
-  const addMemoryMb = Math.max(0, becomes.memoryMb - was.memoryMb);
-  if (addCores || addMemoryMb) await assertUserQuota(userId, { addCores, addMemoryMb });
+  // With no guest to overwrite there is no current size either.
+  const was = Object.keys(current).length ? sizeOf(current) : { cores: 0, memoryMb: 0 };
+  await assertResizeQuota(userId, Number(vmid), was, sizeOf(restored));
 }
 
 // Reading the old configuration must succeed: without it nothing can be checked,
@@ -75,12 +73,12 @@ function currentConfig(node: string, vmid: string, vmtype: string) {
 export async function assertRestoreAllowed(userId: number, node: string, vmid: string, volid: string, existingType: string | null) {
   const current = existingType ? await readConfig(() => currentConfig(node, vmid, existingType)) : {};
   const restored = parseConfigText(await readConfig(() => getBackupConfig(node, volid)));
-  await assertConfigAllowed(userId, current, restored);
+  await assertConfigAllowed(userId, vmid, current, restored);
 }
 
 export async function assertRollbackAllowed(userId: number, node: string, vmid: string, snapname: string) {
   const vmtype = (await getGuestType(node, vmid)) || 'qemu';
   const current = await readConfig(() => currentConfig(node, vmid, vmtype));
   const restored = await readConfig(() => getSnapshotConfig(node, vmid, vmtype, snapname));
-  await assertConfigAllowed(userId, current, restored as Record<string, unknown>);
+  await assertConfigAllowed(userId, vmid, current, restored as Record<string, unknown>);
 }
