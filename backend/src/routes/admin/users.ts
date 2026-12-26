@@ -3,16 +3,20 @@ import { createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { and, eq, desc, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { users, roles, rolePermissions, apiTokens, vmAssignments, userVlans, loginAttempts, recoveryCodes } from '../../db/schema/index.ts';
+import { users, roles, rolePermissions, apiTokens, vmAssignments, userVlans, loginAttempts, recoveryCodes, webauthnCredentials } from '../../db/schema/index.ts';
 import { isUniqueViolation, isForeignKeyViolation } from '../../db/errors.ts';
 import { getAllVMs } from '../../proxmox.ts';
 import { requireAdmin, requireInteractiveSession } from '../../middleware/auth.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { logAudit, logAuditTx } from '../../utils/audit.ts';
 import { syncVmTagsSafe } from '../../utils/vmTags.ts';
-import { validateObject, validatePassword, validateUsername } from '../../utils/validation.ts';
+import { canonicalVmid, validateObject, validatePassword, validateUsername } from '../../utils/validation.ts';
+import { usernameCollidesWithVmTag } from '../../utils/usernameTags.ts';
+import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
 import { changeCredentials } from '../../utils/accountSecurity.ts';
-import { pAssignments, pUsers } from './shared.ts';
+import { assignedUnderAnyAlias, pAssignments, pUsers, refusedSelfGrant } from './shared.ts';
+import { revokeUserSftpSessions } from '../../utils/sftpSessions.ts';
+import { closeUserConsoles } from '../../utils/consoleSockets.ts';
 import { LOCKOUT_MAX, LOCKOUT_WINDOW_MS, ensureCanManageTargetUser, parseQuotaValue, parseRoleId, roleRef } from './userHelpers.ts';
 
 const router = Router();
@@ -73,6 +77,9 @@ router.post('/users', pUsers, async (req, res) => {
   if (isAdmin && !req.session.isAdmin) {
     return res.status(403).json({ error: 'Only admins can create admin accounts' });
   }
+  if (!req.session.isAdmin && await usernameCollidesWithVmTag(username)) {
+    return res.status(400).json({ error: 'That name is already used as a VM tag' });
+  }
   const hash = bcrypt.hashSync(password, 10);
   try {
     const [r] = await db.insert(users).values({ username, password: hash, is_admin: !!isAdmin }).returning({ id: users.id });
@@ -92,8 +99,13 @@ router.post('/users/:id/reset-2fa', requireAdmin, async (req, res) => {
   // Credential reset ends the target's sessions (the admin's own is kept if self-targeted).
   const { version, revoked } = await changeCredentials(db, user.id, { totp_enabled: false, totp_secret: null }, req.sessionID);
   if (user.id === req.session.userId) req.session.credentialsVersion = version;
+  // A reset after a lost or compromised factor must leave nothing that still
+  // proves it: recovery codes, passkeys (which count again once TOTP is
+  // re-enrolled) and API tokens go with the TOTP secret.
   await db.delete(recoveryCodes).where(eq(recoveryCodes.user_id, user.id));
-  await logAudit(req, 'admin_reset_2fa', req.params.id, `revoked_sessions=${revoked}`);
+  const passkeys = await db.delete(webauthnCredentials).where(eq(webauthnCredentials.user_id, user.id)).returning({ id: webauthnCredentials.id });
+  const tokens = await db.delete(apiTokens).where(eq(apiTokens.user_id, user.id)).returning({ id: apiTokens.id });
+  await logAudit(req, 'admin_reset_2fa', req.params.id, `revoked_sessions=${revoked}; passkeys=${passkeys.length}; api_tokens=${tokens.length}`);
   res.json({ ok: true });
 });
 
@@ -147,6 +159,9 @@ router.put('/users/:id/username', pUsers, async (req, res) => {
   try { username = validateUsername(req.body?.username); }
   catch (err) { return res.status(400).json({ error: err.message, code: err.code, field: err.field }); }
   const [previous] = await db.select({ username: users.username }).from(users).where(eq(users.id, Number(req.params.id))).limit(1);
+  if (!req.session.isAdmin && previous?.username !== username && await usernameCollidesWithVmTag(username)) {
+    return res.status(400).json({ error: 'That name is already used as a VM tag' });
+  }
   try {
     await db.update(users).set({ username }).where(eq(users.id, Number(req.params.id)));
     await retagUserVms(req.params.id, previous?.username);
@@ -169,15 +184,33 @@ async function retagUserVms(userId, previousUsername) {
   }
 }
 
+async function holdsResourcesWithoutSecondFactor(userId: number): Promise<boolean> {
+  const [target] = await db.select({ totp_enabled: users.totp_enabled }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!target || target.totp_enabled) return false;
+  const [vm] = await db.select({ id: vmAssignments.id }).from(vmAssignments).where(eq(vmAssignments.user_id, userId)).limit(1);
+  if (vm) return true;
+  const [vlan] = await db.select({ id: userVlans.id }).from(userVlans).where(eq(userVlans.user_id, userId)).limit(1);
+  return !!vlan;
+}
+
 router.put('/users/:id/password', pUsers, async (req, res) => {
   if (!await ensureCanManageTargetUser(req, res, req.params.id)) return;
   let password;
   try { password = validatePassword(req.body?.password); }
   catch (err) { return res.status(400).json({ error: err.message, code: err.code, field: err.field }); }
+  // Setting someone else's password is signing in as them (unless they have a
+  // second factor). A delegate may not do that to an account that holds VMs or
+  // network access the delegate was never given.
+  if (!req.session.isAdmin && Number(req.params.id) !== req.session.userId
+    && await holdsResourcesWithoutSecondFactor(Number(req.params.id))) {
+    return res.status(403).json({ error: 'This user has VMs or VLANs and no second factor — ask an administrator to reset their password' });
+  }
   const hash = bcrypt.hashSync(password, 10);
   const { version, revoked } = await changeCredentials(db, Number(req.params.id), { password: hash }, req.sessionID);
   if (Number(req.params.id) === req.session.userId) req.session.credentialsVersion = version;
-  await logAudit(req, 'admin_reset_password', req.params.id, `revoked_sessions=${revoked}`);
+  // A password reset is a recovery step: tokens minted before it end too.
+  const tokens = await db.delete(apiTokens).where(eq(apiTokens.user_id, Number(req.params.id))).returning({ id: apiTokens.id });
+  await logAudit(req, 'admin_reset_password', req.params.id, `revoked_sessions=${revoked}; api_tokens=${tokens.length}`);
   res.json({ ok: true });
 });
 
@@ -186,6 +219,9 @@ router.put('/users/:id/require-2fa', requireAdmin, async (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
   const { enabled } = req.body;
   await db.update(users).set({ require_2fa: !!enabled }).where(eq(users.id, Number(req.params.id)));
+  // Open consoles belong to sessions that did not meet the new requirement.
+  if (enabled) closeUserConsoles(Number(req.params.id));
+  await logAudit(req, 'admin_toggle_permission', String(req.params.id), `require_2fa=${enabled ? 1 : 0}`);
   res.json({ ok: true });
 });
 
@@ -380,8 +416,10 @@ function planUserPatch(body, isAdmin) {
     plan.vmAdd = add.map((raw) => {
       const item = patchSection(raw, 'vms.add item', ['node', 'vmid'], ['node', 'vmid']);
       const node = typeof item.node === 'string' ? item.node.trim() : '';
-      const vmid = parseRoleId(item.vmid);
-      if (!node || node.length > 255 || vmid === null) throw new PatchError(400, 'Each VM needs a node and integer vmid');
+      const vmid = canonicalVmid(item.vmid);
+      if (!node || node.length > 255 || vmid === null || !isValidNodeName(decodeNodeRef(node).nodeName)) {
+        throw new PatchError(400, 'Each VM needs a node and integer vmid');
+      }
       return { node, vmid };
     });
     plan.vmRemove = parseIdList(v.remove, 'vms.remove');
@@ -425,9 +463,12 @@ router.patch('/users/:id', pAssignments, async (req, res) => {
     if (err instanceof PatchError) return res.status(err.status).json({ error: err.message });
     throw err;
   }
+  // A delegate must not grant themselves VMs or VLANs (see refusedSelfGrant).
+  if ((plan.vmAdd?.length || plan.vlanAdd?.length) && refusedSelfGrant(req, res, userId)) return;
 
   const audits = [];
   const tagSync = [];
+  let requires2faNow = false;
   let after;
   try {
     after = await db.transaction(async (tx) => {
@@ -470,6 +511,7 @@ router.patch('/users/:id', pAssignments, async (req, res) => {
       }
       if (plan.require2fa !== undefined && plan.require2fa !== before.require_2fa) {
         patch.require_2fa = plan.require2fa;
+        requires2faNow = plan.require2fa;
         audits.push({ action: 'admin_toggle_permission', target: String(userId), detail: `require_2fa=${plan.require2fa ? 1 : 0}` });
       }
       if (plan.quotas) {
@@ -496,6 +538,9 @@ router.patch('/users/:id', pAssignments, async (req, res) => {
         }
       }
       for (const vm of plan.vmAdd || []) {
+        if (await assignedUnderAnyAlias(tx, vm.node, vm.vmid)) {
+          throw new PatchError(400, 'A VM or VLAN in this change is already assigned');
+        }
         await tx.insert(vmAssignments).values({ user_id: userId, node: vm.node, vmid: vm.vmid });
         tagSync.push(vm);
         audits.push({ action: 'admin_assign_vm', target: before.username, detail: `${vm.node}/${vm.vmid}` });
@@ -528,6 +573,12 @@ router.patch('/users/:id', pAssignments, async (req, res) => {
     throw err;
   }
 
+  // Taking a VLAN away, or newly requiring 2FA, also ends the SSH, SFTP and
+  // console connections opened before the change.
+  if (plan.vlanRemove?.length || requires2faNow) {
+    revokeUserSftpSessions(userId);
+    closeUserConsoles(userId);
+  }
   res.json({ ...after, applied: audits.length });
   void syncBatchVmTags(tagSync);
 });

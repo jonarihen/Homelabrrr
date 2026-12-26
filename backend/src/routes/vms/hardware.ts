@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { getVMStatus, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getAllVMs, getSnapshots } from '../../proxmox.ts';
+import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getSnapshots } from '../../proxmox.ts';
+import { withUserQuotaLock } from '../../utils/userQuotaLock.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
-import { assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
+import { assertResizeQuota, assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
 import { computeCpuTopology } from '../../utils/cpuTopology.ts';
 import { assertVmPolicyLocation, vmMigrationPending, withVmMigrationLock } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
@@ -55,23 +56,23 @@ router.put('/:node/:vmid/hardware', pHardware, async (req, res) => {
     // a user at their quota can still shrink resources. The owner is resolved
     // for admins too, so conflicting owner rows answer 409 before any change.
     const quotaUserId = await vmQuotaUserId(node, Number(vmid), req.session.userId);
-    if (!req.session.isAdmin) {
-      const current = (await getAllVMs()).find((v) => Number(v.vmid) === Number(vmid));
-      const curCores = current?.maxcpu || 0;
-      const curMemMb = (current?.maxmem || 0) / (1024 * 1024);
-      const newCores = updates.cores ? updates.sockets * updates.cores : curCores;
-      const newMemMb = updates.memory || curMemMb;
-      const addCores = Math.max(0, newCores - curCores);
-      const addMemoryMb = Math.max(0, newMemMb - curMemMb);
-      if (addCores > 0 || addMemoryMb > 0) {
-        await assertUserQuota(quotaUserId, { addCores, addMemoryMb });
+    // Check and apply one at a time per owner, so parallel edits cannot each
+    // pass against the same usage.
+    await withUserQuotaLock(quotaUserId, async () => {
+      const config = await getVMConfig(node, vmid);
+      if (!req.session.isAdmin) {
+        await assertResizeQuota(quotaUserId, Number(vmid), {
+          cores: (Number(config?.sockets) || 1) * (Number(config?.cores) || 1),
+          memoryMb: Number(String(config?.memory ?? '').match(/(?:^|current=)(\d+)/)?.[1]) || 512,
+        }, { cores: updates.cores ? updates.sockets * updates.cores : undefined, memoryMb: updates.memory });
       }
-    }
 
-    await updateVMConfig(node, vmid, updates);
-    await refreshHardwareAllocation(node, Number(vmid), {
-      ...(updates.cores ? { cores: updates.sockets * updates.cores } : {}),
-      ...(updates.memory ? { memoryMb: updates.memory } : {}),
+      await updateVMConfig(node, vmid, updates);
+      await refreshHardwareAllocation(node, Number(vmid), {
+        ...(updates.cores ? { cores: updates.sockets * updates.cores } : {}),
+        ...(updates.memory ? { memoryMb: updates.memory } : {}),
+        config,
+      });
     });
     await logAudit(req, 'vm_hardware_change', `${node}/${vmid}`, details.join(', '));
     res.json({ ok: true });
@@ -113,9 +114,10 @@ router.put('/:node/:vmid/resize-disk', pHardware, async (req, res) => {
     // the disk's current size from the VM config. The growth is charged to
     // the VM's owner, not to an operator resizing someone else's VM.
     // Uncached: a cached size from just before an earlier resize would inflate the delta.
-    const config = await getVMConfigCurrent(node, vmid);
     // Resolved for admins too: conflicting owner rows answer 409 before the resize.
     const quotaUserId = await vmQuotaUserId(node, Number(vmid), req.session.userId);
+    await withUserQuotaLock(quotaUserId, async () => {
+    const config = await getVMConfigCurrent(node, vmid);
     let addDiskGb = 0;
     if (size.startsWith('+')) {
       addDiskGb = sizeToGb(size.slice(1)) || 0;
@@ -133,6 +135,7 @@ router.put('/:node/:vmid/resize-disk', pHardware, async (req, res) => {
 
     await resizeVMDisk(node, vmid, disk, size);
     await refreshHardwareAllocation(node, Number(vmid), { addDiskGb, config });
+    });
     await logAudit(req, 'vm_disk_resize', `${node}/${vmid}`, `${disk}=${size}`);
     res.json({ ok: true });
   } catch (err) {

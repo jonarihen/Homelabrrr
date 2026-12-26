@@ -116,7 +116,7 @@ docker run --rm \
   -v <project>_db_data:/old:ro \
   -v $(pwd)/backend:/app -w /app \
   --network <project>_internal \
-  node:26.5.1-alpine sh -c "npm ci --omit=dev --ignore-scripts && \
+  node:26.15.1-alpine3.24 sh -c "npm ci --omit=dev --ignore-scripts && \
     node src/scripts/importSqlite.ts --source /old/db.sqlite \
     --target postgres://homelabrrr:$POSTGRES_PASSWORD@postgres:5432/homelabrrr --null-orphans"
 

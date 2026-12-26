@@ -15,8 +15,10 @@ export function csvCell(value: CsvCell): string {
   } else {
     text = value;
     if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    // Spreadsheets in ';' locales split there, so a later piece can be a formula.
+    text = text.replace(/([;\t]\s*"?)(?=[=+\-@])/g, "$1'");
   }
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  return /[",;\t\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 export function csvLine(cells: CsvCell[]): string {

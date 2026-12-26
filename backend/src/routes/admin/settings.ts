@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { users, vmAssignments, vmLeases, settings } from '../../db/schema/index.ts';
-import { setSetting } from '../../db/settings.ts';
 import { getAllVMs } from '../../proxmox.ts';
 import { requireAdmin } from '../../middleware/auth.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
@@ -13,7 +12,6 @@ import { getLeaseSettings, setLeaseSettings, computeLeaseView, updateLease, rene
 import { getCapacitySettings, setCapacitySettings } from '../../utils/capacity.ts';
 import { MEMORY_MODES } from '../../utils/capacityPolicy.ts';
 import { serializeNodeIdentity } from './shared.ts';
-import { BANK_TRANSFER_SETTING } from '../../services/supportMethods.ts';
 
 const router = Router();
 
@@ -26,15 +24,10 @@ router.get('/settings', requireAdmin, async (req, res) => {
   res.json(result);
 });
 
-// Keys with their own endpoint (reauthentication, audit) cannot be written here.
-const DEDICATED_SETTINGS = new Set([BANK_TRANSFER_SETTING]);
-
-router.put('/settings/:key', requireAdmin, async (req, res) => {
-  if (DEDICATED_SETTINGS.has(req.params.key)) return res.status(403).json({ error: 'This setting has its own endpoint' });
-  const { value } = req.body;
-  await setSetting(req.params.key, String(value));
-  res.json({ ok: true });
-});
+// There is no generic writer: every setting has its own endpoint, with that
+// setting's validation, re-authentication and audit entry. A key written here
+// would skip all of them.
+router.put('/settings/:key', requireAdmin, (_req, res) => res.status(403).json({ error: 'This setting has its own endpoint' }));
 
 // ─── Capacity policy (node memory pre-check) ────────────────────────────────
 // How the provisioning pre-flight treats memory: off / warn (default) / block,

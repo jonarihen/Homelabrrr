@@ -3,8 +3,12 @@ import { getSnapshots, createSnapshot, deleteSnapshot, rollbackSnapshot } from '
 import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { allowOp } from './shared.ts';
+import { assertRollbackAllowed } from '../../utils/restoreGuard.ts';
+import { leaseBlocksStart } from '../../utils/leases.ts';
 
 const router = Router();
+
+const MAX_SNAPSHOTS_PER_VM = 25;
 
 // ─── VM Snapshots ───────────────────────────────────────────────────────────
 
@@ -34,6 +38,13 @@ router.post('/:node/:vmid/snapshots', async (req, res) => {
   }
   if (!name) return res.status(400).json({ error: 'Snapshot name is required' });
   try {
+    // Snapshots grow on shared storage and are not part of any quota.
+    if (!req.session.isAdmin) {
+      const existing = await getSnapshots(node, vmid, 'qemu').catch(() => getSnapshots(node, vmid, 'lxc')).catch(() => []);
+      if ((existing || []).filter((s) => s.name !== 'current').length >= MAX_SNAPSHOTS_PER_VM) {
+        return res.status(409).json({ error: `A VM can have at most ${MAX_SNAPSHOTS_PER_VM} snapshots — delete one first` });
+      }
+    }
     let upid;
     try { upid = await createSnapshot(node, vmid, 'qemu', name, description, vmstate); }
     catch { upid = await createSnapshot(node, vmid, 'lxc', name, description, false); }
@@ -68,6 +79,13 @@ router.post('/:node/:vmid/snapshots/:snapname/rollback', async (req, res) => {
     return res.status(403).json({ error: 'You can only roll back snapshots on VMs assigned to you' });
   }
   try {
+    if (!req.session.isAdmin) {
+      // A snapshot taken with RAM state comes back running.
+      if (await leaseBlocksStart(node, vmid)) {
+        return res.status(409).json({ error: 'This VM\'s lease has expired — renew it before rolling back' });
+      }
+      await assertRollbackAllowed(req.session.userId, node, vmid, snapname);
+    }
     try { await rollbackSnapshot(node, vmid, 'qemu', snapname); }
     catch { await rollbackSnapshot(node, vmid, 'lxc', snapname); }
     await logAudit(req, 'snapshot_rollback', `${node}/${vmid}`, snapname);

@@ -122,6 +122,9 @@ export const managedVips = pgTable(
       onDelete: 'set null',
     }),
     public_ip_id: integer('public_ip_id'),
+    // Who created the forward. On a VLAN shared by several members this, not
+    // the target address, decides who may remove it.
+    created_by_user_id: integer('created_by_user_id'),
   },
   (t) => [
     uniqueIndex('managed_vips_firewall_id_vip_name_unique').on(t.firewall_id, t.vip_name),

@@ -13,11 +13,15 @@ import backupsRouter from './vms/backups.ts';
 import snapshotsRouter from './vms/snapshots.ts';
 import scheduleRouter from './vms/schedule.ts';
 import myVlansRouter from './vms/myVlans.ts';
+import { validateVmRouteParams } from './vms/shared.ts';
 
 export { vncSessions } from './vms/console.ts';
 
 const router = Router();
 router.use(requireAuth);
+// Every VM route below is /:node/:vmid[/...] (the list and /my-vlans are
+// single-segment and do not match): validate both identifiers once, here.
+router.use('/:node/:vmid', validateVmRouteParams);
 
 router.use(listRouter);
 router.use(leaseRouter);

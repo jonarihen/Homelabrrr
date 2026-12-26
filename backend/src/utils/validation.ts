@@ -51,8 +51,30 @@ export function validatePort(value: unknown, field = 'port'): number {
   return boundedInteger(value, { field, min: 1, max: 65535 });
 }
 
+// A guest id exactly as Proxmox writes it: decimal digits, no sign, no leading
+// zero, 100–999999999. Looser parses disagree with each other (parseInt reads
+// "100/../105" as 100, while the raw string names a different API path), so
+// every layer that authorizes on a VM id or addresses one upstream uses this
+// single definition: utils/vmAccess.ts, proxmox.ts and the route guards.
+const CANONICAL_VMID_RE = /^[1-9]\d{2,8}$/;
+const VMID_MIN = 100;
+const VMID_MAX = 999_999_999;
+
+/** The VM id as an integer, or null when the value is not a canonical VM id. */
+export function canonicalVmid(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= VMID_MIN && value <= VMID_MAX ? value : null;
+  }
+  if (typeof value !== 'string' || !CANONICAL_VMID_RE.test(value)) return null;
+  return Number(value);
+}
+
 export function validateVmid(value: unknown, field = 'vmid'): number {
-  return boundedInteger(value, { field, min: 100, max: 999_999_999 });
+  const vmid = canonicalVmid(value);
+  if (vmid === null) {
+    throw new ValidationError(`${field} must be a VM id between ${VMID_MIN} and ${VMID_MAX}`, { field });
+  }
+  return vmid;
 }
 
 export function validateVlanTag(value: unknown, field = 'vlan'): number {
@@ -88,10 +110,17 @@ export function validateObject<T extends Record<string, unknown>>(value: unknown
   return value as T;
 }
 
+// Names the audit trail uses for actors that are not accounts.
+const RESERVED_USERNAMES = new Set(['system', 'anonymous']);
+
 export function validateUsername(value: unknown): string {
-  return boundedString(value, {
+  const username = boundedString(value, {
     field: 'username', min: 3, max: USERNAME_MAX_LENGTH, pattern: /^[A-Za-z0-9._-]+$/,
   });
+  if (RESERVED_USERNAMES.has(username.toLowerCase())) {
+    throw new ValidationError('That username is reserved', { field: 'username' });
+  }
+  return username;
 }
 
 export function validatePassword(value: unknown, field = 'password'): string {

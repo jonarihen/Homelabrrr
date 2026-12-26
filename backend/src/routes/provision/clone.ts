@@ -7,6 +7,7 @@ import { sendError, hasHttpStatus, tagStatus } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { recordBackgroundProvisionFailure } from '../../services/provisionFailure.ts';
 import { checkVlanAssignment } from '../../utils/vlanAccess.ts';
+import { vmAssignees } from '../../utils/vmAccess.ts';
 import { assertStorageExposed } from '../../utils/storageVisibility.ts';
 import { computeCpuTopology } from '../../utils/cpuTopology.ts';
 import { assertNodeCapacity } from '../../utils/capacity.ts';
@@ -50,6 +51,14 @@ router.post('/clone', async (req: any, res: any) => {
       .where(and(eq(vmTemplates.id, numericTemplateId), eq(vmTemplates.enabled, true))).limit(1)
     : [];
   if (!template) return res.status(404).json({ error: 'Template not found' });
+  // The source can change hands after registration. A guest assigned to another
+  // member is their VM, and a clone would hand its disks to this caller.
+  if (!user.is_admin) {
+    const assignees = await vmAssignees(template.node, template.vmid);
+    if (assignees.some((a) => !a.isAdmin && a.userId !== req.session.userId)) {
+      return res.status(403).json({ error: 'This template\'s source VM is assigned to another user — ask an administrator to check it' });
+    }
+  }
 
   // Charged and sent to PVE as-is, so only plain positive integers: "0" would
   // be charged as 0 but built as 2 vCPUs, "+500" would become a relative resize.
@@ -171,6 +180,7 @@ router.post('/clone', async (req: any, res: any) => {
       ...cloudInitOpts,
       description,
       vlanTag: vlanTag ? parseInt(vlanTag) : null,
+      restrictNics: !user.is_admin,
     }), { kind: 'provision', id: provisionId, requestId: req.requestId })
       .catch((err: any) => recordBackgroundProvisionFailure(provisionId, newVmid, 'provision_clone_background_failed', err))
       .finally(() => releaseCapacityAfter(template.node, upid, releaseCapacity));

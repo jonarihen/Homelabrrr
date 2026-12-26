@@ -98,18 +98,52 @@ export function isProhibitedManagementAddress(address: string): boolean {
 }
 
 /**
+ * Refuse a management target (a Caddy admin API host, an SSH host) that is, or
+ * resolves to, an address no management interface can live on: loopback,
+ * link-local, cloud metadata, unspecified, multicast or reserved space. Private
+ * ranges are accepted, because that is where these systems are expected to be.
+ *
+ * Applied when a target is registered or changed. Like the download guard it
+ * does not defend against DNS rebinding; it stops the direct cases, so a
+ * delegated editor cannot aim the backend at itself or at a metadata service.
+ * Throws an Error carrying statusCode 400 and a message safe to show.
+ */
+export async function assertManagementTargetAddress(host: string, label: string): Promise<void> {
+  const fail = (message: string) => Object.assign(new Error(message), { statusCode: 400, status: 400 });
+  const clean = String(host || '').trim().replace(/^\[|\]$/g, '');
+  if (!clean || clean.toLowerCase() === 'localhost') throw fail(`${label} cannot be this server itself`);
+  let addresses: string[];
+  if (isIP(clean)) {
+    addresses = [clean];
+  } else {
+    try {
+      addresses = (await dns.lookup(clean, { all: true, verbatim: true })).map((r) => r.address);
+    } catch {
+      throw fail(`${label} could not be resolved`);
+    }
+  }
+  if (addresses.length === 0 || addresses.some(isProhibitedManagementAddress)) {
+    throw fail(`${label} resolves to a loopback, link-local or otherwise reserved address`);
+  }
+}
+
+/**
  * Resolve the URL's host and throw if any resolved address is internal.
  * No-op when ALLOW_INTERNAL_IMAGE_URLS=true.
  */
-export async function assertPublicDownloadUrl(url: string): Promise<void> {
-  if (process.env.ALLOW_INTERNAL_IMAGE_URLS === 'true') return;
-
+export async function assertPublicDownloadUrl(url: string): Promise<string> {
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
     throw new Error('Invalid URL');
   }
+  // Parsers disagree on these (a backslash is a path separator to this one, not
+  // necessarily to the downloader), and the downloader gets the raw text.
+  if (parsed.username || parsed.password || /[\\\s\u0000-\u001f\u007f]/.test(url)) {
+    throw new Error('URL must not contain credentials, backslashes or whitespace');
+  }
+  if (process.env.ALLOW_INTERNAL_IMAGE_URLS === 'true') return parsed.href;
 
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
   let addresses;
@@ -129,4 +163,5 @@ export async function assertPublicDownloadUrl(url: string): Promise<void> {
       'URL resolves to an internal/reserved address. Set ALLOW_INTERNAL_IMAGE_URLS=true to allow internal image sources.'
     );
   }
+  return parsed.href;
 }

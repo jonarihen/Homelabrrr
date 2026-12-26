@@ -27,12 +27,27 @@ import { hashInviteToken, inviteStatus, summarizeInvitePreset, INVITE_PERMISSION
 import type { StoredInvitePreset } from '../utils/invites.ts';
 import { API_TOKEN_SCOPES } from '../utils/apiTokenScopes.ts';
 import { validateObject, validatePassword, validateUsername } from '../utils/validation.ts';
+import { usernameCollidesWithVmTag } from '../utils/usernameTags.ts';
 import {
   consumeRecoveryCode, hashRecoveryCode, parseStoredSession, removeWebauthnCredential,
   changeCredentials, resolveWebauthnConfig, revokeOtherStoredSessions, revokeStoredSession,
 } from '../utils/accountSecurity.ts';
 
 const router = Router();
+
+// The per-user confirmation budget is cleared on success, so it does not bound
+// how often a signed-in caller who knows the password can make the server run
+// bcrypt. This counts every attempt.
+const confirmationLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Failures already spend the per-user budget below; this bounds successes.
+  skipFailedRequests: true,
+  keyGenerator: (req: any) => `confirm:${req.session?.userId ?? 'anonymous'}`,
+  message: { error: 'Too many confirmation requests, please try again later.' },
+});
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -125,31 +140,22 @@ function regenerateSession(req: any): Promise<void> {
 // Redesign R8: each accounting touch is one short transaction so the prune,
 // count, and insert observe a single consistent window.
 
-// Prune expired rows and return the number of attempts still inside the window.
-async function pruneAndCountTwoFactor(username: string): Promise<number> {
-  const windowStart = Date.now() - TWO_FACTOR_WINDOW_MS;
-  return db.transaction(async (tx) => {
-    await tx.delete(twoFactorAttempts).where(lt(twoFactorAttempts.attempted_at, windowStart));
-    const [{ c }] = await tx
-      .select({ c: count() })
-      .from(twoFactorAttempts)
-      .where(and(eq(twoFactorAttempts.username, username), gt(twoFactorAttempts.attempted_at, windowStart)));
-    return c;
-  });
-}
-
-// Record one failed attempt (pruning first) and return the new in-window count.
-async function recordTwoFactorFailure(username: string): Promise<number> {
+// Reserve one attempt before the code is checked, so parallel guesses cannot all
+// read a count under the limit. Returns how many attempts are now in the window,
+// or null when the budget is already spent. A success clears the rows.
+async function reserveTwoFactorAttempt(userId: number, username: string): Promise<number | null> {
   const now = Date.now();
   const windowStart = now - TWO_FACTOR_WINDOW_MS;
   return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(209, ${Number(userId)})`);
     await tx.delete(twoFactorAttempts).where(lt(twoFactorAttempts.attempted_at, windowStart));
-    await tx.insert(twoFactorAttempts).values({ username, attempted_at: now });
     const [{ c }] = await tx
       .select({ c: count() })
       .from(twoFactorAttempts)
       .where(and(eq(twoFactorAttempts.username, username), gt(twoFactorAttempts.attempted_at, windowStart)));
-    return c;
+    if (c >= TWO_FACTOR_MAX) return null;
+    await tx.insert(twoFactorAttempts).values({ username, attempted_at: now });
+    return c + 1;
   });
 }
 
@@ -218,9 +224,11 @@ router.post('/login', loginLimiter, async (req, res, next) => {
   // all. A misconfiguration must never be a cheaper bypass than the protection.
   warnIfProxyMismatch(req);
 
-  // Prune expired attempts and read the in-window (username, ip) count in one
-  // short transaction. attempted_at is epoch-ms.
+  // Prune, count the in-window (username, ip) attempts and reserve this one in
+  // one short transaction, so parallel requests cannot all pass the same count.
+  // attempted_at is epoch-ms.
   const attemptCount = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(212, hashtext(${`${username}|${clientIp}`}))`);
     await tx.delete(loginAttempts).where(lt(loginAttempts.attempted_at, windowStart));
     const [{ c }] = await tx
       .select({ c: count() })
@@ -230,6 +238,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
         eq(loginAttempts.ip, clientIp),
         gt(loginAttempts.attempted_at, windowStart),
       ));
+    if (c < LOCKOUT_MAX) await tx.insert(loginAttempts).values({ username, ip: clientIp, attempted_at: now });
     return c;
   });
 
@@ -238,16 +247,18 @@ router.post('/login', loginLimiter, async (req, res, next) => {
   }
 
   const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
-  const passwordOk = bcrypt.compareSync(password, user ? user.password : DUMMY_PASSWORD_HASH);
+  const passwordOk = await bcrypt.compare(password, user ? user.password : DUMMY_PASSWORD_HASH);
   if (!user || !passwordOk) {
-    await db.insert(loginAttempts).values({ username, ip: clientIp, attempted_at: now });
-    await logAudit({ session: { username: username }, headers: req.headers, ip: req.ip } as any, 'login_failed', username, '');
+    // The name is whatever an anonymous caller typed: reduce it before it
+    // reaches the audit trail or a Discord message.
+    const shownName = username.replace(/[^A-Za-z0-9._@-]/g, '?').slice(0, 64);
+    await logAudit({ session: { username: shownName }, headers: req.headers, ip: req.ip } as any, 'login_failed', shownName, '');
     const remaining = LOCKOUT_MAX - (attemptCount + 1);
     if (remaining <= 0) {
       // This failed attempt just tripped the lockout — notify once (subsequent
       // attempts short-circuit at the guard above, so this fires a single time).
       notify('security.lockout', {
-        domain: username,
+        domain: shownName,
         status: 'locked out',
         detail: `Account locked after ${LOCKOUT_MAX} failed logins from ${clientIp || 'unknown address'}`,
         url: portalLink('/admin/audit-log'),
@@ -307,8 +318,8 @@ router.post('/verify-2fa', verifyTwoFactorLimiter, async (req, res, next) => {
   if (!code) return res.status(400).json({ error: 'Code required' });
 
   const pendingUsername = req.session.pendingUsername;
-  const currentAttempts = await pruneAndCountTwoFactor(pendingUsername);
-  if (currentAttempts >= TWO_FACTOR_MAX) {
+  const attempts = await reserveTwoFactorAttempt(req.session.pendingUserId, pendingUsername);
+  if (attempts === null) {
     clearPendingAuth(req);
     return res.status(423).json({ error: 'Two-factor verification locked — too many invalid codes. Sign in again in 10 minutes.' });
   }
@@ -319,9 +330,8 @@ router.post('/verify-2fa', verifyTwoFactorLimiter, async (req, res, next) => {
     return res.status(400).json({ error: 'Invalid state' });
   }
 
-  const isValid = verifyTotp(code, decryptSecret(user.totp_secret));
+  const isValid = verifyTotp(code, decryptSecret(user.totp_secret), user.id);
   if (!isValid) {
-    const attempts = await recordTwoFactorFailure(pendingUsername);
     const remaining = TWO_FACTOR_MAX - attempts;
     if (remaining <= 0) {
       clearPendingAuth(req);
@@ -389,6 +399,21 @@ router.get('/invite/:token', inviteLimiter, async (req, res) => {
   });
 });
 
+// An open invite must not outlive the authority of whoever generated it: a
+// deleted, demoted or stripped creator's links would otherwise still mint
+// accounts. A preset that grants anything needs an admin creator.
+async function inviteCreatorStillAllowed(tx: any, invite: any, preset: any): Promise<boolean> {
+  // A creator id cleared by the foreign key means the account is gone.
+  if (!invite.created_by) return !invite.created_by_username;
+  const [creator] = await tx.select().from(users).where(eq(users.id, invite.created_by)).limit(1);
+  if (!creator) return false;
+  if (creator.is_admin) return true;
+  const grants = !!preset.isAdmin || preset.roleId != null || preset.maxCores != null || preset.maxMemoryGb != null
+    || preset.maxStorageGb != null || (preset.vlanIds || []).length > 0 || Object.values(preset.permissions || {}).some(Boolean);
+  if (grants) return false;
+  return (await effectivePermissions(creator)).can_manage_users;
+}
+
 // Redeem an invite: create the account with EXACTLY the preset's grants inside
 // a single transaction, then mark the invite used and log the user straight in.
 router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
@@ -410,9 +435,13 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
     return res.status(400).json({ error: err.message, code: err.code, field: err.field });
   }
 
+  if (await usernameCollidesWithVmTag(username)) {
+    return res.status(400).json({ error: 'That username is not available', field: 'username' });
+  }
+
   // preset is a jsonb object (no JSON.parse); flags are real booleans now.
   const preset: any = invite!.preset || {};
-  const hash = bcrypt.hashSync(password, 10);
+  const hash = await bcrypt.hash(password, 10);
   const require2fa = !!invite!.require_2fa;
 
   let newUser;
@@ -423,6 +452,11 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
       if (inviteStatus(fresh) !== 'open') {
         const err: any = new Error('INVITE_CONSUMED');
         err.code = 'INVITE_CONSUMED';
+        throw err;
+      }
+      if (!await inviteCreatorStillAllowed(tx, fresh, preset)) {
+        const err: any = new Error('INVITE_CONSUMED');
+        err.code = 'INVITE_CREATOR_REVOKED';
         throw err;
       }
       const perms = preset.permissions || {};
@@ -462,6 +496,9 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
   } catch (err: any) {
     if (err.code === 'INVITE_CONSUMED') {
       return res.status(410).json({ error: 'This invite has already been used.' });
+    }
+    if (err.code === 'INVITE_CREATOR_REVOKED') {
+      return res.status(410).json({ error: 'This invite is no longer valid — ask for a new one.' });
     }
     if (isUniqueViolation(err)) {
       return res.status(400).json({ error: 'Username already exists' });
@@ -517,14 +554,18 @@ router.get('/me', async (req, res) => {
 // for "you are not signed in".
 const CONFIRMATION_FAILED = 'CONFIRMATION_FAILED';
 
-router.put('/change-username', requireAuth, requireInteractiveSession, async (req, res) => {
+router.put('/change-username', requireAuth, requireInteractiveSession, requireRecentReauthentication, async (req, res) => {
   let username;
   try { username = validateUsername(req.body?.username); }
   catch (err: any) { return res.status(400).json({ error: err.message, code: err.code, field: err.field }); }
   const previous = req.session.username;
+  if (await usernameCollidesWithVmTag(username)) {
+    return res.status(400).json({ error: 'That name is already used as a tag in Proxmox — choose another' });
+  }
   try {
     await db.update(users).set({ username }).where(eq(users.id, req.session.userId));
     req.session.username = username;
+    await logAudit(req, 'username_changed', username, `from=${previous}`);
     // Re-stamp the PVE owner tag on this user's VMs; the old username is
     // gone from the users table, so pass it as retired.
     const vms = await db
@@ -541,7 +582,7 @@ router.put('/change-username', requireAuth, requireInteractiveSession, async (re
   }
 });
 
-router.put('/change-password', requireAuth, requireInteractiveSession, async (req, res) => {
+router.put('/change-password', requireAuth, requireInteractiveSession, confirmationLimiter, async (req, res) => {
   try { validateObject(req.body, { fields: ['currentPassword', 'newPassword'], required: ['currentPassword', 'newPassword'] }); }
   catch (err: any) { return res.status(400).json({ error: err.message, code: err.code, field: err.field }); }
   const { currentPassword } = req.body;
@@ -555,12 +596,12 @@ router.put('/change-password', requireAuth, requireInteractiveSession, async (re
     return res.status(401).json({ error: 'Unauthorized' });
   }
   if (!await reserveConfirmationAttempt(req)) return res.status(423).json(CONFIRMATION_LOCKED);
-  if (!bcrypt.compareSync(currentPassword, user.password)) {
+  if (!await bcrypt.compare(currentPassword, user.password)) {
     return res.status(403).json({ error: 'Current password is incorrect', code: CONFIRMATION_FAILED });
   }
   await clearTwoFactorAttempts(confirmationKey(req));
 
-  const hash = bcrypt.hashSync(newPassword, 10);
+  const hash = await bcrypt.hash(newPassword, 10);
   // A changed password must end every other sign-in, or a stolen session outlives it.
   const { version, revoked } = await changeCredentials(db, req.session.userId, { password: hash }, req.sessionID);
   req.session.credentialsVersion = version;
@@ -569,7 +610,7 @@ router.put('/change-password', requireAuth, requireInteractiveSession, async (re
   res.json({ ok: true, revokedSessions: revoked });
 });
 
-router.post('/reauthenticate', requireAuth, requireInteractiveSession, async (req, res) => {
+router.post('/reauthenticate', requireAuth, requireInteractiveSession, confirmationLimiter, async (req, res) => {
   try { validateObject(req.body, { fields: ['password', 'code'], required: ['password'] }); }
   catch (err: any) { return res.status(400).json({ error: err.message, code: err.code, field: err.field }); }
   const { password, code = '' } = req.body || {};
@@ -579,11 +620,11 @@ router.post('/reauthenticate', requireAuth, requireInteractiveSession, async (re
     .where(eq(users.id, req.session.userId))
     .limit(1);
   if (!await reserveConfirmationAttempt(req)) return res.status(423).json(CONFIRMATION_LOCKED);
-  if (!user || !bcrypt.compareSync(String(password || ''), user.password)) {
+  if (!user || !await bcrypt.compare(String(password || ''), user.password)) {
     return res.status(403).json({ error: 'Password confirmation failed', code: CONFIRMATION_FAILED });
   }
   if (user.totp_enabled) {
-    const valid = verifyTotp(code, decryptSecret(user.totp_secret));
+    const valid = verifyTotp(code, decryptSecret(user.totp_secret), req.session.userId);
     if (!valid) return res.status(403).json({ error: 'Second-factor confirmation failed', code: CONFIRMATION_FAILED });
   }
   await clearTwoFactorAttempts(confirmationKey(req));
@@ -876,13 +917,13 @@ router.post('/verify-recovery-code', verifyTwoFactorLimiter, async (req, res, ne
   const pendingUsername = req.session.pendingUsername;
   if (!userId || !pendingUsername) return res.status(400).json({ error: 'No pending authentication' });
   // Same per-username budget as TOTP: recovery codes can't be guessed around the lockout.
-  if ((await pruneAndCountTwoFactor(pendingUsername)) >= TWO_FACTOR_MAX) {
+  const attempts = await reserveTwoFactorAttempt(userId, pendingUsername);
+  if (attempts === null) {
     clearPendingAuth(req);
     return res.status(423).json({ error: 'Two-factor verification locked — too many invalid codes. Sign in again in 10 minutes.' });
   }
   const hash = hashRecoveryCode(req.body?.code);
   if (!(await consumeRecoveryCode(db, userId, hash))) {
-    const attempts = await recordTwoFactorFailure(pendingUsername);
     if (attempts >= TWO_FACTOR_MAX) clearPendingAuth(req);
     return res.status(attempts >= TWO_FACTOR_MAX ? 423 : 401).json({ error: 'Invalid or already-used recovery code' });
   }

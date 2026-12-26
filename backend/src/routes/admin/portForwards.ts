@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vlans, firewalls, firewallVlanSync, managedVips, publicIps, publicIpPools, publicIpAssignments } from '../../db/schema/index.ts';
+import { vlans, firewalls, firewallVlanSync, managedVips, publicIps, publicIpPools, publicIpAssignments, userVlans } from '../../db/schema/index.ts';
 import { createClient } from '../../fortigate.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { logAudit } from '../../utils/audit.ts';
@@ -212,6 +212,22 @@ router.get('/firewalls/:id/vm-targets', pPortForwards, async (req, res) => {
 });
 
 // Create a new port forward (VIP + firewall policy in root VDOM)
+const DEFAULT_RESERVED_PORTS = '22,23,25,53,80,161,443,500,541,3389,4443,4500,8006,8010,8181,8443,10443';
+function reservedExternalPorts(): Set<number> {
+  return new Set(String(process.env.PORT_FORWARD_RESERVED_PORTS || DEFAULT_RESERVED_PORTS)
+    .split(',').map((p) => Number.parseInt(p.trim(), 10)).filter(Number.isInteger));
+}
+
+// Membership of a VLAN does not make another member's forward yours. On a
+// shared VLAN only its creator may remove it: the target address cannot decide,
+// because a member chooses the address saved for their own VM.
+async function mayRemoveForwardOnVlan(userId: number, firewallId: number, forward: { vlan_interface: string | null; created_by_user_id: number | null }) {
+  const holders = await db.select({ userId: userVlans.user_id }).from(userVlans)
+    .innerJoin(firewallVlanSync, eq(firewallVlanSync.vlan_id, userVlans.vlan_id))
+    .where(and(eq(firewallVlanSync.firewall_id, firewallId), eq(firewallVlanSync.interface_name, forward.vlan_interface || '')));
+  return !holders.some((h) => h.userId !== userId) || forward.created_by_user_id === userId;
+}
+
 router.post('/firewalls/:id/vips', pPortForwards, async (req, res) => {
   const fw = (await db.select().from(firewalls).where(eq(firewalls.id, Number(req.params.id))).limit(1))[0];
   if (!fw) return res.status(404).json({ error: 'Firewall not found' });
@@ -221,7 +237,7 @@ router.post('/firewalls/:id/vips', pPortForwards, async (req, res) => {
   // behavior: the firewall's default WAN address. Only the *id* is accepted —
   // the address, interface and gateway are always resolved server-side from the
   // stored pool, never taken from the client.
-  const publicIpId = req.body.publicIpId ?? req.body.public_ip_id ?? null;
+  const publicIpId = (req.body.publicIpId ?? req.body.public_ip_id ?? null) || null; // '' is the default address too
   const unrestricted = await canManageAllPortForwards(req);
   protocol = normalizePortForwardProtocol(protocol);
   extPort = parsePortForwardPort(extPort);
@@ -233,6 +249,12 @@ router.post('/firewalls/:id/vips', pPortForwards, async (req, res) => {
   }
   if (!name || !extPort || !mappedPort) {
     return res.status(400).json({ error: 'name, extPort, and mappedPort are required; ports must be between 1 and 65535' });
+  }
+  // A forward takes precedence over the firewall's own services on the shared
+  // address, so restricted users may not claim management or well-known ports
+  // there. A dedicated public address of their own is unaffected.
+  if (!unrestricted && publicIpId === null && reservedExternalPorts().has(extPort)) {
+    return res.status(409).json({ error: `External port ${extPort} is reserved on the shared address — choose another` });
   }
   name = buildPortSpecificCustomVipName(name, protocol, mappedPort);
   // Enforce FortiGate's object-name limit server-side, even if a client submits
@@ -450,7 +472,7 @@ router.post('/firewalls/:id/vips', pPortForwards, async (req, res) => {
       firewall_id: fw.id, vip_name: name, policy_id: policyId, service_name: serviceName, protocol,
       ext_port: extPort, mapped_ip: mappedIp, mapped_port: mappedPort, dst_interface: dstInterface,
       lab_policy_id: labPolicyId, vlan_interface: vlanInterface || '', artifacts, workflow_run_id: runId,
-      public_ip_id: publicIp?.id ?? null,
+      public_ip_id: publicIp?.id ?? null, created_by_user_id: req.session.userId,
     }));
 
     await logAudit(req, 'admin_create_port_forward', name, `${protocol}/${externalIp}:${extPort} → ${mappedIp}:${mappedPort} via ${dstInterface}/${vlanInterface}`);
@@ -488,6 +510,9 @@ router.delete('/firewalls/:id/vips/:name', pPortForwards, async (req, res) => {
     const allowedInterfaces = new Set((await getScopedFirewallSyncs(req.session.userId, fw.id, false)).map(sync => sync.interface_name));
     if (!managed.vlan_interface || !allowedInterfaces.has(managed.vlan_interface)) {
       return res.status(403).json({ error: 'You do not have access to this port forward' });
+    }
+    if (!await mayRemoveForwardOnVlan(req.session.userId, fw.id, managed)) {
+      return res.status(403).json({ error: 'This forward is on a shared VLAN and someone else created it — ask an administrator' });
     }
   }
 

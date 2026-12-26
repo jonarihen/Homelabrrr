@@ -1,3 +1,4 @@
+import { sanitizeError } from '../../utils/sanitize.ts';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { provisionedVms } from '../../db/schema/index.ts';
@@ -35,7 +36,7 @@ export async function pollTaskCompletion(provisionId: number, node: string, upid
       if (task.status === 'stopped') {
         if (task.exitstatus === 'OK') return true;
         await db.update(provisionedVms)
-          .set({ status: 'error', status_detail: task.exitstatus || 'Task failed' })
+          .set({ status: 'error', status_detail: sanitizeError(task.exitstatus || 'Task failed') })
           .where(eq(provisionedVms.id, provisionId));
         await notifyDeployment(provisionId);
         return false;
@@ -111,12 +112,16 @@ export async function pollAndConfigure(provisionId: number, node: string, vmid: 
     if (opts.vlanTag) {
       try {
         const vmCfg = await getVMConfig(node, vmid);
-        const net0 = vmCfg.net0 || '';
-        if (net0) {
-          let parts = net0.split(',');
-          parts = parts.filter((p: string) => !p.startsWith('tag='));
+        // For a member every NIC moves to the authorized VLAN, or a template
+        // with a second NIC would hand them a network they were never given.
+        const nics = Object.keys(vmCfg).filter((key) => opts.restrictNics ? /^net\d+$/.test(key) : key === 'net0');
+        if (opts.restrictNics && !nics.length) throw new Error('The template has no network interface to place on the VLAN');
+        for (const nic of nics) {
+          const parts = String(vmCfg[nic] || '').split(',')
+            .filter((p: string) => p && !p.startsWith('tag=') && !(opts.restrictNics && p.startsWith('trunks=')));
+          if (!parts.length) continue;
           parts.push(`tag=${opts.vlanTag}`);
-          await updateVMConfig(node, vmid, { net0: parts.join(',') });
+          await updateVMConfig(node, vmid, { [nic]: parts.join(',') });
         }
       } catch (err: any) {
         log('error', 'provision_vlan_tag_failed', { provisionId, vmid, vlanTag: opts.vlanTag, error: err });
@@ -138,7 +143,7 @@ export async function pollAndConfigure(provisionId: number, node: string, vmid: 
     await notifyDeployment(provisionId);
   } catch (err: any) {
     log('error', 'provision_post_clone_failed', { provisionId, vmid, error: err });
-    await setStep(provisionId, 'configure', 'error', err.message);
+    await setStep(provisionId, 'configure', 'error', sanitizeError(err.message));
     await db.update(provisionedVms)
       .set({ status: 'needs_review', status_detail: 'Post-clone configuration or ownership failed — verify credentials, VLAN and resources before assigning this VM' })
       .where(eq(provisionedVms.id, provisionId));
@@ -183,7 +188,7 @@ export async function finishImageProvision(provisionId: number, node: string, vm
     await updateVMConfig(node, vmid, config);
     await setStep(provisionId, 'cloudinit', 'done');
   } catch (err: any) {
-    await setStep(provisionId, 'cloudinit', 'error', err.message);
+    await setStep(provisionId, 'cloudinit', 'error', sanitizeError(err.message));
     await db.update(provisionedVms).set({ status: 'needs_review', status_detail: 'Cloud-init configuration failed — complete credentials/network configuration before assignment' })
       .where(eq(provisionedVms.id, provisionId));
     return;
@@ -196,7 +201,7 @@ export async function finishImageProvision(provisionId: number, node: string, vm
       await startVM(node, vmid);
       await setStep(provisionId, 'start', 'done');
     } catch (err: any) {
-      await setStep(provisionId, 'start', 'error', err.message);
+      await setStep(provisionId, 'start', 'error', sanitizeError(err.message));
       await db.update(provisionedVms).set({ status: 'needs_review', status_detail: 'Image VM failed to start — verify start state before assignment' })
         .where(eq(provisionedVms.id, provisionId));
       return;

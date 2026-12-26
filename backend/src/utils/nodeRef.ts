@@ -27,7 +27,10 @@ export function decodeNodeRef(value) {
   if (sepIndex > 0) {
     const maybeHostId = raw.slice(0, sepIndex);
     const nodeName = raw.slice(sepIndex + 1);
-    if (/^\d+$/.test(maybeHostId) && nodeName) {
+    // Canonical ids only: "02~pve" or "0~pve" would be second spellings of the
+    // same node that string comparisons elsewhere do not recognise. They are not
+    // decoded here, so they fail node-name validation ('~') instead.
+    if (/^[1-9]\d*$/.test(maybeHostId) && nodeName) {
       return {
         hostId: Number.parseInt(maybeHostId, 10),
         nodeName,

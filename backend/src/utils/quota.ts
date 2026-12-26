@@ -36,6 +36,21 @@ export async function getUserResourceUsage(
   userId: number, database: DbOrTx = db, liveVms?: any[],
   diskFloor?: { vmid: number; diskGb: number },
 ): Promise<ResourceUsage> {
+  const usage: ResourceUsage = { cores: 0, memoryGb: 0, diskGb: 0, vmCount: 0 };
+  for (const resource of (await usageByVm(userId, database, liveVms, diskFloor)).values()) {
+    usage.cores += resource.cores;
+    usage.memoryGb += resource.memoryGb;
+    usage.diskGb += resource.diskGb;
+    usage.vmCount += resource.vmCount;
+  }
+  return usage;
+}
+
+/** The same total broken down by VM id, so an edit can be measured against what is counted. */
+export async function usageByVm(
+  userId: number, database: DbOrTx = db, liveVms?: any[],
+  diskFloor?: { vmid: number; diskGb: number },
+): Promise<Map<number, ResourceUsage>> {
   const assignments = await database.select({ vmid: vmAssignments.vmid, resource_allocation: vmAssignments.resource_allocation })
     .from(vmAssignments).where(eq(vmAssignments.user_id, userId));
   const jobs = await database.select({ id: provisionedVms.id, vmid: provisionedVms.vmid, steps: provisionedVms.steps, status: provisionedVms.status })
@@ -80,14 +95,7 @@ export async function getUserResourceUsage(
       diskGb: Math.max(diskFloor.diskGb, current?.diskGb || 0), vmCount: 1,
     });
   }
-  const usage: ResourceUsage = { cores: 0, memoryGb: 0, diskGb: 0, vmCount: 0 };
-  for (const resource of allocated.values()) {
-    usage.cores += resource.cores;
-    usage.memoryGb += resource.memoryGb;
-    usage.diskGb += resource.diskGb;
-    usage.vmCount += resource.vmCount;
-  }
-  return usage;
+  return allocated;
 }
 
 /**
@@ -117,8 +125,9 @@ export async function refreshHardwareAllocation(
     if (new Set(rows.map(row => row.user_id)).size > 1) return;
     for (const row of rows) {
       const prev = row.resource_allocation;
-      if (!prev && !addDiskGb) continue;
-      // VMs assigned without an allocation get one seeded from their config.
+      // VMs assigned without an allocation get one seeded from their config,
+      // for CPU and memory growth as much as for disk growth.
+      if (!prev && !addDiskGb && !updates.config) continue;
       const base = prev ?? {
         cores: (Number(updates.config?.sockets) || 1) * (Number(updates.config?.cores) || 1),
         memoryMb: parseInt(String(updates.config?.memory ?? ''), 10) || 0,
@@ -171,6 +180,26 @@ export async function getUserQuota(userId: number, database: DbOrTx = db): Promi
     maxMemoryGb: user.max_memory_gb ?? user.role_max_memory_gb,
     maxStorageGb: user.max_storage_gb ?? user.role_max_storage_gb,
   };
+}
+
+/**
+ * Quota check for resizing an existing VM (hardware edit, restore, rollback).
+ * The increase is measured against what the quota already counts for it, which
+ * covers pending changes and a running guest still at its larger size. A VM not
+ * counted against this user is measured from `current`, its configuration.
+ * An omitted size in `next` is unchanged.
+ */
+export async function assertResizeQuota(
+  userId: number, vmid: number,
+  current: { cores: number; memoryMb: number }, next: { cores?: number; memoryMb?: number },
+): Promise<void> {
+  const liveVms = await getAllVMs();
+  const counted = (await usageByVm(userId, db, liveVms)).get(vmid);
+  const cores = counted?.cores || current.cores;
+  const memoryMb = (counted?.memoryGb || 0) * 1024 || current.memoryMb;
+  const addCores = Math.max(0, (next.cores || 0) - cores);
+  const addMemoryMb = Math.max(0, (next.memoryMb || 0) - memoryMb);
+  if (addCores || addMemoryMb) await assertUserQuota(userId, { addCores, addMemoryMb }, db, liveVms);
 }
 
 /**

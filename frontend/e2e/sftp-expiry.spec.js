@@ -215,7 +215,8 @@ test('an old-token upload batch cannot send more files or refresh after reconnec
   await expect(page.getByText('The file browser session expired. Reconnect to keep browsing.')).toBeVisible();
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
   await expect(page.getByText('The file browser session expired. Reconnect to keep browsing.')).toHaveCount(0);
-  expect(listings.at(-1)).toEqual({ token: 'sftp-token-2', path: '/home/operator' });
+  // The banner goes before the new listing request has necessarily been sent.
+  await expect.poll(() => listings.at(-1)).toEqual({ token: 'sftp-token-2', path: '/home/operator' });
   const count = listings.length;
   upload.resolve();
   await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();

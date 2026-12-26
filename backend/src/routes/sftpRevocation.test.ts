@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
 import { roles, rolePermissions, sessions, sshKeys, users, vmAssignments, vmSshConfigs } from '../db/schema/index.ts';
 import { requestContext } from '../utils/logger.ts';
+import { fixtureKeyPair } from '../testUtils/sshKeys.ts';
 
 process.env.SECRET_ENCRYPTION_KEY = '55'.repeat(32);
 const testDb = await createTestDatabase();
@@ -27,8 +28,8 @@ const OTHER_SID = 'other-portal-session';
 const TOKEN = 'sftp-revocation-token';
 const NODE = '1~pve1';
 const VMID = 101;
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519');
-const clientKey = ssh2.utils.generateKeyPairSync('ed25519');
+const hostKey = fixtureKeyPair();
+const clientKey = fixtureKeyPair();
 const hostFingerprint = `SHA256:${createHash('sha256')
   .update(Buffer.from(String(hostKey.public).split(' ')[1], 'base64')).digest('base64')}`;
 let connections = 0;

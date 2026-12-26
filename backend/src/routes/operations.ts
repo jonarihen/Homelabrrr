@@ -95,7 +95,7 @@ router.get('/', async (req, res) => {
   });
 });
 
-router.post('/database-maintenance', requireRecentReauthentication, async (req, res) => {
+router.post('/database-maintenance', requireAdmin, requireRecentReauthentication, async (req, res) => {
   validateObject(req.body || {}, { fields: ['batchSize'] });
   const batchSize = req.body?.batchSize === undefined
     ? undefined
@@ -105,7 +105,7 @@ router.post('/database-maintenance', requireRecentReauthentication, async (req, 
   res.json(result);
 });
 
-router.post('/backups', requireRecentReauthentication, async (req, res) => {
+router.post('/backups', requireAdmin, requireRecentReauthentication, async (req, res) => {
   try {
     const result = await createVerifiedBackup({ requestId: req.requestId || '' });
     await logAudit(req, 'database_backup_verified', String(result.id), `size=${result.size_bytes}`);
@@ -113,7 +113,7 @@ router.post('/backups', requireRecentReauthentication, async (req, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-router.get('/encryption/rotation-plan', async (_req, res) => {
+router.get('/encryption/rotation-plan', requireAdmin, async (_req, res) => {
   res.json(await planEncryptedSecretRotation());
 });
 

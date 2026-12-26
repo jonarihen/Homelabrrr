@@ -5,6 +5,7 @@ import { sessions, users } from './schema/index.ts';
 import { log } from '../utils/logger.ts';
 import { revokeSftpSession } from '../utils/sftpSessions.ts';
 import { closeSessionConsoles } from '../utils/consoleSockets.ts';
+import { sessionTooOld } from '../utils/sessionAge.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 15 * 60 * 1000;
@@ -82,7 +83,7 @@ export class DrizzleSessionStore extends session.Store {
       ))
       .limit(1);
     const stored = row?.sess as session.SessionData | undefined;
-    return stored?.userId === userId && !stored.twoFactorEnrollmentOnly;
+    return stored?.userId === userId && !stored.twoFactorEnrollmentOnly && !sessionTooOld((stored as { createdAt?: unknown }).createdAt);
   }
 
   touch(sid: string, sess: session.SessionData, cb?: (err?: unknown) => void): void {

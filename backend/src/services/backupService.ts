@@ -11,6 +11,7 @@ import { log } from '../utils/logger.ts';
 import { notify, portalLink } from '../utils/notify.ts';
 import { decryptBackupFile, encryptBackupFile, verifyEncryptedBackup } from '../utils/encryptedBackup.ts';
 import { readBackupSanity } from '../utils/backupSanity.ts';
+import { pgCommandTarget } from '../utils/pgCommand.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -92,12 +93,13 @@ export async function createVerifiedBackup({ requestId = '' }: { requestId?: str
         const snapshot = await tx.execute(sql`SELECT pg_export_snapshot() AS snapshot`);
         const sanity = await readBackupSanity(tx);
         try {
+          const target = pgCommandTarget(String(process.env.DATABASE_URL));
           await execFileAsync('pg_dump', [
             '--format=custom', '--no-owner', '--no-privileges',
             '--snapshot', String(snapshot.rows[0].snapshot),
-            '--dbname', String(process.env.DATABASE_URL),
+            '--dbname', target.dbname,
             '--file', plain,
-          ], { timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024 });
+          ], { timeout: 30 * 60 * 1000, maxBuffer: 1024 * 1024, env: target.env });
         } catch {
           throw new Error('PostgreSQL backup dump failed');
         }
@@ -160,7 +162,20 @@ export async function waitForBackupIdle(timeoutMs = 10_000) {
   return result;
 }
 
+// A shutdown or crash in the middle of a run skips the finally blocks and leaves
+// an unencrypted dump of the whole database in /tmp.
+export async function removeLeftoverDumps(directory = tmpdir()): Promise<number> {
+  let removed = 0;
+  for (const name of await readdir(directory).catch(() => [] as string[])) {
+    if (!/^homelabrrr-.*\.dump$/.test(name)) continue;
+    await unlink(join(directory, name)).then(() => { removed += 1; }).catch(() => {});
+  }
+  return removed;
+}
+
 export function startBackupScheduler() {
+  // Nothing can be running yet, so any dump in /tmp is a leftover.
+  void removeLeftoverDumps();
   const settings = config();
   if (!settings.enabled) return () => {};
   const intervalMs = Math.max(60 * 60 * 1000, Number.parseInt(process.env.BACKUP_INTERVAL_MS || '86400000', 10) || 86_400_000);

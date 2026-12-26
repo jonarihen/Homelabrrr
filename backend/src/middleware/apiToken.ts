@@ -5,6 +5,7 @@ import { hashApiToken } from '../utils/apiTokens.ts';
 import { requiredScopeForRequest } from '../utils/apiTokenScopes.ts';
 import { logAudit } from '../utils/audit.ts';
 import { log } from '../utils/logger.ts';
+import { redactPath } from '../utils/redactPath.ts';
 
 // Rate-limit failed Bearer-token authentication the same way login attempts are
 // throttled: too many bad tokens from one IP within the window get locked out.
@@ -106,13 +107,17 @@ export async function authenticateApiToken(req, res, next): Promise<void> {
   // Resolve the live user every request — role/permission changes and account
   // deletion take effect immediately.
   const [user] = await db
-    .select({ id: users.id, username: users.username, is_admin: users.is_admin })
+    .select({ id: users.id, username: users.username, is_admin: users.is_admin, require_2fa: users.require_2fa, totp_enabled: users.totp_enabled })
     .from(users)
     .where(eq(users.id, token.user_id))
     .limit(1);
   if (!user) {
     await recordTokenFailure(ip);
     return res.status(401).json({ error: 'Invalid API token' });
+  }
+  // A token must not be a way around a 2FA requirement the account has not met.
+  if (user.require_2fa && !user.totp_enabled) {
+    return res.status(403).json({ error: 'Two-factor setup is required before this account can use API tokens' });
   }
 
   // Usage stamp is best-effort fire-and-forget (conventions M13): auth must
@@ -148,11 +153,11 @@ export function enforceApiTokenScope(req, res, next) {
   if (!req.apiToken) return next();
   const required = requiredScopeForRequest(req);
   if (!required) {
-    auditDenial(req, 'api_token_scope_denied', String(req.originalUrl || req.path).split('?')[0], 'interactive session required');
+    auditDenial(req, 'api_token_scope_denied', redactPath(String(req.originalUrl || req.path).split('?')[0]), 'interactive session required');
     return res.status(403).json({ error: 'This identity operation requires an interactive session' });
   }
   if (!req.apiToken.scopes.has(required) && !req.apiToken.scopes.has('admin')) {
-    auditDenial(req, 'api_token_scope_denied', String(req.originalUrl || req.path).split('?')[0], `required=${required}`);
+    auditDenial(req, 'api_token_scope_denied', redactPath(String(req.originalUrl || req.path).split('?')[0]), `required=${required}`);
     return res.status(403).json({ error: `API token requires the ${required} scope`, code: 'API_TOKEN_SCOPE_REQUIRED' });
   }
   next();

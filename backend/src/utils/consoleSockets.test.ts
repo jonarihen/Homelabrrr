@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
 import { WebSocketServer } from 'ws';
-import { trackConsoleSocket, closeSessionConsoles, closeUserConsoles } from './consoleSockets.ts';
+import { trackConsoleSocket, closeSessionConsoles, closeUserConsoles, revalidateConsoles } from './consoleSockets.ts';
 
 class FakeSocket extends EventEmitter {
   readyState = 1;
@@ -118,4 +118,32 @@ test('a revoked peer that never acknowledges the close frame is dropped immediat
   assert.deepEqual(forwarded, []);
   peer.destroy();
   wss.close();
+});
+
+test('losing access to a VM ends the console already open on it, and only that one', async () => {
+  const lost = new FakeSocket(); const kept = new FakeSocket(); const untargeted = new FakeSocket();
+  await trackConsoleSocket(lost, 'sid-l', 21, live, { node: '1~pve', vmid: 100, op: 'vm.vnc' });
+  await trackConsoleSocket(kept, 'sid-k', 21, live, { node: '1~pve', vmid: 101, op: 'vm.ssh.connect' });
+  await trackConsoleSocket(untargeted, 'sid-u', 21, live);
+  const asked: unknown[] = [];
+  const closed = await revalidateConsoles(async (userId, target) => {
+    asked.push([userId, target.vmid, target.op]);
+    return target.vmid !== 100;
+  });
+  assert.equal(closed, 1);
+  assert.deepEqual(asked, [[21, 100, 'vm.vnc'], [21, 101, 'vm.ssh.connect']]);
+  assert.equal(lost.terminated, true);
+  assert.deepEqual(lost.closedWith, [4001, 'Session revoked']);
+  assert.equal(kept.terminated, false);
+  assert.equal(untargeted.terminated, false);
+  closeUserConsoles(21);
+});
+
+test('a failing access check leaves consoles open for the next tick', async () => {
+  const ws = new FakeSocket();
+  await trackConsoleSocket(ws, 'sid-err', 22, live, { node: '1~pve', vmid: 100, op: 'vm.vnc' });
+  assert.equal(await revalidateConsoles(async () => { throw new Error('database away'); }), 0);
+  assert.equal(ws.terminated, false);
+  assert.equal(await revalidateConsoles(async () => false), 1);
+  assert.equal(ws.terminated, true);
 });

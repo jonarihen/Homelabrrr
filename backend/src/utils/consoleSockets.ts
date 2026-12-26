@@ -17,8 +17,21 @@ export interface ConsoleSessionCheck {
   hasLiveSession(sessionId: string, userId: number): Promise<boolean>;
 }
 
+export interface ConsoleTarget {
+  node: string;
+  vmid: number | string;
+  /** The VM_OP_TIERS key this console was opened under. */
+  op: string;
+}
+
+interface ConsoleOwner {
+  sessionId: string;
+  userId: number;
+  target?: ConsoleTarget;
+}
+
 const OPEN = 1;
-const consoles = new Map<ConsoleSocket, { sessionId: string; userId: number }>();
+const consoles = new Map<ConsoleSocket, ConsoleOwner>();
 
 // 4001: application-defined close code; the browser sees a plain disconnect.
 const REVOKED = [4001, 'Session revoked'] as const;
@@ -34,9 +47,11 @@ function revoke(ws: ConsoleSocket): void {
 // Register first, then re-read the session: a revocation that swept before the
 // registration has already deleted the row, and one that sweeps after it finds
 // the socket. Resolves true only for a console that may be proxied.
-export async function trackConsoleSocket(ws: ConsoleSocket, sessionId: string, userId: number, sessions: ConsoleSessionCheck): Promise<boolean> {
+export async function trackConsoleSocket(
+  ws: ConsoleSocket, sessionId: string, userId: number, sessions: ConsoleSessionCheck, target?: ConsoleTarget,
+): Promise<boolean> {
   if (ws.readyState !== OPEN) return false;
-  consoles.set(ws, { sessionId, userId });
+  consoles.set(ws, { sessionId, userId, target });
   ws.once('close', () => consoles.delete(ws));
   // No proxy handler is attached yet; an invalid frame must not crash the process.
   ws.on('error', (err) => log('warn', 'console_socket_error', { code: err?.code || err?.name || 'Error' }));
@@ -54,7 +69,7 @@ export async function trackConsoleSocket(ws: ConsoleSocket, sessionId: string, u
   return false;
 }
 
-function closeWhere(match: (owner: { sessionId: string; userId: number }) => boolean): number {
+function closeWhere(match: (owner: ConsoleOwner) => boolean): number {
   let closed = 0;
   for (const [ws, owner] of consoles) {
     if (!match(owner)) continue;
@@ -71,4 +86,32 @@ export function closeSessionConsoles(sessionId: string): number {
 
 export function closeUserConsoles(userId: number): number {
   return closeWhere((owner) => owner.userId === userId);
+}
+
+// Access to a VM is decided when the console is opened, but it can be taken away
+// while the console stays open (assignment removed, VM reassigned, a permission
+// or role changed). Re-run that decision for every open console and drop the
+// ones that would now be refused. A check that throws leaves the console alone:
+// a brief database hiccup must not disconnect everyone, and the next tick asks
+// again. Returns how many consoles were closed.
+export async function revalidateConsoles(
+  stillAllowed: (userId: number, target: ConsoleTarget) => Promise<boolean>,
+): Promise<number> {
+  let closed = 0;
+  for (const [ws, owner] of [...consoles]) {
+    if (!owner.target) continue;
+    let allowed: boolean;
+    try {
+      allowed = await stillAllowed(owner.userId, owner.target);
+    } catch (err) {
+      log('warn', 'console_revalidation_failed', { errorName: (err as Error)?.name || 'Error' });
+      continue;
+    }
+    if (allowed || !consoles.has(ws)) continue;
+    consoles.delete(ws);
+    log('warn', 'console_access_revoked', { userId: owner.userId, vmid: owner.target.vmid });
+    revoke(ws);
+    closed += 1;
+  }
+  return closed;
 }

@@ -18,6 +18,8 @@ import { logSystemAudit, logAuditEntry } from './utils/audit.ts';
 import { runFullTagSync, isTagSyncRunning, getTagSyncSettings } from './utils/vmTags.ts';
 import { decodeNodeRef, nodeLookupCandidates } from './utils/nodeRef.ts';
 import { withMigrationSafeSchedule } from './utils/vmMigrationLock.ts';
+import { pinLegacyAssignments } from './utils/vmAccess.ts';
+import { leaseBlocksStart } from './utils/leases.ts';
 import {
   isValidTime, isValidTimezone, timeToMinutes, zonedParts, offWindowContains,
 } from './utils/schedule.ts';
@@ -94,6 +96,10 @@ function claimAndRunAction(schedule: Schedule, action: 'stop' | 'start', flags: 
     if (claimed.rowCount !== 1) return;
     claiming.delete(key);
     try {
+      if (action === 'start' && await leaseBlocksStart(schedule.node, schedule.vmid, database)) {
+        await markAction(schedule, 'start_skipped', 'lease_expired', database);
+        return;
+      }
       const result = action === 'stop'
         ? await scheduledStopVM(schedule.node, schedule.vmid, { timeoutMs: SHUTDOWN_TIMEOUT_MS }, database)
         : await scheduledStartVM(schedule.node, schedule.vmid, database);
@@ -289,6 +295,7 @@ export function startScheduler() {
   }, FIRST_RUN_DELAY_MS);
   tagSyncTimer = setInterval(() => { tagSyncTick(); }, TAG_SYNC_TICK_MS);
   tagSyncTimer.unref?.();   // don't keep the process alive just for the ticker
+  pinLegacyAssignments().catch((err) => console.warn(`[scheduler] could not pin legacy assignments: ${err.message}`));
   console.log('[scheduler] VM power schedule loop armed');
   return stopScheduler;
 }

@@ -6,7 +6,9 @@ import { isUniqueViolation } from '../../db/errors.ts';
 import { getAllVMs, getVMConfig } from '../../proxmox.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { sendError } from '../../utils/httpError.ts';
-import { decodeNodeRef } from '../../utils/nodeRef.ts';
+import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
+import { canonicalVmid } from '../../utils/validation.ts';
+import { vmAssignees } from '../../utils/vmAccess.ts';
 
 const router = Router();
 
@@ -37,10 +39,25 @@ router.get('/admin/pve-vms/:node', requirePermission('can_manage_templates'), as
   }
 });
 
+// A delegated template manager registers clone sources, and every clone is a
+// full copy of the source's disks handed to whoever asks. A guest assigned to
+// someone else is that person's VM, not a golden image, so only an admin may
+// register (or inspect) it. Returns true after answering 403.
+async function refusedForeignSource(req: any, res: any, node: string, vmid: number) {
+  if (req.session.isAdmin) return false;
+  const others = (await vmAssignees(node, vmid)).filter((a) => a.userId !== req.session.userId);
+  if (!others.length) return false;
+  res.status(403).json({ error: 'That VM is assigned to another user — ask an administrator to register it' });
+  return true;
+}
+
 router.get('/admin/pve-vms/:node/:vmid/config', requirePermission('can_manage_templates'), async (req: any, res: any) => {
   // Fetch a VM's config so we can auto-populate template defaults
+  const sourceVmid = canonicalVmid(req.params.vmid);
+  if (sourceVmid === null) return res.status(400).json({ error: 'Invalid VM id', field: 'vmid' });
   try {
-    const cfg = await getVMConfig(req.params.node, parseInt(req.params.vmid));
+    if (await refusedForeignSource(req, res, req.params.node, sourceVmid)) return;
+    const cfg = await getVMConfig(req.params.node, sourceVmid);
     const cores = (cfg.sockets || 1) * (cfg.cores || 1);
     const memoryMb = cfg.memory || 2048;
     // Find the primary disk — check common bus types in priority order
@@ -82,9 +99,15 @@ router.post('/admin/templates', requirePermission('can_manage_templates'), async
   if (!name || !node || !vmid) {
     return res.status(400).json({ error: 'Name, node and VMID are required' });
   }
+  const sourceVmid = canonicalVmid(vmid);
+  if (sourceVmid === null) return res.status(400).json({ error: 'Invalid VM id', field: 'vmid' });
+  if (typeof node !== 'string' || !isValidNodeName(decodeNodeRef(node).nodeName)) {
+    return res.status(400).json({ error: 'Invalid node', field: 'node' });
+  }
   try {
+    if (await refusedForeignSource(req, res, node, sourceVmid)) return;
     const [r] = await db.insert(vmTemplates).values({
-      name, description: description || '', node, vmid: parseInt(vmid),
+      name, description: description || '', node, vmid: sourceVmid,
       default_cores: parseInt(defaultCores) || 2,
       default_memory: parseInt(defaultMemory) || 2048,
       default_disk_gb: parseInt(defaultDiskGb) || 20,

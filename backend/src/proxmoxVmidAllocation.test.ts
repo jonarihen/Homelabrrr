@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import https from 'node:https';
 import { EventEmitter } from 'node:events';
 import { createTestDatabase } from './testUtils/pgTestDb.ts';
-import { pveHosts } from './db/schema/index.ts';
+import { pveHosts, users, vmAssignments, vmLeases, vmTemplates } from './db/schema/index.ts';
 
 // Real PG for pve_hosts/provisioned_vms; only the Proxmox HTTPS layer is faked.
 const testDb = await createTestDatabase();
@@ -116,4 +116,20 @@ test('withFreshVmid releases the id and marks submissionStarted=false when onRes
   const next = await getNextVmid();
   assert.equal(next, reservedId);
   releaseVmid(next);
+});
+
+test('ids that still carry portal records or old backups are not handed out again', async () => {
+  upstreamIds = [];
+  const [owner] = await testDb.db.insert(users).values({ username: 'retained-owner', password: 'x' }).returning({ id: users.id });
+  // Records left behind by a guest deleted outside the portal.
+  await testDb.db.insert(vmAssignments).values({ user_id: owner.id, node: '1~pve', vmid: 100 });
+  await testDb.db.insert(vmLeases).values({ node: '1~pve', vmid: 101 } as typeof vmLeases.$inferInsert);
+  await testDb.db.insert(vmTemplates).values({ name: 'golden', node: '1~pve', vmid: 102 });
+  const { retireVmid } = await import('./utils/vmidRetention.ts');
+  await retireVmid(103);
+  await retireVmid(103);
+  // Earlier tests in this file keep ids reserved, so only the exclusion is asserted.
+  const vmid = await getNextVmid();
+  assert.ok(vmid > 103, `got ${vmid}`);
+  releaseVmid(vmid);
 });

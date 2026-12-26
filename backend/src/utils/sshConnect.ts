@@ -1,7 +1,45 @@
-import { Client as SSHClient } from 'ssh2';
+import ssh2, { Client as SSHClient } from 'ssh2';
+import { createHash } from 'node:crypto';
+import { assertSafePrivateKey } from './sshKeyGuard.ts';
 import { normalizeSshHostFingerprint, sshHostFingerprint } from './sshHostKey.ts';
 import { sshClientError } from './sshError.ts';
 import { log } from './logger.ts';
+
+// Decrypting a passphrase-protected key runs a deliberately slow KDF on the
+// event loop, and every SFTP operation opens a new connection. Keep the parsed
+// result briefly so the cost is paid once per key, not once per request. The
+// session maps already hold the key and passphrase in memory for this long.
+//
+// ssh2 takes a parsed key only through `authHandler`: as `privateKey` it keeps
+// strings and Buffers and silently drops anything else. Use keyAuthOptions().
+const PARSED_TTL_MS = 10 * 60 * 1000;
+const PARSED_MAX = 50;
+const parsedKeys = new Map<string, { key: unknown; expires: number }>();
+
+export function parsedPrivateKey(privateKey: string, passphrase?: string): unknown {
+  // Sessions always carry the stored key as text; anything else is left to ssh2.
+  if (typeof privateKey !== 'string') return privateKey;
+  assertSafePrivateKey(privateKey, passphrase);
+  // Unencrypted keys are cheap to parse, so ssh2 handles them itself.
+  if (!passphrase) return privateKey;
+  const id = createHash('sha256').update(privateKey).update('\0').update(passphrase).digest('hex');
+  const now = Date.now();
+  const cached = parsedKeys.get(id);
+  if (cached && cached.expires > now) return cached.key;
+  const result = ssh2.utils.parseKey(privateKey, passphrase);
+  // A failed parse is left for ssh2 to report, as before.
+  const key = Array.isArray(result) ? result[0] : result;
+  if (!key || key instanceof Error) return privateKey;
+  if (parsedKeys.size >= PARSED_MAX) parsedKeys.delete(parsedKeys.keys().next().value as string);
+  parsedKeys.set(id, { key, expires: now + PARSED_TTL_MS });
+  return key;
+}
+
+export function keyAuthOptions(username: string, privateKey: string, passphrase?: string) {
+  const key = parsedPrivateKey(privateKey, passphrase);
+  if (typeof key === 'string') return { privateKey: key, passphrase: passphrase || undefined };
+  return { authHandler: [{ type: 'publickey' as const, username, key: key as never }] };
+}
 
 /**
  * Create an authenticated SSH connection with host key verification.
@@ -42,8 +80,7 @@ export function createSshConnection({ host, port, username, privateKey, passphra
         host,
         port,
         username,
-        privateKey,
-        passphrase: passphrase || undefined,
+        ...keyAuthOptions(username, privateKey, passphrase),
         readyTimeout: 10000,
         hostVerifier: (key) => {
           const presented = sshHostFingerprint(key);
@@ -59,6 +96,11 @@ export function createSshConnection({ host, port, username, privateKey, passphra
     }
   });
 }
+
+const SSH_LOW_WATER = 256 * 1024;
+const SSH_HIGH_WATER = 1024 * 1024;
+const SSH_HARD_LIMIT = 16 * 1024 * 1024;
+const isTerminalSize = (value: unknown) => Number.isInteger(value) && (value as number) > 0 && (value as number) <= 1000;
 
 /**
  * Bridge a browser WebSocket (the `/api/ssh` console) to an interactive shell
@@ -127,9 +169,19 @@ export async function proxySshShell(clientWs, sshSession) {
         return;
       }
 
+      // A browser that stops reading must not make the portal buffer the
+      // guest's output without limit: pause the shell while the socket is
+      // behind, and give up on one that never drains.
       const forward = (data) => {
-        if (clientWs.readyState === 1) {
-          clientWs.send(JSON.stringify({ type: 'data', data: data.toString('base64') }));
+        if (clientWs.readyState !== 1) return;
+        clientWs.send(JSON.stringify({ type: 'data', data: data.toString('base64') }), () => {
+          if (stream.isPaused?.() && clientWs.bufferedAmount < SSH_LOW_WATER) stream.resume();
+        });
+        if (clientWs.bufferedAmount > SSH_HARD_LIMIT) {
+          clientWs.terminate();
+          conn.end();
+        } else if (clientWs.bufferedAmount > SSH_HIGH_WATER) {
+          stream.pause?.();
         }
       };
       stream.on('data', forward);
@@ -145,9 +197,11 @@ export async function proxySshShell(clientWs, sshSession) {
       clientWs.on('message', (raw) => {
         try {
           const msg = JSON.parse(raw);
-          if (msg.type === 'data') {
+          // Only a string: Buffer.from treats any object with a "length" as an
+          // array of that size, so a tiny message could allocate gigabytes.
+          if (msg.type === 'data' && typeof msg.data === 'string') {
             stream.write(Buffer.from(msg.data, 'base64'));
-          } else if (msg.type === 'resize' && msg.cols && msg.rows) {
+          } else if (msg.type === 'resize' && isTerminalSize(msg.cols) && isTerminalSize(msg.rows)) {
             stream.setWindow(msg.rows, msg.cols, 0, 0);
           }
         } catch { /* ignore bad messages */ }

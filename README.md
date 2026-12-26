@@ -303,6 +303,16 @@ The unprivileged runner account may only invoke the root-owned
 to overwrite tracked local changes, pulls `origin/main` with `--ff-only`, and
 runs `docker compose up -d --build`. Keep the production `.env` on the deployment
 host; the workflow does not copy or replace it.
+That script also pulls newer PostgreSQL minor releases and base images before building. Reinstall it after it changes:
+
+```bash
+sudo install -o root -g root -m 0755 deployment/homelabrrr-deploy /usr/local/sbin/homelabrrr-deploy
+```
+
+**Self-hosted runners and public repositories:** CI runs on GitHub-hosted runners, and the production runner should be
+the only self-hosted one registered. Under *Settings → Actions → General*, require approval for **all** external
+contributors' workflows. Making the repository private, or replacing the runner with a timer on the host that runs the
+deploy script, removes the dependency on that setting.
 
 ### Prerequisites
 
@@ -355,6 +365,8 @@ Recommended model:
 
 By default, the frontend is published on port `8181` and bound to `127.0.0.1` (loopback only, matching `.env.example`).
 Set `FRONTEND_BIND_ADDRESS=0.0.0.0` if the reverse proxy runs on another host and needs to reach the UI directly.
+Firewall port `8181` to that proxy when you do: a client that reaches it directly passes only one real proxy, so with
+`TRUST_PROXY=2` it can choose the source address the portal records and rate-limits by.
 
 ### 4. Counting your proxies (`TRUST_PROXY`)
 
@@ -486,7 +498,7 @@ npm run build
 npm run e2e
 ```
 
-CI (`.github/workflows/ci.yml`) repeats those checks against a `postgres:17-alpine` service container and builds both production images on every pull request. The supported runtime is Node.js 26. Production Docker bases are deliberately pinned to `node:26.12.1-alpine3.24` and `nginx:1.31.3-alpine3.24`; Dependabot proposes reviewed updates for npm, Docker, and GitHub Actions dependencies.
+CI (`.github/workflows/ci.yml`) repeats those checks against a `postgres:17-alpine` service container and builds both production images on every pull request. The supported runtime is Node.js 26. Production Docker bases are deliberately pinned to exact patch tags — the `FROM` lines in `backend/Dockerfile` and `frontend/Dockerfile` are the source of truth, and CI runs the same Node.js patch release; Dependabot proposes reviewed updates for npm, Docker, Docker Compose, and GitHub Actions dependencies.
 
 ## Environment
 
@@ -510,6 +522,8 @@ Example values live in [`.env.example`](.env.example).
 | `ALLOW_INTERNAL_IMAGE_URLS` | Allow cloud-image and ISO downloads from internal/reserved addresses, e.g. an internal mirror (default `false`) |
 | `PORTAL_BASE_URL` | Absolute portal URL used for "open in portal" links in Discord embeds and as the HTTPS origin for PayPal return URLs and webhook registration and for the Ko-fi webhook URL shown in the admin panel (falls back to `ALLOWED_ORIGIN`; Discord links omitted if neither is set) |
 | `PAYPAL_RECONCILE_INTERVAL_MINUTES` | PayPal reconciliation interval in minutes (default `360`, range 15–1440); a startup pass runs after boot |
+| `MAX_SITES_PER_MEMBER` | How many websites a member without website-management rights may publish (default `10`) |
+| `PORT_FORWARD_RESERVED_PORTS` | Comma-separated external ports restricted users may not forward on the shared WAN address (default: SSH, mail, web, firewall and Proxmox management ports) |
 | `PAYPAL_WEBHOOK_RATE_LIMIT_PER_MINUTE` | Per-client limit on the PayPal webhook ingress (default `120`); throttled events are redelivered by PayPal |
 | `PAYPAL_WEBHOOK_GLOBAL_RATE_LIMIT_PER_MINUTE` | Overall limit on the PayPal webhook ingress across all clients (default `600`); protects the PayPal API quota used for checkout and reconciliation |
 | `KOFI_WEBHOOK_RATE_LIMIT_PER_MINUTE` | Per-client limit on the Ko-fi webhook ingress (default `60`); an invalid or non-positive value falls back to the default |
@@ -598,7 +612,7 @@ Prefer to run the copy yourself (e.g. to a database Compose does not manage, or 
      -v <project>_db_data:/old:ro \
      -v $(pwd)/backend:/app -w /app \
      --network <project>_internal \
-     node:26.5.1-alpine sh -c "npm ci --omit=dev --ignore-scripts && \
+     node:26.15.1-alpine3.24 sh -c "npm ci --omit=dev --ignore-scripts && \
        node src/scripts/importSqlite.ts --source /old/db.sqlite \
        --target postgres://homelabrrr:$POSTGRES_PASSWORD@postgres:5432/homelabrrr"
    ```
@@ -657,6 +671,9 @@ Current hardening in the codebase includes:
 - no hardcoded default admin user on fresh install
 - optional mandatory 2FA enrollment
 - multiple named WebAuthn/passkey credentials, hashed single-use recovery codes, and user-visible active-session revocation; sensitive changes require recent password/TOTP confirmation
+- every VM id and node reference is accepted only in its canonical form, and the Proxmox client refuses any path the URL parser would rewrite, so a route parameter cannot steer a request made with the API token
+- sign-ins end after 14 days however active; SSH keys are size- and KDF-cost-limited before anything parses them
+- `can_manage_users` and `can_manage_assignments` are highly trusted: whoever can create users and assign VMs can reach any guest through another account, so grant them only to people you would trust as administrators
 - 2FA lifecycle protection: starting a new enrollment cannot silently disable an active second factor, admin 2FA resets require confirmation, and setup/enable/disable/reset are audit-logged
 - login and 2FA attempt throttling, with admin unlock support
 - invite links are single-use and rate-limited like login; only a SHA-256 hash of the token is stored (the raw token is shown to the admin once), and redemption creates the account inside a single transaction that applies the preset and marks the invite consumed atomically

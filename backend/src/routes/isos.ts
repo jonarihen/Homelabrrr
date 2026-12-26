@@ -1,3 +1,5 @@
+import { sendError } from '../utils/httpError.ts';
+import { assertStorageExposed } from '../utils/storageVisibility.ts';
 import { Router } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.ts';
@@ -45,16 +47,23 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: 'URL must be http(s)' });
   }
   // The PVE host fetches this URL server-side — refuse internal targets (SSRF)
+  let downloadUrl: string;
   try {
-    await assertPublicDownloadUrl(url);
+    downloadUrl = await assertPublicDownloadUrl(url);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+  // A hidden pool is hidden from delegated template managers too.
+  try {
+    await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin });
+  } catch (err: any) {
+    return sendError(res, err);
   }
 
   const slug = String(name).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'iso';
 
   const [inserted] = await db.insert(isos).values({
-    name, url, node, storage, status: 'downloading', request_id: req.requestId || '',
+    name, url: downloadUrl, node, storage, status: 'downloading', request_id: req.requestId || '',
   }).returning({ id: isos.id });
   const id = inserted.id;
   // ISO content: PVE requires the stored filename to carry the .iso extension.
@@ -63,7 +72,7 @@ router.post('/', async (req, res) => {
   const volid = `${storage}:iso/${filename}`;
 
   try {
-    const upid = await downloadUrlToStorage(node, storage, url, filename, checksum?.trim() || undefined, undefined, 'iso');
+    const upid = await downloadUrlToStorage(node, storage, downloadUrl, filename, checksum?.trim() || undefined, undefined, 'iso');
     await db.update(isos).set({ volid, upid: upid || '' }).where(eq(isos.id, id));
     await logAudit(req, 'iso_download', name, `storage=${storage}; requestId=${req.requestId || ''}`);
 

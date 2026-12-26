@@ -12,6 +12,9 @@ import { ADMIN_PVE_HOSTS_HREF } from './utils/upstreamError.ts';
 import { normalizeTlsFingerprint } from './services/iloAdapter.ts';
 import { limitUpstreamRequest, capUpstreamBody } from './utils/upstreamLimits.ts';
 import { log } from './utils/logger.ts';
+import { httpError } from './utils/httpError.ts';
+import { canonicalVmid } from './utils/validation.ts';
+import { reservedByPortalRecords } from './utils/vmidRetention.ts';
 
 const ALLOW_INSECURE_UPSTREAM_TLS = process.env.ALLOW_INSECURE_UPSTREAM_TLS === 'true';
 
@@ -116,6 +119,7 @@ function makeRequest(host, method, path, body) {
   let url, authHeader, payload;
   try {
     url = new URL(`https://${host.host}:${host.port}/api2/json${path}`);
+    assertStableApiPath(url, path);
     authHeader = `PVEAPIToken=${host.token_id}=${decryptSecret(host.token_secret)}`;
     payload = body && method !== 'DELETE' ? JSON.stringify(body) : null;
   } catch (err) { err.submissionStarted = false; throw err; }
@@ -213,6 +217,7 @@ export async function hostForNode(nodeRef, opts = {}) {
   const { hostId, nodeName } = decodeNodeRef(nodeRef);
   if (!nodeName) throw notFound('Node is required');
   if (!isValidNodeName(nodeName)) throw notFound('Invalid node name');
+  if (vmid !== null && vmid !== undefined) guestId(vmid);
 
   if (hostId) return await getHostById(hostId, database);
 
@@ -253,6 +258,79 @@ async function resolveNode(nodeRef, opts = {}) {
   return { host, nodeName };
 }
 
+// ── Path segments ────────────────────────────────────────────────────────────
+// Every value interpolated into an API path is validated here first. The URL
+// handed to https.request goes through the WHATWG parser, which resolves
+// dot-segments and honours '?' and '#': a guest id such as "100/../105" would
+// otherwise address guest 105, with the privileged API token, while the caller
+// had only been authorized for guest 100. Encoding alone is not enough for an
+// id (a canonical id never needs encoding), so ids are checked, not escaped.
+
+// Thrown before any network I/O, so provisioning callers can treat the request
+// as never submitted. `definite` lets strict host lookups read it as a final
+// answer rather than an unreachable host.
+function invalidPathValue(message) {
+  return Object.assign(httpError(400, message), { submissionStarted: false, definite: true });
+}
+
+// The request path is handed to the WHATWG URL parser, which silently rewrites
+// it: dot-segments (plain or percent-encoded) are resolved, a backslash becomes
+// a slash, '#' starts a fragment. Any of those makes the request address a
+// different endpoint than the one the caller built; ".." as a snapshot name,
+// for instance, would turn "delete this snapshot" into "delete this guest".
+// encodeURIComponent cannot prevent that (it leaves dots alone), so a path the
+// parser would change is refused outright. This is the backstop behind the
+// per-value checks below, and it covers every caller of makeRequest.
+function assertStableApiPath(url, path) {
+  const text = String(path);
+  const queryAt = text.indexOf('?');
+  const expected = `/api2/json${queryAt === -1 ? text : text.slice(0, queryAt)}`;
+  if (text.includes('#') || text.includes('\\') || url.pathname !== expected) {
+    throw invalidPathValue('Invalid Proxmox API path');
+  }
+}
+
+// Proxmox snapshot names are config ids: a letter, then letters, digits, '_'
+// or '-', 2 to 40 characters in all.
+const SNAPSHOT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{1,39}$/;
+function snapshotName(name) {
+  if (typeof name !== 'string' || !SNAPSHOT_NAME_RE.test(name)) throw invalidPathValue('Invalid snapshot name');
+  return name;
+}
+
+export function guestId(vmid) {
+  const id = canonicalVmid(vmid);
+  if (id === null) throw invalidPathValue('Invalid VM id');
+  return id;
+}
+
+const GUEST_KINDS = new Set(['qemu', 'lxc']);
+function guestKind(vmtype) {
+  if (!GUEST_KINDS.has(vmtype)) throw invalidPathValue('Invalid guest type');
+  return vmtype;
+}
+
+const POWER_ACTIONS = new Set(['start', 'stop', 'reboot', 'shutdown', 'reset', 'suspend', 'resume']);
+function powerAction(action) {
+  if (!POWER_ACTIONS.has(action)) throw invalidPathValue('Invalid power action');
+  return action;
+}
+
+// "/nodes/<node>/<qemu|lxc>/<vmid>", every segment validated or encoded.
+function guestPath(nodeName, vmtype, vmid) {
+  return `/nodes/${encodeURIComponent(nodeName)}/${guestKind(vmtype)}/${guestId(vmid)}`;
+}
+
+// Path and query of a guest's noVNC websocket, for the console proxy in
+// index.ts. Built here so the proxy shares the same validated segments as
+// every REST call instead of assembling its own URL.
+export function vncWebsocketPath(nodeName, vmtype, vmid, port, ticket) {
+  if (!isValidNodeName(nodeName)) throw invalidPathValue('Invalid node name');
+  const vncPort = typeof port === 'number' || (typeof port === 'string' && /^\d{1,5}$/.test(port)) ? Number(port) : NaN;
+  if (!Number.isInteger(vncPort) || vncPort < 1 || vncPort > 65535) throw invalidPathValue('Invalid VNC port');
+  return `/api2/json${guestPath(nodeName, vmtype, vmid)}/vncwebsocket?port=${vncPort}&vncticket=${encodeURIComponent(String(ticket))}`;
+}
+
 // ── Proxmox API wrappers ─────────────────────────────────────────────────────
 
 export const hostGet = (host, path) => makeRequest(host, 'GET', path);
@@ -267,7 +345,7 @@ const VM_CONFIG_CACHE_TTL = 5000;
 
 function vmConfigCacheKey(nodeRef, vmid, type = 'qemu') {
   const { hostId, nodeName } = decodeNodeRef(nodeRef);
-  return `${type}:${hostId || 'auto'}:${nodeName}:${Number.parseInt(vmid, 10)}`;
+  return `${type}:${hostId || 'auto'}:${nodeName}:${guestId(vmid)}`;
 }
 
 function getCachedVmConfig(nodeRef, vmid, type = 'qemu') {
@@ -316,24 +394,24 @@ export async function getAllVMs() {
 
 export async function getVMStatus(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/current`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/status/current`);
 }
 
 export async function vmAction(node, vmid, action, database: DbOrTx = db) {
   const { host, nodeName } = await resolveNode(node, { vmid, database });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/${action}`, {});
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/status/${powerAction(action)}`, {});
 }
 
 export async function getVNCTicket(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/vncproxy`, { websocket: 1 });
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/vncproxy`, { websocket: 1 });
 }
 
 export async function getVMConfig(node, vmid) {
   const cached = getCachedVmConfig(node, vmid, 'qemu');
   if (cached) return cached;
   const { host, nodeName } = await resolveNode(node, { vmid });
-  const config = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/config`);
+  const config = await makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/config`);
   setCachedVmConfig(node, vmid, config, 'qemu');
   return config;
 }
@@ -345,7 +423,7 @@ export async function getVMConfig(node, vmid) {
 // truth for pre-migration validation. Never cached.
 export async function getVMConfigCurrent(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/config?current=1`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/config?current=1`);
 }
 
 export async function getProvisionVMConfig(node, vmid) {
@@ -354,7 +432,7 @@ export async function getProvisionVMConfig(node, vmid) {
   if (!resources.some(vm => Number(vm.vmid) === Number(vmid) && vm.node === nodeName && vm.type === 'qemu')) {
     throw new Error('Provisioned VM is not present on the recorded Proxmox node');
   }
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/config?current=1`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/config?current=1`);
 }
 
 // Addresses as the guest itself sees them. Requires qemu-guest-agent running
@@ -363,30 +441,30 @@ export async function getProvisionVMConfig(node, vmid) {
 // never as an error worth surfacing.
 export async function getVMAgentInterfaces(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/agent/network-get-interfaces`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/agent/network-get-interfaces`);
 }
 
 export async function updateVMConfig(node, vmid, config) {
   const { host, nodeName } = await resolveNode(node, { vmid });
   clearCachedVmConfig(node, vmid, 'qemu');
-  return makeRequest(host, 'PUT', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/config`, config);
+  return makeRequest(host, 'PUT', `${guestPath(nodeName, 'qemu', vmid)}/config`, config);
 }
 
 export async function getLXCStatus(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/status/current`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/status/current`);
 }
 
 export async function lxcAction(node, vmid, action, database: DbOrTx = db) {
   const { host, nodeName } = await resolveNode(node, { vmid, database });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/status/${action}`, {});
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'lxc', vmid)}/status/${powerAction(action)}`, {});
 }
 
 export async function getLXCConfig(node, vmid) {
   const cached = getCachedVmConfig(node, vmid, 'lxc');
   if (cached) return cached;
   const { host, nodeName } = await resolveNode(node, { vmid });
-  const config = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/config`);
+  const config = await makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/config`);
   setCachedVmConfig(node, vmid, config, 'lxc');
   return config;
 }
@@ -394,22 +472,22 @@ export async function getLXCConfig(node, vmid) {
 export async function updateLXCConfig(node, vmid, config) {
   const { host, nodeName } = await resolveNode(node, { vmid });
   clearCachedVmConfig(node, vmid, 'lxc');
-  return makeRequest(host, 'PUT', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/config`, config);
+  return makeRequest(host, 'PUT', `${guestPath(nodeName, 'lxc', vmid)}/config`, config);
 }
 
 export async function getLXCRRD(node, vmid, timeframe = 'hour') {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/rrddata?timeframe=${encodeURIComponent(timeframe)}`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/rrddata?timeframe=${encodeURIComponent(timeframe)}`);
 }
 
 export async function getLXCVNCTicket(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/vncproxy`, { websocket: 1 });
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'lxc', vmid)}/vncproxy`, { websocket: 1 });
 }
 
 export async function getVMRRD(node, vmid, type = 'qemu', timeframe = 'hour') {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/${type}/${vmid}/rrddata?timeframe=${encodeURIComponent(timeframe)}`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, type, vmid)}/rrddata?timeframe=${encodeURIComponent(timeframe)}`);
 }
 
 // ── Node CPU topology ────────────────────────────────────────────────────────
@@ -508,6 +586,8 @@ export async function getNextVmid() {
   const pending = await db.select({ vmid: provisionedVms.vmid }).from(provisionedVms)
     .where(inArray(provisionedVms.status, ['submitting', 'creating', 'cloning', 'configuring', 'needs_review', 'timeout']));
   for (const job of pending) if (job.vmid > 0) usedIds.add(job.vmid);
+  // Ids that still carry portal records or old backups are not handed out again.
+  for (const id of await reservedByPortalRecords()) usedIds.add(id);
   const vmid = pickVmid(usedIds, vmidReservations.active(), startAt);
   vmidReservations.reserve(vmid);
   return vmid;
@@ -554,7 +634,7 @@ export async function cloneVM(node, templateVmid, newVmid, name, opts = {}) {
     ...(opts.storage && { storage: opts.storage }),
     ...(opts.description && { description: opts.description }),
   };
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${templateVmid}/clone`, body);
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', templateVmid)}/clone`, body);
 }
 
 export async function createVM(node, vmid, config) {
@@ -567,19 +647,19 @@ export async function createVM(node, vmid, config) {
 
 export async function resizeVMDisk(node, vmid, disk, size) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'PUT', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/resize`, { disk, size });
+  return makeRequest(host, 'PUT', `${guestPath(nodeName, 'qemu', vmid)}/resize`, { disk, size });
 }
 
 // force=1 deletes the volume; without it PVE only parks the disk as unusedN, still on storage.
 export async function deleteVMDisk(node, vmid, disk) {
   const { host, nodeName } = await resolveNode(node, { vmid });
   clearCachedVmConfig(node, vmid, 'qemu');
-  return makeRequest(host, 'PUT', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/unlink`, { idlist: disk, force: 1 });
+  return makeRequest(host, 'PUT', `${guestPath(nodeName, 'qemu', vmid)}/unlink`, { idlist: disk, force: 1 });
 }
 
 export async function startVM(node, vmid) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/start`, {});
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/status/start`, {});
 }
 
 export async function getStorages(node) {
@@ -639,7 +719,7 @@ export async function deleteVolume(node, volid) {
 
 export async function convertToTemplate(node, vmid) {
   const { host, nodeName } = await resolveNode(node);
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/template`, {});
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/template`, {});
 }
 
 export async function getNetworks(node) {
@@ -699,7 +779,7 @@ function sleep(ms) {
 async function waitForGuestStopped(host, nodeName, vmtype, vmid, timeoutMs = 120_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const status = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/status/current`);
+    const status = await makeRequest(host, 'GET', `${guestPath(nodeName, vmtype, vmid)}/status/current`);
     if (status.status === 'stopped') return;
     await sleep(2000);
   }
@@ -725,10 +805,10 @@ async function waitForTaskCompletion(host, nodeName, upid, timeoutMs = 300_000) 
 // both the type and its current status row.
 async function detectGuest(host, nodeName, vmid) {
   try {
-    const status = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/current`);
+    const status = await makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/status/current`);
     return { vmtype: 'qemu', status };
   } catch {
-    const status = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/status/current`);
+    const status = await makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/status/current`);
     return { vmtype: 'lxc', status };
   }
 }
@@ -755,7 +835,7 @@ export async function scheduledStopVM(node, vmid, { timeoutMs = 120_000 } = {}, 
   const { vmtype, status } = await detectGuest(host, nodeName, vmid);
   if (status.status === 'stopped') return { vmtype, method: 'none' };
 
-  const base = `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/status`;
+  const base = `${guestPath(nodeName, vmtype, vmid)}/status`;
   try {
     await makeRequest(host, 'POST', `${base}/shutdown`, {});
     await waitForGuestStopped(host, nodeName, vmtype, vmid, timeoutMs);
@@ -773,7 +853,7 @@ export async function scheduledStartVM(node, vmid, database: DbOrTx = db) {
   const { host, nodeName } = await resolveNode(node, { vmid, database });
   const { vmtype, status } = await detectGuest(host, nodeName, vmid);
   if (status.status === 'running') return { vmtype, method: 'none' };
-  await makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/status/start`, {});
+  await makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/status/start`, {});
   return { vmtype, method: 'start' };
 }
 
@@ -785,11 +865,11 @@ function isMissingGuestError(err) {
 export async function guestPresence(node, vmid, database: DbOrTx = db) {
   const { host, nodeName } = await resolveNode(node, { vmid, database });
   try {
-    await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/current`);
+    await makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/status/current`);
     return true;
   } catch (qemuError) {
     try {
-      await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/status/current`);
+      await makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/status/current`);
       return true;
     } catch (lxcError) {
       if (isMissingGuestError(qemuError) && isMissingGuestError(lxcError)) return false;
@@ -824,10 +904,10 @@ export async function deleteVM(node, vmid, { allowMissing = false } = {}, databa
   let vmtype = 'qemu';
   let status;
   try {
-    status = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/status/current`);
+    status = await makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/status/current`);
   } catch (qemuError) {
     try {
-      status = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/lxc/${vmid}/status/current`);
+      status = await makeRequest(host, 'GET', `${guestPath(nodeName, 'lxc', vmid)}/status/current`);
       vmtype = 'lxc';
     } catch (lxcError) {
       if (allowMissing && isMissingGuestError(qemuError) && isMissingGuestError(lxcError)) {
@@ -839,12 +919,12 @@ export async function deleteVM(node, vmid, { allowMissing = false } = {}, databa
 
   // Proxmox refuses to destroy a running guest — force-stop it first
   if (status.status === 'running') {
-    await makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/status/stop`, {});
+    await makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/status/stop`, {});
     await waitForGuestStopped(host, nodeName, vmtype, vmid);
   }
 
   // purge removes the guest from backup jobs, HA and replication config
-  const upid = await makeRequest(host, 'DELETE', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}?purge=1&destroy-unreferenced-disks=1`);
+  const upid = await makeRequest(host, 'DELETE', `${guestPath(nodeName, vmtype, vmid)}?purge=1&destroy-unreferenced-disks=1`);
   await waitForTaskCompletion(host, nodeName, upid);
 
   clearCachedVmConfig(node, vmid, vmtype);
@@ -869,7 +949,7 @@ export async function moveVmDisk(node, vmid, disk, opts = {}) {
   if (opts.delete) body.delete = 1;
   if (opts.format) body.format = opts.format;
   clearCachedVmConfig(node, vmid, 'qemu');
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/qemu/${vmid}/move_disk`, body);
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/move_disk`, body);
 }
 
 // Public task-wait helper for multi-step orchestration (migration adopt flow).
@@ -1003,7 +1083,7 @@ export async function remoteMigrateVm(sourceNode, vmid, vmtype, targetHost, opts
     'target-endpoint': endpoint,
     'target-storage': opts.targetStorage,
     'target-bridge': opts.targetBridge,
-    'target-vmid': Number.parseInt(vmid, 10),
+    'target-vmid': guestId(vmid),
     delete: opts.deleteSource ? 1 : 0,
   };
   // QEMU supports live migration (`online`); LXC only offline or restart mode.
@@ -1011,7 +1091,7 @@ export async function remoteMigrateVm(sourceNode, vmid, vmtype, targetHost, opts
   else body.restart = opts.restart ? 1 : 0;
 
   opts.onSubmit?.();
-  const upid = await makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/remote_migrate`, body);
+  const upid = await makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/remote_migrate`, body);
   if (typeof upid !== 'string' || !upid.startsWith('UPID:')) throw new Error('Proxmox migration response did not contain a task identifier');
   clearCachedVmConfig(sourceNode, vmid, vmtype);
   _vmCache = { data: null, expires: 0 };
@@ -1022,38 +1102,61 @@ export async function remoteMigrateVm(sourceNode, vmid, vmtype, targetHost, opts
 
 export async function getSnapshots(node, vmid, vmtype = 'qemu') {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/snapshot`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, vmtype, vmid)}/snapshot`);
 }
 
 export async function createSnapshot(node, vmid, vmtype = 'qemu', name, description = '', vmstate = false) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  const body = { snapname: name, ...(description && { description }), ...(vmtype === 'qemu' && { vmstate: vmstate ? 1 : 0 }) };
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/snapshot`, body);
+  const body = { snapname: snapshotName(name), ...(description && { description }), ...(vmtype === 'qemu' && { vmstate: vmstate ? 1 : 0 }) };
+  return makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/snapshot`, body);
 }
 
 export async function deleteSnapshot(node, vmid, vmtype = 'qemu', snapname) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'DELETE', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/snapshot/${encodeURIComponent(snapname)}`);
+  return makeRequest(host, 'DELETE', `${guestPath(nodeName, vmtype, vmid)}/snapshot/${snapshotName(snapname)}`);
 }
 
 export async function rollbackSnapshot(node, vmid, vmtype = 'qemu', snapname) {
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}/${vmid}/snapshot/${encodeURIComponent(snapname)}/rollback`, {});
+  return makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/snapshot/${snapshotName(snapname)}/rollback`, {});
+}
+
+export async function getSnapshotConfig(node, vmid, vmtype, snapname) {
+  const { host, nodeName } = await resolveNode(node, { vmid });
+  return makeRequest(host, 'GET', `${guestPath(nodeName, vmtype, vmid)}/snapshot/${snapshotName(snapname)}/config`);
 }
 
 // ── Backup helpers ──────────────────────────────────────────────────────────
 
-export async function getVMBackups(node, vmid, database: DbOrTx = db) {
+// The guest configuration stored inside a backup archive, as .conf text.
+export async function getBackupConfig(node, volid) {
+  const { host, nodeName } = await resolveNode(node);
+  return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/vzdump/extractconfig?volume=${encodeURIComponent(volid)}`);
+}
+
+// Storages that are off or fail to answer are skipped; `onIncomplete` says so,
+// for callers that must not mistake a partial list for "no backups left".
+export async function getVMBackups(node, vmid, database: DbOrTx = db, { onIncomplete }: { onIncomplete?: () => void } = {}) {
   const { host, nodeName } = await resolveNode(node, { vmid, database });
   // List all storages, then check each backup-capable one for this VM's backups
   const storages = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/storage`);
   const backupStorages = storages.filter(s => s.active && s.enabled && s.content?.includes('backup'));
+  // Disabled entries include storages limited to other nodes, so only an enabled
+  // storage that is not responding makes the list partial. One an administrator
+  // switched off looks the same here; only the cluster config tells them apart.
+  if (storages.some(s => s.enabled && !s.active && s.content?.includes('backup'))) onIncomplete?.();
+  else if (onIncomplete) {
+    try {
+      const configured = await makeRequest(host, 'GET', '/storage');
+      if (configured.some(s => s.disable && s.content?.includes('backup'))) onIncomplete();
+    } catch { onIncomplete(); }
+  }
   const allBackups = [];
   for (const s of backupStorages) {
     try {
-      const content = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(s.storage)}/content?content=backup&vmid=${encodeURIComponent(vmid)}`);
+      const content = await makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(s.storage)}/content?content=backup&vmid=${guestId(vmid)}`);
       if (content) allBackups.push(...content.map(b => ({ ...b, storage: s.storage })));
-    } catch { /* skip */ }
+    } catch { onIncomplete?.(); }
   }
   // Sort newest first
   allBackups.sort((a, b) => (b.ctime || 0) - (a.ctime || 0));
@@ -1063,7 +1166,7 @@ export async function getVMBackups(node, vmid, database: DbOrTx = db) {
 export async function createVMBackup(node, vmid, opts = {}) {
   const { host, nodeName } = await resolveNode(node, { vmid });
   const body = {
-    vmid: parseInt(vmid),
+    vmid: guestId(vmid),
     mode: opts.mode || 'snapshot',
     compress: opts.compress || 'zstd',
     ...(opts.storage && { storage: opts.storage }),
@@ -1077,19 +1180,19 @@ export async function restoreVMBackup(node, vmid, archive, storage, vmtype = 'qe
   const isLxc = vmtype === 'lxc';
   const body = isLxc
     ? {
-        vmid: parseInt(vmid, 10),
+        vmid: guestId(vmid),
         ostemplate: archive,
         restore: 1,
         force: 1,
         ...(storage && { storage }),
       }
     : {
-        vmid: parseInt(vmid, 10),
+        vmid: guestId(vmid),
         archive,
         force: 1,
         ...(storage && { storage }),
       };
-  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${vmtype}`, body);
+  return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/${guestKind(vmtype)}`, body);
 }
 
 export async function deleteVMBackup(node, storage, volid, database: DbOrTx = db) {
@@ -1111,12 +1214,13 @@ export async function listBackupFiles(node, storage, volid, filepath = '/') {
   return makeRequest(host, 'GET', `/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(storage)}/file-restore/list?${params}`);
 }
 
-export async function downloadBackupFile(node, storage, volid, filepath) {
+export async function downloadBackupFile(node, storage, volid, filepath, signal?: AbortSignal) {
   const { host, nodeName } = await resolveNode(node);
   const params = new URLSearchParams({ volume: volid, filepath });
-  const baseUrl = `https://${host.host}:${host.port}/api2/json`;
+  const path = `/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(storage)}/file-restore/download?${params}`;
+  const url = new URL(`https://${host.host}:${host.port}/api2/json${path}`);
+  assertStableApiPath(url, path);
   const authHeader = `PVEAPIToken=${host.token_id}=${decryptSecret(host.token_secret)}`;
-  const url = `${baseUrl}/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(storage)}/file-restore/download?${params}`;
 
   // Use Node https module for proper TLS handling (fetch doesn't support agent)
   return new Promise((resolve, reject) => {
@@ -1124,6 +1228,7 @@ export async function downloadBackupFile(node, storage, volid, filepath) {
       method: 'GET',
       headers: { Authorization: authHeader },
       agent: agentForHost(host),
+      signal,
     }, (res) => {
       if (res.statusCode >= 400) {
         let body = '';
@@ -1134,6 +1239,8 @@ export async function downloadBackupFile(node, storage, volid, filepath) {
       resolve({ stream: res, headers: res.headers });
     });
     req.on('error', reject);
+    // An idle upstream must not keep the download (and its connection) open.
+    req.setTimeout?.(5 * 60 * 1000, () => req.destroy(new Error('Proxmox download timed out')));
     req.end();
   });
 }

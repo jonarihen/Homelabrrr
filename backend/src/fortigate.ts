@@ -30,6 +30,20 @@ export function vlanTagToSubnet(tag) {
   };
 }
 
+// Numeric object ids (policy id, static-route seq-num, DHCP server id) are
+// interpolated into REST paths. Unlike names they are not percent-encoded,
+// because a real id needs no encoding, so they have to BE ids: a value such as
+// "5?global=1" would otherwise add query parameters to a request made with the
+// firewall's API key (request() appends its own scope with '&' once the path
+// contains '?'), or name a different object altogether.
+export function fortiNumericId(value, label = 'id') {
+  const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : typeof value === 'string' ? value : '';
+  if (!/^\d{1,10}$/.test(text)) {
+    throw Object.assign(new Error(`Invalid FortiGate ${label}`), { statusCode: 400, status: 400 });
+  }
+  return text;
+}
+
 /**
  * FortiGate REST API client for FortiOS 7.x
  */
@@ -168,7 +182,7 @@ export class FortiGateAPI {
   }
 
   async getPolicy(policyId, vdomOverride = null) {
-    const res = await this.request('GET', `cmdb/firewall/policy/${policyId}`, null, vdomOverride);
+    const res = await this.request('GET', `cmdb/firewall/policy/${fortiNumericId(policyId, 'policy id')}`, null, vdomOverride);
     return res.results?.[0] || res || null;
   }
 
@@ -177,16 +191,19 @@ export class FortiGateAPI {
   }
 
   async deletePolicy(policyId, vdomOverride = null) {
-    return this.request('DELETE', `cmdb/firewall/policy/${policyId}`, null, vdomOverride);
+    return this.request('DELETE', `cmdb/firewall/policy/${fortiNumericId(policyId, 'policy id')}`, null, vdomOverride);
   }
 
   async movePolicy(policyId, position, refPolicyId, vdomOverride = null) {
     // position: 'before' or 'after'
-    return this.request('PUT', `cmdb/firewall/policy/${policyId}?action=move&${position}=${refPolicyId}`, null, vdomOverride);
+    if (position !== 'before' && position !== 'after') {
+      throw Object.assign(new Error('Invalid FortiGate policy position'), { statusCode: 400, status: 400 });
+    }
+    return this.request('PUT', `cmdb/firewall/policy/${fortiNumericId(policyId, 'policy id')}?action=move&${position}=${fortiNumericId(refPolicyId, 'policy id')}`, null, vdomOverride);
   }
 
   async updatePolicy(policyId, data, vdomOverride = null) {
-    return this.request('PUT', `cmdb/firewall/policy/${policyId}`, data, vdomOverride);
+    return this.request('PUT', `cmdb/firewall/policy/${fortiNumericId(policyId, 'policy id')}`, data, vdomOverride);
   }
 
   // ─── Static Routes ─────────────────────────────────────────────────────────
@@ -205,7 +222,7 @@ export class FortiGateAPI {
   }
 
   async deleteStaticRoute(routeId, vdomOverride = null) {
-    return this.request('DELETE', `cmdb/router/static/${routeId}`, null, vdomOverride);
+    return this.request('DELETE', `cmdb/router/static/${fortiNumericId(routeId, 'route id')}`, null, vdomOverride);
   }
 
   // ─── DHCP Server ─────────────────────────────────────────────────────────────
@@ -216,7 +233,7 @@ export class FortiGateAPI {
   }
 
   async getDhcpServer(serverId) {
-    const res = await this.request('GET', `cmdb/system.dhcp/server/${serverId}`);
+    const res = await this.request('GET', `cmdb/system.dhcp/server/${fortiNumericId(serverId, 'DHCP server id')}`);
     return res.results?.[0] || res || null;
   }
 
@@ -235,11 +252,11 @@ export class FortiGateAPI {
   }
 
   async deleteDhcpServer(serverId) {
-    return this.request('DELETE', `cmdb/system.dhcp/server/${serverId}`);
+    return this.request('DELETE', `cmdb/system.dhcp/server/${fortiNumericId(serverId, 'DHCP server id')}`);
   }
 
   async updateDhcpServer(serverId, data) {
-    return this.request('PUT', `cmdb/system.dhcp/server/${serverId}`, data);
+    return this.request('PUT', `cmdb/system.dhcp/server/${fortiNumericId(serverId, 'DHCP server id')}`, data);
   }
 
   async getDhcpLeases() {

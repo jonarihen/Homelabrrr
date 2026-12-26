@@ -2,11 +2,18 @@ import axios from 'axios';
 import { isPublicPath } from './utils/publicRoutes.js';
 import { isSftpSessionExpired } from './utils/sftpSession.js';
 import { requestReauth, shouldPromptReauth } from './utils/reauthPrompt.js';
+import { isSafeApiPath } from './utils/apiPath.js';
 
 const api = axios.create({
   baseURL: '/api',
   withCredentials: true,
 });
+
+// Synchronous, so requests still start in the same tick as the call.
+api.interceptors.request.use((config) => {
+  if (!isSafeApiPath(config.url)) throw new Error('Invalid request path');
+  return config;
+}, null, { synchronous: true });
 
 api.interceptors.response.use(
   res => res,

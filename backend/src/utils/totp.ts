@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createGuardrails, generateSecret, generateURI, verifySync } from 'otplib';
 
 // The issuer shown by the authenticator app next to the account name.
@@ -27,7 +28,12 @@ export function generateTotpSecret() {
  * straight to an `if (!isValid)` check would accept every code, including an
  * empty one.
  */
-export function verifyTotp(token, secret) {
+// The last time step each subject has used. A code stays valid for its whole
+// step, so without this one observed code completes a second sign-in or
+// confirmation. In memory: the backend is a single process and a step is 30 s.
+const usedSteps = new Map<string, number>();
+
+export function verifyTotp(token, secret, subject?: number | string) {
   if (!token || !secret) return false;
   try {
     const result = verifySync({
@@ -35,7 +41,15 @@ export function verifyTotp(token, secret) {
       secret,
       guardrails: VERIFY_GUARDRAILS,
     });
-    return result?.valid === true;
+    if (result?.valid !== true) return false;
+    if (subject === undefined) return true;
+    const step = (result as { timeStep?: number }).timeStep;
+    if (step === undefined) return true;
+    const key = `${subject}:${createHash('sha256').update(String(secret)).digest('hex').slice(0, 16)}`;
+    if ((usedSteps.get(key) ?? -1) >= step) return false;
+    usedSteps.set(key, step);
+    if (usedSteps.size > 5000) usedSteps.delete(usedSteps.keys().next().value as string);
+    return true;
   } catch {
     // A malformed token or an unreadable secret is a failed check, not a 500.
     return false;

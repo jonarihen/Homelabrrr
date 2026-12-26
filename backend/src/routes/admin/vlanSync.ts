@@ -1,3 +1,4 @@
+import { userHasPermission } from '../../utils/permissions.ts';
 import { Router } from 'express';
 import { and, eq, getTableColumns } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
@@ -9,7 +10,7 @@ import { logAudit } from '../../utils/audit.ts';
 import { getWorkflowBundle, workflowSettings } from '../../workflows/store.ts';
 import { runBundle, teardownArtifacts } from '../../workflows/runner.ts';
 import { deriveSubnet, interfaceCidr, syncedSubnet } from '../../workflows/subnet.ts';
-import { pVlans, userOwnsVlan } from './shared.ts';
+import { pVlans, userOwnsVlan, refusedSharedVlan } from './shared.ts';
 import {
   TrackingTargetGoneError,
   cleanupVlanPortForwards,
@@ -37,7 +38,13 @@ router.get('/vlans/:id/sync', pVlans, async (req, res) => {
   }).from(firewallVlanSync)
     .innerJoin(firewalls, eq(firewalls.id, firewallVlanSync.firewall_id))
     .where(eq(firewallVlanSync.vlan_id, Number(req.params.id)));
-  res.json(syncs);
+  // Firewall addresses and provisioning detail are firewall-manager information
+  // (GET /firewalls withholds the host the same way).
+  if (req.session.isAdmin || await userHasPermission(req.session.userId, 'can_manage_firewalls')) return res.json(syncs);
+  res.json(syncs.map((s) => ({
+    id: s.id, firewall_id: s.firewall_id, vlan_id: s.vlan_id, firewall_name: s.firewall_name,
+    interface_name: s.interface_name, subnet_cidr: s.subnet_cidr, synced_at: s.synced_at,
+  })));
 });
 
 router.post('/vlans/:id/sync', pVlans, async (req, res) => {
@@ -147,6 +154,7 @@ async function handleVlanUnsync(req: any, res: any, vlanIdRaw: any, firewallIdRa
   if (!req.session.isAdmin && !await userOwnsVlan(req.session.userId, vlanId)) {
     return res.status(403).json({ error: 'Access denied' });
   }
+  if (await refusedSharedVlan(req, res, vlanId)) return;
 
   const [sync] = await db.select({
     ...getTableColumns(firewalls),

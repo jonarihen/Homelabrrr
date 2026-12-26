@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import https from 'node:https';
 import test, { after, before, beforeEach } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { pveHosts, vmSchedules } from './db/schema/index.ts';
+import { pveHosts, vmSchedules, vmLeases } from './db/schema/index.ts';
 import { createTestDatabase, type TestDatabase } from './testUtils/pgTestDb.ts';
 
 let testDb: TestDatabase;
@@ -352,6 +352,16 @@ for (const action of ['stop', 'start'] as const) {
     });
   }
 }
+
+test('a scheduled start leaves a VM with an expired lease off', async (t) => {
+  status = 'stopped';
+  await insertSchedule({ stop_time: '03:00', last_off: 1 });
+  const [lease] = await testDb.db.insert(vmLeases).values({ node: '1~pve1', vmid: 100, expired: true }).returning();
+  t.after(() => testDb.db.delete(vmLeases).where(eq(vmLeases.id, lease.id)));
+  await sweep();
+  assert.deepEqual(actions, []);
+  assert.equal((await readSchedule()).last_action, 'start_skipped:lease_expired');
+});
 
 test('a later tick cannot consume a start edge while its claim is pending', { timeout: 5_000 }, async (t) => {
   status = 'stopped';

@@ -786,6 +786,24 @@ test('hardware success refreshes durable CPU/memory while preserving all-disk us
   assert.deepEqual(await quota.getUserResourceUsage(ownerId, testDb.db, []), { cores: 6, memoryGb: 6, diskGb: 80, vmCount: 1 });
 });
 
+test('a pending CPU reduction on a running VM is measured against what the quota still counts', async (t) => {
+  await testDb.db.update(users).set({ can_edit_vm_hardware: true, max_cores: 6, max_memory_gb: null, max_storage_gb: null }).where(eq(users.id, ownerId));
+  await testDb.db.delete(vmAssignments).where(eq(vmAssignments.user_id, ownerId));
+  // Still running with 6 cores; the portal has already recorded a pending change to 4.
+  await testDb.db.insert(vmAssignments).values({ user_id: ownerId, node, vmid: 970, resource_allocation: { cores: 4, memoryMb: 2048, diskGb: 20 } });
+  liveVms = [{ vmid: 970, node: 'pve', type: 'qemu', maxcpu: 6, maxmem: 2 * 1024 ** 3, maxdisk: 20 * 1024 ** 3 }];
+  sourceDisks = { cores: '4', sockets: '1', memory: '2048', scsi0: 'local-lvm:vm-970-disk-0,size=20G' };
+  // The cluster list is cached; step past it so this VM is in the listing.
+  const later = Date.now() + 3_600_000;
+  t.mock.method(Date, 'now', () => later);
+  isAdmin = false;
+  const cores = (value: number) => request(app).put(`/vms/${node}/970/hardware`).send({ cores: value });
+  assert.equal((await cores(8)).status, 403);
+  assert.equal((await cores(5)).status, 200);
+  await testDb.db.update(users).set({ can_edit_vm_hardware: false, max_cores: null }).where(eq(users.id, ownerId));
+  await testDb.db.delete(vmAssignments).where(eq(vmAssignments.vmid, 970));
+});
+
 test('recovered clone/import first phases never grant access even with admin attestation and matching marker', async () => {
   for (const source_type of ['template', 'cloudimage']) {
     for (const upid of ['UPID:initial-phase', '']) {
