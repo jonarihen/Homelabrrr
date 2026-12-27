@@ -20,7 +20,7 @@ export function managedRouteId(siteId) {
 /** Union of every `host` value across a route's matcher sets, plus whether any
  *  set carries a client-IP style restriction (`client_ip`/`remote_ip`/`not`). */
 function hostsFromMatch(match) {
-  const hosts = [];
+  const hosts: string[] = [];
   let guarded = false;
   for (const m of match || []) {
     for (const h of m.host || []) hosts.push(String(h).toLowerCase());
@@ -85,7 +85,7 @@ export function routeMatchesHost(match, domain) {
 
 /** What a route ultimately does, looking through any subroute nesting. */
 function summarizeHandlers(route) {
-  const kinds = new Set();
+  const kinds = new Set<string>();
   let upstream = '';
   const walk = (handlers) => {
     for (const h of handlers || []) {
@@ -114,6 +114,15 @@ function isAncestorPath(a, b) {
   return a.length < b.length && a.every((v, i) => v === b[i]);
 }
 
+type HostRoute = ReturnType<typeof summarizeHandlers> & {
+  server: string;
+  path: number[];
+  id: string;
+  hosts: string[];
+  terminal: boolean;
+  responseHeadersOnly: boolean;
+};
+
 /**
  * Every route in the live config whose host matcher covers `domain`, tagged with
  * its position. `path` is the index chain down from the server's `routes` array
@@ -126,11 +135,12 @@ function isAncestorPath(a, b) {
  * every publish.
  */
 export function collectHostRoutes(servers, domain) {
-  const out = [];
+  const out: HostRoute[] = [];
   const walk = (routes, server, path) => {
     for (let i = 0; i < (routes || []).length; i++) {
       const route = routes[i] || {};
       const here = [...path, i];
+      const handle = route.handle || [];
       if (routeMatchesHost(route.match, domain)) {
         out.push({
           server,
@@ -138,10 +148,14 @@ export function collectHostRoutes(servers, domain) {
           id: typeof route['@id'] === 'string' ? route['@id'] : '',
           hosts: hostsFromMatch(route.match).hosts,
           terminal: route.terminal === true,
+          // Response headers wrap the next handler. Check the actual chain,
+          // since flattening subroutes loses their terminal flags. Request
+          // header changes can affect subsequent matching (including Host).
+          responseHeadersOnly: !route.terminal && handle.length > 0
+            && handle.every((h) => h?.handler === 'headers' && !h.request),
           ...summarizeHandlers(route),
         });
       }
-      const handle = route.handle || [];
       for (let h = 0; h < handle.length; h++) {
         if (handle[h]?.handler === 'subroute') walk(handle[h].routes, server, [...here, h]);
       }
@@ -152,13 +166,12 @@ export function collectHostRoutes(servers, domain) {
 }
 
 /**
- * Routes that shadow the managed route for `siteId`: they match the same domain
- * on the same http server and Caddy reaches them first, so the site's own route
- * is dead config no matter what the admin API said when it was pushed.
+ * Earlier routes on the same HTTP server that may shadow the managed route
+ * for `siteId`. A standalone response header handler passes the request on.
  *
  * This is not a race. `POST /config/apps/http/servers/<s>/routes` *appends*, and
  * Caddyfile-derived routes are always loaded before anything appended later —
- * so a pre-existing site block for the same hostname always wins.
+ * so a pre-existing terminal site block for the same hostname wins.
  *
  * The site's own route and its ancestors (the wildcard block it may be nested
  * inside, which naturally matches the domain too) are never conflicts. Nothing
@@ -170,7 +183,7 @@ export function findShadowingRoutes(servers, domain, siteId) {
   const all = collectHostRoutes(servers, domain);
   const own = all.find((r) => r.id === ownId);
   return all.filter((r) => {
-    if (r.id === ownId) return false;
+    if (r.id === ownId || r.responseHeadersOnly) return false;
     if (!own) return true;                              // our route isn't there at all
     if (r.server !== own.server) return false;          // a different listener entirely
     if (isAncestorPath(r.path, own.path)) return false; // the block we're nested in

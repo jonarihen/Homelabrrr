@@ -136,6 +136,22 @@ test('the sites with no static counterpart are reported clean — that is why th
   assert.deepEqual(findShadowingRoutes(INCIDENT, 'site-a.example.com', 4), []);
 });
 
+test('response headers ahead of a managed site pass through without triggering conflict cleanup', () => {
+  const domain = 'site.example.com';
+  const headers = { handler: 'headers', response: { set: { 'X-Frame-Options': ['DENY'] } } };
+  const own = buildSiteRoute(3, domain, '10.0.0.10', 8080);
+  const conflicts = (first) => findShadowingRoutes({
+    srv1: { routes: [{ match: [{ host: [domain] }], ...first }, own] },
+  }, domain, 3);
+
+  assert.deepEqual(conflicts({ handle: [headers] }), []);
+  assert.equal(conflicts({ handle: [headers], terminal: true }).length, 1);
+  assert.equal(conflicts({ handle: [headers, { handler: 'static_response' }] }).length, 1);
+  assert.equal(conflicts({ handle: [headers, { handler: 'custom' }] }).length, 1);
+  assert.equal(conflicts({ handle: [{ ...headers, request: { set: { Host: ['other.example.com'] } } }] }).length, 1);
+  assert.equal(conflicts({ handle: [{ handler: 'subroute', routes: [{ handle: [headers], terminal: true }] }] }).length, 1);
+});
+
 test('a route Caddy reaches only after ours does not shadow it', () => {
   const servers = {
     srv1: {
