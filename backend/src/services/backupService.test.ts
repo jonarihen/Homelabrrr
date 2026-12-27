@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, writeFile, stat } from 'node:fs/promises';
+import { access, writeFile, stat, utimes, readdir } from 'node:fs/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { desc, eq } from 'drizzle-orm';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { backupRuns } from '../db/schema/index.ts';
 import { runMigrations } from '../db/migrate.ts';
 
@@ -107,4 +107,24 @@ test('backup service verifies both artifacts and records success or destination 
     await t.drop();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('dump cleanup preserves operator exports and fresh scratch files from other workers', async (t) => {
+  // The service imports the lazy database client, but cleanup itself needs no connection.
+  process.env.DATABASE_URL ||= 'postgres://localhost/unused';
+  const { removeLeftoverDumps } = await import('./backupService.ts');
+  const directory = mkdtempSync(join(tmpdir(), 'homelabrrr-scratch-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const stale = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const recent = `homelabrrr-${randomUUID()}.dump`;
+  const manual = 'homelabrrr-pre-upgrade.dump';
+  const archive = `homelabrrr-${randomUUID()}.dump.enc`;
+  for (const name of [manual, archive, `homelabrrr-${randomUUID()}.dump`, `homelabrrr-verify-${randomUUID()}.dump`]) {
+    const path = join(directory, name);
+    await writeFile(path, 'old', { mode: 0o600 });
+    await utimes(path, stale, stale);
+  }
+  await writeFile(join(directory, recent), 'in progress', { mode: 0o600 });
+  assert.equal(await removeLeftoverDumps(directory), 2);
+  assert.deepEqual((await readdir(directory)).sort(), [manual, archive, recent].sort());
 });
