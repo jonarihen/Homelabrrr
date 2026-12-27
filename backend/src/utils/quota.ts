@@ -187,19 +187,26 @@ export async function getUserQuota(userId: number, database: DbOrTx = db): Promi
  * The increase is measured against what the quota already counts for it, which
  * covers pending changes and a running guest still at its larger size. A VM not
  * counted against this user is measured from `current`, its configuration.
- * An omitted size in `next` is unchanged.
+ * An omitted size in `next` is unchanged. A null disk size means the
+ * replacement disk set could not be measured.
  */
 export async function assertResizeQuota(
   userId: number, vmid: number,
-  current: { cores: number; memoryMb: number }, next: { cores?: number; memoryMb?: number },
+  current: { cores: number; memoryMb: number }, next: { cores?: number; memoryMb?: number; diskGb?: number | null },
 ): Promise<void> {
+  if (next.diskGb === null && (await getUserQuota(userId))?.maxStorageGb != null) {
+    throw httpError(409, 'Cannot verify disk usage for that version — ask an administrator to restore it');
+  }
   const liveVms = await getAllVMs();
   const counted = (await usageByVm(userId, db, liveVms)).get(vmid);
   const cores = counted?.cores || current.cores;
   const memoryMb = (counted?.memoryGb || 0) * 1024 || current.memoryMb;
   const addCores = Math.max(0, (next.cores || 0) - cores);
   const addMemoryMb = Math.max(0, (next.memoryMb || 0) - memoryMb);
-  if (addCores || addMemoryMb) await assertUserQuota(userId, { addCores, addMemoryMb }, db, liveVms);
+  // Charge the full replacement disk set less any allocation already in
+  // usageByVm, including the floor for secondary disks that PVE omits.
+  const addDiskGb = Math.max(0, (next.diskGb ?? 0) - (counted?.diskGb ?? 0));
+  if (addCores || addMemoryMb || addDiskGb) await assertUserQuota(userId, { addCores, addMemoryMb, addDiskGb }, db, liveVms);
 }
 
 /**
@@ -260,10 +267,16 @@ function measureConfigDisks(config: Record<string, unknown>) {
   const disks = new Map<string, number>();
   let unmeasured = 0;
   for (const [key, value] of Object.entries(config)) {
-    if (!/^(?:(?:scsi|virtio|sata|ide|efidisk|tpmstate)\d+)$/.test(key) || typeof value !== 'string') continue;
-    const volume = value.split(',')[0];
-    if (volume === 'none' || volume.includes('cloudinit') || value.split(',').includes('media=cdrom')) continue;
-    const gb = sizeToGb(value.split(',').find(option => option.startsWith('size='))?.slice(5));
+    // QEMU buses and LXC root and mount-point volumes.
+    if (!/^(?:rootfs|(?:scsi|virtio|sata|ide|efidisk|tpmstate|mp)\d+)$/.test(key)) continue;
+    if (typeof value !== 'string') {
+      unmeasured += 1;
+      continue;
+    }
+    const [volume, ...options] = value.split(',');
+    // A storage pool can itself have "cloudinit" in its name.
+    if (volume === 'none' || /(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(volume) || options.includes('media=cdrom')) continue;
+    const gb = diskSizeGb(value);
     if (gb === null || gb <= 0) unmeasured += 1;
     else disks.set(key, gb);
   }

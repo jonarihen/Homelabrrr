@@ -60,9 +60,11 @@ export async function storageVisibilityMap(hostId: number): Promise<Map<string, 
 // Filter a list of storage objects (from getStorages) down to those exposed to
 // the given user. Admins get the full list unchanged. One visibility query for
 // the whole list — missing entries default to exposed.
-export async function filterExposedStorages(node: string, storages: Array<{ storage: string; [key: string]: any }>, user: unknown) {
+export async function filterExposedStorages<T extends { storage: string }>(
+  node: string, storages: T[], user: unknown, vmid?: number | string,
+) {
   if (isAdminUser(user)) return storages;
-  const hostId = await getHostIdForNode(node);
+  const hostId = await getHostIdForNode(node, vmid ?? null);
   if (!hostId) return storages;
   const visibility = await storageVisibilityMap(hostId);
   return storages.filter((s) => visibility.get(s.storage) ?? true);
