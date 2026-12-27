@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import express from 'express';
 import request from 'supertest';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
-import { users, pveHosts, storageVisibility, vmAssignments, cloudImages, vlans, userVlans } from '../db/schema/index.ts';
+import { users, pveHosts, storageVisibility, vmAssignments, cloudImages, vlans, userVlans, backupTasks } from '../db/schema/index.ts';
 
 // Every path that names a storage pool must refuse a pool the admin hid, and
 // identifiers headed for PVE property strings must be strict — all before any
@@ -16,6 +16,9 @@ let closeDb: (() => Promise<void>) | undefined;
 let node: string;
 let imageId: number;
 let pveCalls = 0;
+const pbs = 'hidden:backup/vm/300/2026-07-06T22:37:18Z';
+const local = 'local:backup/vzdump-qemu-300-2026_01_01-00_00_00.vma.zst';
+const listings = new Map<string, unknown>();
 
 before(async () => {
   testDb = await createTestDatabase();
@@ -59,12 +62,15 @@ before(async () => {
   app.use('/cloud-images', (await import('./cloudimages.ts')).default);
 });
 
-// Only the node and cluster resource listings (used to place a legacy VMID) are served;
-// any other upstream call counts as a failure.
+// Only serve host discovery and the storage listings requested by a test.
 beforeEach(t => {
   pveCalls = 0;
+  listings.clear();
   t.mock.method(https, 'request', (url: URL, _options: unknown, callback: (res: EventEmitter) => void) => {
-    if (!['/api2/json/nodes', '/api2/json/cluster/resources'].includes(url.pathname)) { pveCalls += 1; throw new Error('unexpected PVE call'); }
+    if (!listings.has(url.pathname) && !['/api2/json/nodes', '/api2/json/cluster/resources'].includes(url.pathname)) {
+      pveCalls += 1;
+      throw new Error('unexpected PVE call');
+    }
     const outgoing = new EventEmitter();
     return Object.assign(outgoing, {
       write() {}, setTimeout() {}, destroy(err: Error) { outgoing.emit('error', err); },
@@ -75,7 +81,8 @@ beforeEach(t => {
           socket.emit('secureConnect');
           const incoming = Object.assign(new EventEmitter(), { statusCode: 200 });
           callback(incoming);
-          const data = url.pathname === '/api2/json/nodes' ? [{ node: 'pve' }]
+          const data = listings.has(url.pathname) ? listings.get(url.pathname)
+            : url.pathname === '/api2/json/nodes' ? [{ node: 'pve' }]
             : url.hostname === 'pve.example' ? [{ vmid: 301, node: 'pve', type: 'qemu' }] : [];
           incoming.emit('data', JSON.stringify({ data }));
           incoming.emit('end');
@@ -111,6 +118,38 @@ test('backup and restore refuse a hidden target storage', async () => {
   assert.equal(pveCalls, 0);
 });
 
+test('archive and task lists omit hidden pools, including mismatched volume IDs', async () => {
+  const pools = ['local', 'hidden'];
+  listings.set('/api2/json/nodes/pve/storage', pools.map(storage => ({ storage, enabled: 1, active: 1, content: 'backup' })));
+  listings.set('/api2/json/nodes/pve/storage/local/content', [{ volid: local }, { volid: pbs }]);
+  listings.set('/api2/json/nodes/pve/storage/hidden/content', [{ volid: pbs }]);
+  await testDb.db.insert(backupTasks).values(pools.map(storage => ({ storage, node, vmid: 300, upid: storage, status: 'ok' })));
+  const backups = await request(app).get(`/vms/${node}/300/backups`).expect(200);
+  assert.deepEqual(backups.body, [{ storage: 'local', volid: local }]);
+  const tasks = await request(app).get(`/vms/${node}/300/backup-tasks`).expect(200);
+  assert.deepEqual(tasks.body.map(row => row.storage), ['local']);
+  assert.equal(pveCalls, 0);
+});
+
+test('restore checks the archive pool independently of the destination', async () => {
+  for (const storage of [undefined, 'local']) {
+    const res = await request(app).post(`/vms/${node}/300/restore`).send({ archive: pbs, storage });
+    assert.equal(res.status, 403);
+    assert.match(res.body.error, /Storage pool "hidden"/);
+  }
+  assert.equal(pveCalls, 0);
+});
+
+test('the archive pool must match the path for browse, download and deletion', async () => {
+  const base = `/vms/${node}/300`;
+  for (const storage of ['hidden', 'local']) {
+    await request(app).get(`${base}/backup-files/${storage}/${pbs}`).expect(403);
+    await request(app).get(`${base}/backup-download/${storage}/${pbs}?filepath=test`).expect(403);
+    await request(app).delete(`${base}/backups/${storage}/${pbs}`).expect(403);
+  }
+  assert.equal(pveCalls, 0);
+});
+
 test('template-from-image validates storage/bridge identifiers and refuses hidden storage', async () => {
   const build = (body: Record<string, unknown>) => request(app).post(`/cloud-images/${imageId}/template`).send({ name: 't', ...body });
   assert.equal((await build({ storage: 'local', bridge: 'vmbr0,tag=666' })).status, 400);
@@ -134,8 +173,11 @@ test('storage given as a non-string is rejected instead of slipping past the exp
   assert.equal(pveCalls, 0);
 });
 
-test('a legacy bare node name shared by two clusters is resolved through the VMID', async () => {
-  const backup = await request(app).post('/vms/pve/301/backup').send({ storage: 'hidden' });
+test('a legacy assignment must first use its verified host before checking hidden storage', async () => {
+  const bare = await request(app).post('/vms/pve/301/backup').send({ storage: 'hidden' });
+  assert.equal(bare.status, 403);
+  assert.match(bare.body.error, /Access denied/);
+  const backup = await request(app).post(`/vms/${node}/301/backup`).send({ storage: 'hidden' });
   assert.equal(backup.status, 403, JSON.stringify(backup.body));
   assert.match(backup.body.error, /Storage pool "hidden"/);
   assert.equal(pveCalls, 0);

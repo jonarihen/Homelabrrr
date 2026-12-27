@@ -1,17 +1,17 @@
 // Per-VM SSH config lookups shared by the SSH and SFTP routes. Both try every
 // nodeLookupCandidates() form, since legacy rows may store the bare node name.
 import { and, eq, inArray } from 'drizzle-orm';
-import { db } from '../db/client.ts';
+import { db, type DbOrTx } from '../db/client.ts';
 import { vmSshConfigs, vmSshUserConfigs } from '../db/schema/index.ts';
 import { nodeLookupCandidates } from './nodeRef.ts';
 
-export async function getGlobalSshConfig(node, vmid) {
+export async function getGlobalSshConfig(node, vmid, database: DbOrTx = db) {
   const parsedVmid = parseInt(vmid, 10);
   const candidates = nodeLookupCandidates(node);
   if (candidates.length === 0) return null;
   // Legacy rows may store the bare node name — match any candidate in one query,
   // then honour the candidate order (full ref preferred over bare name).
-  const rows = await db
+  const rows = await database
     .select({
       node: vmSshConfigs.node,
       host: vmSshConfigs.host,

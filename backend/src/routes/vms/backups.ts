@@ -26,15 +26,17 @@ const router = Router();
 // volid to Proxmox must also verify the volid targets that same VM —
 // otherwise any user could read, restore, or delete another tenant's
 // backups by naming a foreign volid (IDOR). Unparseable volids are rejected.
-function volidBelongsToVm(volid, vmid) {
-  const s = String(volid || '');
+function backupStorageForVm(s: unknown, vmid: string): string | null {
+  if (typeof s !== 'string') return null;
+  // The source is part of the archive ID, independent of any restore destination.
+  const source = s.match(/^([a-zA-Z0-9][\w.-]*):backup\//)?.[1];
   const target = canonicalVmid(vmid);
-  if (target === null) return false;
+  if (!source || target === null) return null;
   // A volume id never contains dot-segments, backslashes or control characters.
   // Refuse them outright so no later path resolution can make the id name a
   // different archive than the one inspected here.
-  if (/(?:^|[/:])\.\.?(?:\/|$)|\\|[\x00-\x1f]/.test(s)) return false;
-  const found = [];
+  if (/(?:^|[/:])\.\.?(?:\/|$)|\\|[\x00-\x1f]/.test(s)) return null;
+  const found: number[] = [];
   // Classic vzdump archives: <storage>:backup/vzdump-qemu-100-2024_05_01-….vma.zst
   for (const m of s.matchAll(/vzdump-(?:qemu|lxc|openvz)-(\d+)-/g)) found.push(Number.parseInt(m[1], 10));
   // PBS snapshots: <storage>:backup/vm/100/2026-07-06T22:37:18Z
@@ -42,7 +44,7 @@ function volidBelongsToVm(volid, vmid) {
   // EVERY VMID the volid mentions, in either form, must be the route's VM. A
   // first-match check would accept an id that names this VM once and another
   // VM's archive afterwards.
-  return found.length > 0 && found.every(id => id === target);
+  return found.length > 0 && found.every(id => id === target) ? source : null;
 }
 
 // ─── VM Backups ──────────────────────────────────────────────────────────────
@@ -154,6 +156,7 @@ function serializeBackupTask(row) {
   const { log_offset, user_id, ...rest } = row; // internal bookkeeping, not for the UI
   return {
     ...rest,
+    storage: row.storage ?? '',
     nodeName: decodeNodeRef(row.node).nodeName || row.node,
     // null until the log carries a percentage — the UI falls back to a plain
     // running indicator for the early phase and for rsync-based LXC dumps.
@@ -168,7 +171,9 @@ router.get('/:node/:vmid/backups', async (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
   try {
-    const backups = await getVMBackups(node, vmid);
+    const listed: Array<{ storage: string; volid: string }> = await getVMBackups(node, vmid);
+    const backups = await filterExposedStorages(node,
+      listed.filter((b) => backupStorageForVm(b.volid, vmid) === b.storage), req.session, vmid);
     // Flag the archive a running dump is writing, so the UI can hold back
     // Restore/Delete/Browse and its misleading size and verification tags.
     const tasks = await backupTaskRows(node, vmid);
@@ -190,7 +195,7 @@ router.get('/:node/:vmid/backup-tasks', async (req, res) => {
   try {
     const rows = await backupTaskRows(node, vmid, { limit: 5 });
     await refreshBackupTasks(rows);
-    res.json(rows.map(serializeBackupTask));
+    res.json(await filterExposedStorages(node, rows.map(serializeBackupTask), req.session, vmid));
   } catch (err) {
     sendError(res, err);
   }
@@ -202,7 +207,7 @@ router.get('/:node/:vmid/backup-storages', async (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
   try {
-    res.json(await filterExposedStorages(node, await getBackupStorages(node), { isAdmin: req.session.isAdmin }));
+    res.json(await filterExposedStorages(node, await getBackupStorages(node), req.session, vmid));
   } catch (err) {
     sendError(res, err);
   }
@@ -265,7 +270,7 @@ router.delete('/:node/:vmid/backups/:storage/*volid', async (req, res) => {
   if (!(await allowOp(req, node, vmid, 'vm.backups.delete'))) {
     return res.status(403).json({ error: 'You can only delete backups of VMs assigned to you' });
   }
-  if (!volidBelongsToVm(volid, vmid)) {
+  if (backupStorageForVm(volid, vmid) !== storage) {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   try {
@@ -289,7 +294,8 @@ router.post('/:node/:vmid/restore', async (req, res) => {
   }
   const { archive, storage } = req.body;
   if (!archive) return res.status(400).json({ error: 'archive (volid) is required' });
-  if (!volidBelongsToVm(archive, vmid)) {
+  const source = backupStorageForVm(archive, vmid);
+  if (!source) {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   // A restore has to go to /nodes/{node}/qemu or /nodes/{node}/lxc — the wrong
@@ -299,6 +305,7 @@ router.post('/:node/:vmid/restore', async (req, res) => {
   // unknown — a fresh VMID has no guest to probe, and an unrecognised volid
   // shape tells us nothing — but if both are, refuse rather than assume qemu.
   try {
+    await assertStorageExposed(node, source, req.session, vmid);
     await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
     const detected = await getGuestType(node, vmid);
     const guest = resolveRestoreGuestType({ volid: archive, detected, vmid });
@@ -323,7 +330,7 @@ router.get('/:node/:vmid/backup-files/:storage/*volid', async (req, res) => {
   if (!(await allowOp(req, node, vmid, 'vm.backups.browse'))) {
     return res.status(403).json({ error: 'Access denied' });
   }
-  if (!volidBelongsToVm(volid, vmid)) {
+  if (backupStorageForVm(volid, vmid) !== storage) {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   try {
@@ -342,7 +349,7 @@ router.get('/:node/:vmid/backup-download/:storage/*volid', async (req, res) => {
   if (!(await allowOp(req, node, vmid, 'vm.backups.browse'))) {
     return res.status(403).json({ error: 'Access denied' });
   }
-  if (!volidBelongsToVm(volid, vmid)) {
+  if (backupStorageForVm(volid, vmid) !== storage) {
     return res.status(403).json({ error: 'Backup does not belong to this VM' });
   }
   if (!filepath) return res.status(400).json({ error: 'filepath is required' });

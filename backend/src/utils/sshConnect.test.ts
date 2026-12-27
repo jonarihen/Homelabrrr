@@ -173,6 +173,15 @@ test('a transport error after ready reaches the browser as an error frame', asyn
   }
 });
 
+test('a mistyped passphrase fails after one key parse, before the SSH client connects', async (t) => {
+  const pair = fixtureKeyPair('ed25519', { passphrase: 'key-pass', cipher: 'aes256-cbc', rounds: 4 });
+  const parse = t.mock.method(utils, 'parseKey');
+  const connect = t.mock.method(ssh2.Client.prototype, 'connect');
+  await assert.rejects(createSshConnection({ ...session(), privateKey: pair.private, passphrase: 'mistyped' }), /authentication failed/);
+  assert.equal(parse.mock.callCount(), 1);
+  assert.equal(connect.mock.callCount(), 0);
+});
+
 // The server above accepts any method, including `none`, so it cannot show that
 // the key was actually used. This one only accepts a verified signature.
 async function strictServer(t, publicKey: string) {

@@ -1,5 +1,5 @@
 import { db } from '../db/client.ts';
-import { assertResizeQuota } from './quota.ts';
+import { assertResizeQuota, configDiskGb } from './quota.ts';
 import { checkVlanAssignment } from './vlanAccess.ts';
 import { httpError } from './httpError.ts';
 import { getBackupConfig, getGuestType, getLXCConfig, getSnapshotConfig, getVMConfigCurrent } from '../proxmox.ts';
@@ -9,14 +9,14 @@ import { getBackupConfig, getGuestType, getLXCConfig, getSnapshotConfig, getVMCo
 // quota now allows, so it is checked before the task is submitted. Admins are
 // not restricted.
 
-interface Nic { bridge: string; tag: string }
+interface Nic { bridge: string; tag: string; trunked: boolean }
 
 function nicsOf(config: Record<string, unknown>): Nic[] {
   return Object.entries(config)
     .filter(([key, value]) => /^net\d+$/.test(key) && typeof value === 'string')
     .map(([, value]) => {
-      const options = new Map(String(value).split(',').map((part) => part.split('=') as [string, string]));
-      return { bridge: options.get('bridge') || '', tag: options.get('tag') || '' };
+      const options = new Map(String(value).split(',').map((part) => part.trim().split('=') as [string, string]));
+      return { bridge: options.get('bridge') || '', tag: options.get('tag') || '', trunked: options.has('trunks') };
     });
 }
 
@@ -26,9 +26,10 @@ const sizeOf = (config: Record<string, unknown>) => ({
 });
 
 // Proxmox returns an archived config as the text of the .conf file.
-export function parseConfigText(text: string): Record<string, string> {
+export function parseConfigText(text: unknown): Record<string, string> {
   const config: Record<string, string> = {};
-  for (const line of String(text || '').split('\n')) {
+  if (typeof text !== 'string') return config;
+  for (const line of text.split('\n')) {
     if (line.startsWith('[')) break; // snapshot sections are not applied on restore
     const match = line.match(/^([a-z0-9]+):\s*(.*?)\s*$/i);
     if (match) config[match[1]] = match[2];
@@ -37,10 +38,16 @@ export function parseConfigText(text: string): Record<string, string> {
 }
 
 async function assertConfigAllowed(userId: number, vmid: string, current: Record<string, unknown>, restored: Record<string, unknown>) {
+  if (!restored || typeof restored !== 'object' || Array.isArray(restored) || !Object.keys(restored).length) {
+    throw httpError(409, 'The configuration in that version could not be read, so it cannot be checked — ask an administrator');
+  }
   const present = nicsOf(current);
   // Members are placed on the default bridge; keep to the bridges the VM is on.
   const bridges = present.length ? present.map((nic) => nic.bridge) : ['vmbr0'];
   for (const nic of nicsOf(restored)) {
+    // A trunk carries additional VLANs even when the access tag is unchanged.
+    // Member provisioning only supports access ports.
+    if (nic.trunked) throw httpError(409, 'That version contains a VLAN trunk — ask an administrator to restore it');
     // A network the VM is on right now stays allowed.
     if (present.some((now) => now.bridge === nic.bridge && now.tag === nic.tag)) continue;
     const refusal = await checkVlanAssignment(db, { userId, isAdmin: false, vlanTag: nic.tag || null });
@@ -50,7 +57,10 @@ async function assertConfigAllowed(userId: number, vmid: string, current: Record
   }
   // With no guest to overwrite there is no current size either.
   const was = Object.keys(current).length ? sizeOf(current) : { cores: 0, memoryMb: 0 };
-  await assertResizeQuota(userId, Number(vmid), was, sizeOf(restored));
+  const disks = configDiskGb(restored);
+  await assertResizeQuota(userId, Number(vmid), was, {
+    ...sizeOf(restored), diskGb: disks.complete && disks.diskGb > 0 ? disks.diskGb : null,
+  });
 }
 
 // Reading the old configuration must succeed: without it nothing can be checked,

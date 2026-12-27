@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vmSchedules, pveHosts, vmAssignments, vmDetectedIps } from '../../db/schema/index.ts';
+import { vmSchedules, pveHosts, vmDetectedIps } from '../../db/schema/index.ts';
 import { getVMStatus, getAllVMs, getLXCStatus } from '../../proxmox.ts';
 import { sendError } from '../../utils/httpError.ts';
-import { userSeesAllVms } from '../../utils/vmAccess.ts';
+import { assignedVmNodes, userSeesAllVms } from '../../utils/vmAccess.ts';
 import { summarizeLease } from '../../utils/leases.ts';
 import { decodeNodeRef, nodeLookupCandidates } from '../../utils/nodeRef.ts';
 import { scheduleBadge } from '../../utils/schedule.ts';
@@ -20,11 +20,9 @@ async function attachSchedules(list) {
   if (rows.length === 0) return list;
   const now = Date.now();
   return list.map((item) => {
-    const candidates = new Set(nodeLookupCandidates(item.nodeRef || item.node));
-    const row = rows.find((r) => (
-      Number(r.vmid) === Number(item.vmid)
-      && nodeLookupCandidates(r.node).some((c) => candidates.has(c))
-    ));
+    const ref = item.nodeRef || item.node;
+    const sameVm = rows.filter((r) => r.vmid === Number(item.vmid));
+    const row = sameVm.find((r) => r.node === ref) || sameVm.find((r) => r.node === decodeNodeRef(ref).nodeName);
     const badge = row ? scheduleBadge(row, now) : null;
     return badge ? { ...item, schedule: badge } : item;
   });
@@ -59,7 +57,9 @@ async function hostNameForNode(nodeValue) {
 // ─── User's assigned VMs ──────────────────────────────────────────────────────
 
 router.get('/', async (req, res) => {
-  if (await userSeesAllVms(req.session.userId, req.session.isAdmin)) {
+  const userId = req.session.userId;
+  if (!userId) return res.status(401).json({ error: 'Authentication required' });
+  if (await userSeesAllVms(userId, !!req.session.isAdmin)) {
     try {
       const vms = await getAllVMs();
       const withLease = await Promise.all(vms.map(async (vm) => {
@@ -76,7 +76,7 @@ router.get('/', async (req, res) => {
     }
   }
 
-  const assignments = await db.select().from(vmAssignments).where(eq(vmAssignments.user_id, req.session.userId));
+  const assignments = await assignedVmNodes(userId);
 
   const results = await Promise.all(assignments.map(async (a) => {
     const nodeIdentity = serializeNodeIdentity(a.node);

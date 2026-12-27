@@ -1,12 +1,13 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { pveHosts, users, vmAssignments } from '../db/schema/index.ts';
-import { decodeNodeRef, nodeLookupCandidates } from './nodeRef.ts';
-import { hostForNode } from '../proxmox.ts';
+import { provisionedVms, publicIpAssignments, users, vmAssignments } from '../db/schema/index.ts';
+import { decodeNodeRef, encodeNodeRef, isValidNodeName, nodeLookupCandidates } from './nodeRef.ts';
+import { getHosts, getProvisionVMConfig, hostGet } from '../proxmox.ts';
 import { userHasPermission, effectivePermissions } from './permissions.ts';
 import { canPerformVmOp } from './vmOps.ts';
 import { canonicalVmid } from './validation.ts';
 import { isUniqueViolation } from '../db/errors.ts';
+import { provisionAllocation } from './provisionIntent.ts';
 
 // The facts canPerformVmOp (utils/vmOps.ts) decides on. `isAdmin: true`
 // short-circuits; the remaining flags are only resolved for non-admins.
@@ -53,7 +54,7 @@ export async function userOwnsVm(
   const candidates = nodeLookupCandidates(node);
   if (candidates.length === 0) return false;
   const rows = await db
-    .select({ node: vmAssignments.node })
+    .select(assignmentFields)
     .from(vmAssignments)
     .where(and(
       eq(vmAssignments.user_id, userId),
@@ -61,54 +62,164 @@ export async function userOwnsVm(
       inArray(vmAssignments.node, candidates),
     ));
   if (rows.length === 0) return false;
-  if (rows.some((row) => row.node === String(node).trim())) return true;
-  // Only a legacy bare-node row is left, and the request names a specific
-  // host. Such a row must not stand for the same VM id on every registered
-  // host: standalone hosts often share a node name, and the action follows the
-  // host id in the request. (VM deletion does its own, stricter verification of
-  // legacy rows under the VM lock, and says so.)
-  return hostVerifiedByCaller || legacyRowBelongsToHost(node, parsedVmid);
+  // Deletion verifies the live location and owner under its own migration lock.
+  if (hostVerifiedByCaller) return true;
+  const { hostId, nodeRef } = decodeNodeRef(node);
+  if (hostId !== null && rows.some((row) => row.node === nodeRef)) return true;
+
+  // A bare request would resolve the host again after authorization, possibly
+  // with a different set of hosts answering. Only the qualified URL is safe on
+  // multi-host installations, even while the stored assignment is still bare.
+  const hosts = await getHosts();
+  if (hosts.length <= 1) return hostId === null || !hosts.length || hosts[0].id === hostId;
+  if (hostId === null) return false;
+  const [resolved] = await resolveAssignments(rows, hosts);
+  return resolved?.node === nodeRef;
 }
 
-// Whether a bare-node assignment row means the VM on the host this node ref
-// names. Unambiguous with a single registered host; otherwise the bare name has
-// to resolve to exactly that host, with every host answering. Fails closed.
-async function legacyRowBelongsToHost(node: string, vmid: number): Promise<boolean> {
-  const { hostId, nodeName } = decodeNodeRef(node);
-  if (hostId === null) return true;
-  const hosts = await db.select({ id: pveHosts.id }).from(pveHosts);
-  if (hosts.length <= 1) return true;
-  return (await pinLegacyAssignment(nodeName, vmid)) === hostId;
-}
+const assignmentFields = {
+  id: vmAssignments.id, user_id: vmAssignments.user_id, node: vmAssignments.node, vmid: vmAssignments.vmid,
+};
+type Assignment = Pick<typeof vmAssignments.$inferSelect, 'id' | 'user_id' | 'node' | 'vmid'>;
 
-// Resolve which host a bare row means and, only when that answer is definite,
-// record it on the row. From then on the check needs no upstream call, so one
-// unreachable host no longer affects access to VMs on the others.
-async function pinLegacyAssignment(nodeName: string, vmid: number): Promise<number | null> {
-  let hostId: number;
+type Hosts = Awaited<ReturnType<typeof getHosts>>;
+
+// Consult each cluster once per batch. getAllVMs() skips unreachable hosts and
+// caches partial results, so it cannot establish unique ownership here.
+async function verifiedLocations(hosts: Hosts): Promise<Map<string, number | null>> {
+  const locations = new Map<string, number | null>();
   try {
-    hostId = (await hostForNode(nodeName, { vmid, strict: true })).id;
+    const inventories = await Promise.all(hosts.map((host) => hostGet(host, '/cluster/resources?type=vm')));
+    for (const [index, guests] of inventories.entries()) {
+      if (!Array.isArray(guests)) return new Map();
+      for (const guest of guests) {
+        const vmid = canonicalVmid(guest?.vmid);
+        if (!vmid || !isValidNodeName(guest.node)) return new Map();
+        const key = `${guest.node}/${vmid}`;
+        locations.set(key, locations.has(key) ? null : hosts[index].id);
+      }
+    }
   } catch {
-    return null;
+    // One missing inventory makes every legacy match uncertain.
+    return new Map();
   }
-  try {
-    await db.update(vmAssignments)
-      .set({ node: `${hostId}~${nodeName}` })
-      .where(and(eq(vmAssignments.node, nodeName), eq(vmAssignments.vmid, vmid)));
-  } catch (err) {
-    // A row under the host-qualified name already exists; leave both as they are.
-    if (!isUniqueViolation(err)) throw err;
-  }
-  return hostId;
+  return locations;
 }
 
-// Run once after startup, while every host is most likely reachable.
-export async function pinLegacyAssignments(): Promise<void> {
-  if ((await db.select({ id: pveHosts.id }).from(pveHosts)).length <= 1) return;
-  const rows = await db.select({ node: vmAssignments.node, vmid: vmAssignments.vmid }).from(vmAssignments);
-  for (const row of rows) {
-    if (decodeNodeRef(row.node).hostId === null) await pinLegacyAssignment(row.node, row.vmid);
+async function pinLegacyAssignment(row: Assignment, hostId: number): Promise<string | null> {
+  const { node, vmid, user_id, id } = row;
+  const qualified = encodeNodeRef(hostId, node);
+  const sameAssignment = and(eq(vmAssignments.id, id), eq(vmAssignments.user_id, user_id), eq(vmAssignments.vmid, vmid));
+  try {
+    return await db.transaction(async (tx) => {
+      const updated = await tx.update(vmAssignments).set({ node: qualified })
+        .where(and(sameAssignment, eq(vmAssignments.node, node)));
+      if (!updated.rowCount) {
+        // Startup and the dashboard may pin concurrently. Never rely on an
+        // assignment revoked or replaced while the host lookup was in flight.
+        const [pinned] = await tx.select({ node: vmAssignments.node }).from(vmAssignments)
+          .where(and(sameAssignment, eq(vmAssignments.node, qualified)));
+        return pinned?.node ?? null;
+      }
+      // A stale grant can outlive a guest. Do not copy one that predates a
+      // newer provisioning on this node or records another host.
+      const [job] = await tx.select({ createdAt: provisionedVms.created_at }).from(provisionedVms)
+        .where(and(eq(provisionedVms.vmid, vmid), inArray(provisionedVms.node, [node, qualified])))
+        .orderBy(desc(provisionedVms.id)).limit(1);
+      await tx.update(publicIpAssignments).set({ node: qualified, proxmox_host_id: hostId })
+        .where(and(
+          eq(publicIpAssignments.user_id, user_id),
+          eq(publicIpAssignments.node, node),
+          eq(publicIpAssignments.vmid, vmid),
+          job?.createdAt ? gte(publicIpAssignments.created_at, job.createdAt) : undefined,
+          or(isNull(publicIpAssignments.proxmox_host_id), eq(publicIpAssignments.proxmox_host_id, hostId)),
+        ));
+      return qualified;
+    });
+  } catch (err) {
+    // A conflicting qualified assignment already exists. Neither owner nor IP
+    // grant may be inferred from the legacy row.
+    if (isUniqueViolation(err)) return null;
+    throw err;
   }
+}
+
+// Retry unresolved assignments when the member reloads the dashboard. Never
+// fetch guest data, leases or cached IPs for an unresolved multi-host row.
+async function resolveAssignments(rows: Assignment[], hosts?: Hosts): Promise<Assignment[]> {
+  if (!rows.some((row) => decodeNodeRef(row.node).hostId === null)) return rows;
+  hosts ??= await getHosts();
+  if (hosts.length <= 1) return rows;
+  const locations = await verifiedLocations(hosts);
+  const resolved: Assignment[] = [];
+  for (const row of rows) {
+    if (decodeNodeRef(row.node).hostId !== null) {
+      resolved.push(row);
+      continue;
+    }
+    const hostId = locations.get(`${row.node}/${row.vmid}`);
+    if (!hostId) continue;
+    const node = await pinLegacyAssignment(row, hostId);
+    if (node) resolved.push({ ...row, node });
+  }
+  return resolved;
+}
+
+export async function assignedVmNodes(userId: number): Promise<Assignment[]> {
+  const rows = await db.select(assignmentFields).from(vmAssignments).where(eq(vmAssignments.user_id, userId));
+  return resolveAssignments(rows);
+}
+
+// An older startup pass may have pinned just the assignment. An IP grant
+// survives unassignment, so owner + VMID alone cannot distinguish a replacement
+// guest. Recover only a legacy provisioning record whose original marker is
+// still on the live VM and whose ownership predates the grant.
+async function repairPinnedGrants(rows: Assignment[], hosts: Hosts): Promise<void> {
+  const grants = await db.select({
+    userId: publicIpAssignments.user_id, vmid: publicIpAssignments.vmid, node: publicIpAssignments.node,
+  }).from(publicIpAssignments).where(isNull(publicIpAssignments.proxmox_host_id));
+  const candidates = rows.filter((row) => {
+    const { hostId, nodeName } = decodeNodeRef(row.node);
+    return hostId !== null && grants.some((grant) =>
+      grant.userId === row.user_id && grant.vmid === row.vmid && grant.node === nodeName);
+  });
+  if (!candidates.length) return;
+  const locations = await verifiedLocations(hosts);
+  for (const row of candidates) {
+    const { hostId, nodeName } = decodeNodeRef(row.node);
+    if (!hostId || locations.get(`${nodeName}/${row.vmid}`) !== hostId) continue;
+    const [job] = await db.select({ node: provisionedVms.node, steps: provisionedVms.steps })
+      .from(provisionedVms).where(eq(provisionedVms.vmid, row.vmid)).orderBy(desc(provisionedVms.id)).limit(1);
+    if (!job || job.node !== nodeName) continue;
+    const allocation = provisionAllocation(job.steps);
+    if (allocation?.state !== 'owned' || allocation.userId !== row.user_id ||
+        !allocation.marker || !allocation.ownedAt || !Number.isSafeInteger(allocation.ownedAt)) continue;
+    const config = await getProvisionVMConfig(row.node, row.vmid).catch(() => null);
+    if (!config || typeof config !== 'object' || ('lock' in config && config.lock)) continue;
+    if (!('description' in config) || !String(config.description).split('\n').includes(allocation.marker)) continue;
+
+    const earliest = new Date(allocation.ownedAt);
+    await db.transaction(async (tx) => {
+      const current = await tx.select(assignmentFields).from(vmAssignments)
+        .where(eq(vmAssignments.vmid, row.vmid)).for('update');
+      const aliases = current.filter((a) => decodeNodeRef(a.node).nodeName === nodeName);
+      if (aliases.length !== 1 || aliases[0].id !== row.id || aliases[0].node !== row.node || aliases[0].user_id !== row.user_id) return;
+      await tx.update(publicIpAssignments).set({ node: row.node, proxmox_host_id: hostId })
+        .where(and(
+          eq(publicIpAssignments.user_id, row.user_id), eq(publicIpAssignments.vmid, row.vmid),
+          eq(publicIpAssignments.node, nodeName), isNull(publicIpAssignments.proxmox_host_id),
+          gte(publicIpAssignments.created_at, earliest),
+        ));
+    });
+  }
+}
+
+export async function pinLegacyAssignments(): Promise<void> {
+  const hosts = await getHosts();
+  if (hosts.length <= 1) return;
+  const rows = await db.select(assignmentFields).from(vmAssignments);
+  await resolveAssignments(rows, hosts);
+  await repairPinnedGrants(rows, hosts);
 }
 
 // Every user an assignment for this guest belongs to, under either spelling of

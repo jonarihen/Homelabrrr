@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { copyFile, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
@@ -162,22 +162,35 @@ export async function waitForBackupIdle(timeoutMs = 10_000) {
   return result;
 }
 
-// A shutdown or crash in the middle of a run skips the finally blocks and leaves
-// an unencrypted dump of the whole database in /tmp.
+// pg_dump and verification use private UUID-named scratch files. A restart
+// can leave one behind, but the temp directory may be shared with another
+// running backend or contain an operator's own Homelabrrr exports.
+const SCRATCH_DUMP = /^homelabrrr-(?:verify-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.dump$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export async function removeLeftoverDumps(directory = tmpdir()): Promise<number> {
+  const cutoff = Date.now() - DAY_MS;
+  const uid = process.getuid?.();
   let removed = 0;
   for (const name of await readdir(directory).catch(() => [] as string[])) {
-    if (!/^homelabrrr-.*\.dump$/.test(name)) continue;
-    await unlink(join(directory, name)).then(() => { removed += 1; }).catch(() => {});
+    if (!SCRATCH_DUMP.test(name)) continue;
+    const path = join(directory, name);
+    const file = await lstat(path).catch(() => null);
+    if (!file?.isFile() || file.mtimeMs >= cutoff) continue;
+    if (uid !== undefined && (file.uid !== uid || (file.mode & 0o077) !== 0)) continue;
+    await unlink(path).then(() => { removed += 1; }).catch(() => {});
   }
   return removed;
 }
 
 export function startBackupScheduler() {
-  // Nothing can be running yet, so any dump in /tmp is a leftover.
+  // A fresh crash dump is too young to sweep at startup. Check again even if
+  // scheduled backups have since been disabled.
   void removeLeftoverDumps();
+  const cleanup = setInterval(() => { void removeLeftoverDumps(); }, DAY_MS);
+  cleanup.unref?.();
   const settings = config();
-  if (!settings.enabled) return () => {};
+  if (!settings.enabled) return () => clearInterval(cleanup);
   const intervalMs = Math.max(60 * 60 * 1000, Number.parseInt(process.env.BACKUP_INTERVAL_MS || '86400000', 10) || 86_400_000);
   const scheduled = () => createVerifiedBackup().catch((err) => {
     log('error', 'database_backup_failed', { error: err });
@@ -186,5 +199,5 @@ export function startBackupScheduler() {
   const interval = setInterval(scheduled, intervalMs);
   first.unref?.();
   interval.unref?.();
-  return () => { clearTimeout(first); clearInterval(interval); };
+  return () => { clearTimeout(first); clearInterval(interval); clearInterval(cleanup); };
 }

@@ -183,6 +183,13 @@
       "when": 1798309783162,
       "tag": "0025_port_forward_creator",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798374817649,
+      "tag": "0026_verify_forward_creators",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   vmSchedules, vmSshConfigs, vmSshUserConfigs, vmAssignments, vmMigrations, vmLeases, provisionedVms,
   backupTasks, vmDetectedIps, users,
@@ -89,6 +89,14 @@ router.delete('/:node/:vmid', async (req, res) => {
         backupListingFailed = true;
         console.warn(`[vm-delete] Could not list backups for ${node}/${vmid}: ${err.message}`);
       }
+      // Only the current node was inventoried. A migration can leave local
+      // archives behind even without a portal backup task, and a task may
+      // outlive the migration record. Never delete archives on a different
+      // host by VMID alone. Reserve the ID before the guest can disappear.
+      const [otherBackup] = await database.select({ id: backupTasks.id }).from(backupTasks)
+        .where(and(eq(backupTasks.vmid, parsedVmid), ne(backupTasks.node, currentNode))).limit(1);
+      const retainId = Boolean(latestMigration || otherBackup || backupListingFailed);
+      if (retainId) await retireVmid(parsedVmid, database);
       const deleted = await deleteVM(currentNode, vmid, { allowMissing: true }, database);
       let deletedBackups = 0;
       const failedBackups = [];
@@ -103,7 +111,7 @@ router.delete('/:node/:vmid', async (req, res) => {
       }
       // Archives that survive the guest stay readable by VM id, so a later guest
       // must not be given this one. Recorded before the portal rows go.
-      if (backupListingFailed || failedBackups.length) await retireVmid(parsedVmid, database);
+      if (!retainId && failedBackups.length) await retireVmid(parsedVmid, database);
       if (currentNode) {
         await database.transaction(async (tx) => {
           await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
