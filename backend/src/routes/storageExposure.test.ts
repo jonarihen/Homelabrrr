@@ -134,8 +134,11 @@ test('storage given as a non-string is rejected instead of slipping past the exp
   assert.equal(pveCalls, 0);
 });
 
-test('a legacy bare node name shared by two clusters is resolved through the VMID', async () => {
-  const backup = await request(app).post('/vms/pve/301/backup').send({ storage: 'hidden' });
+test('a legacy assignment must first use its verified host before checking hidden storage', async () => {
+  const bare = await request(app).post('/vms/pve/301/backup').send({ storage: 'hidden' });
+  assert.equal(bare.status, 403);
+  assert.match(bare.body.error, /Access denied/);
+  const backup = await request(app).post(`/vms/${node}/301/backup`).send({ storage: 'hidden' });
   assert.equal(backup.status, 403, JSON.stringify(backup.body));
   assert.match(backup.body.error, /Storage pool "hidden"/);
   assert.equal(pveCalls, 0);
