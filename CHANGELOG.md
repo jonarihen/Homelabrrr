@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-27 — VM access, restores and saved connections
+
+- On installations with several Proxmox hosts, the dashboard shows a legacy assignment once it can identify a single matching guest. Refresh the dashboard after an offline host comes back.
+- Member restores and rollbacks now check disk quotas and reject VLAN trunks. Backups on hidden storage stay hidden.
+- Operators can reconnect over SSH or SFTP using a saved hostname without changing the shared destination. Sites can use Caddy response headers ahead of the portal route.
+- On shared VLANs, ask an administrator to remove an older port forward if its creator could not be verified.
+
 ## 2026-12-26 — Security hardening
 
 - Fixes from a full security review. The most serious let any signed-in user reach other VMs through a crafted address; several others could crash or freeze the portal.
