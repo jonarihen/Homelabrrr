@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import { getSetting, setSetting } from '../db/settings.ts';
 import {
-  vmAssignments, vmLeases, vmSchedules, vmSshConfigs, vmSshUserConfigs, vmTemplates,
+  backupTasks, vmAssignments, vmLeases, vmSchedules, vmSshConfigs, vmSshUserConfigs, vmTemplates,
 } from '../db/schema/index.ts';
 
 // Which VM ids must not be handed to a new guest even though Proxmox reports
@@ -38,7 +38,9 @@ export async function retireVmid(vmid: number, database: DbOrTx = db): Promise<v
 
 export async function reservedByPortalRecords(database: DbOrTx = db): Promise<Set<number>> {
   const ids = new Set<number>(await retiredVmids(database));
-  for (const table of [vmAssignments, vmSshConfigs, vmSshUserConfigs, vmLeases, vmSchedules, vmTemplates]) {
+  // Deletions before migration-aware retirement can leave only a backup task
+  // on the source host. Treat it as evidence of a possible surviving archive.
+  for (const table of [vmAssignments, vmSshConfigs, vmSshUserConfigs, vmLeases, vmSchedules, vmTemplates, backupTasks]) {
     const rows = await database.selectDistinct({ vmid: table.vmid }).from(table);
     for (const row of rows) ids.add(row.vmid);
   }

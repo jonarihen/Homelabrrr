@@ -424,7 +424,8 @@ test('progress queued behind finalization cannot resurrect a terminal step or of
   assert.deepEqual(row.steps, [{ key: 'finalize', status: 'done' }]);
 });
 
-test('deleting a migrated guest removes obsolete location history so its VMID can be reused', async (t) => {
+test('deleting a migrated guest clears obsolete policy history but reserves its ID for possible source backups', async (t) => {
+  const { reservedByPortalRecords } = await import('../utils/vmidRetention.ts');
   const migration = await seedMigration();
   await finalizeMigrationSuccess(client.db, migration.id);
   const { encryptSecret } = await import('../utils/secrets.ts');
@@ -449,8 +450,28 @@ test('deleting a migrated guest removes obsolete location history so its VMID ca
   const response = await request(app).delete('/2~pve2/101');
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.deepEqual(await testDb.db.select().from(vmMigrations), []);
+  assert.ok((await reservedByPortalRecords()).has(101));
+  // An externally created guest can still have policies. The portal allocator
+  // must not issue this ID to another tenant.
   const replacement = await createLeaseForVm('3~replacement', 101);
   assert.equal(replacement?.node, '3~replacement');
+});
+
+test('deletion accounts for historical backup locations even without a migration record', async (t) => {
+  const { retiredVmids } = await import('../utils/vmidRetention.ts');
+  await seedHost(2);
+  await testDb.db.insert(backupTasks).values({ node: '1~pve', vmid: 401, upid: 'UPID:pve:old', status: 'ok' });
+  mockUpstream(t, (url, options) => ({ data: options.method === 'DELETE' ? 'UPID:pve:delete'
+    : url.pathname.endsWith('/status/current') ? { status: 'stopped' }
+      : url.pathname.includes('/tasks/') ? { status: 'stopped', exitstatus: 'OK' } : [] }));
+  for (const id of [401, 402]) {
+    const response = await request(app).delete(`/2~pve/${id}`);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  }
+  const retired = await retiredVmids();
+  assert.ok(retired.includes(401), 'the ID remains reserved even if task history is later pruned');
+  assert.ok(!retired.includes(402), 'a clean deletion with no other locations must not retire an ID');
+  assert.equal((await testDb.db.select().from(backupTasks))[0].node, '1~pve');
 });
 
 function mockUpstream(t, respond) {

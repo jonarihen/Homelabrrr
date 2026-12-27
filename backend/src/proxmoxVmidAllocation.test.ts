@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import https from 'node:https';
 import { EventEmitter } from 'node:events';
 import { createTestDatabase } from './testUtils/pgTestDb.ts';
-import { pveHosts, users, vmAssignments, vmLeases, vmTemplates } from './db/schema/index.ts';
+import { backupTasks, pveHosts, users, vmAssignments, vmLeases, vmTemplates } from './db/schema/index.ts';
 
 // Real PG for pve_hosts/provisioned_vms; only the Proxmox HTTPS layer is faked.
 const testDb = await createTestDatabase();
@@ -128,8 +128,9 @@ test('ids that still carry portal records or old backups are not handed out agai
   const { retireVmid } = await import('./utils/vmidRetention.ts');
   await retireVmid(103);
   await retireVmid(103);
+  await testDb.db.insert(backupTasks).values({ node: '2~source', vmid: 104, upid: 'UPID:source:old', status: 'ok' });
   // Earlier tests in this file keep ids reserved, so only the exclusion is asserted.
   const vmid = await getNextVmid();
-  assert.ok(vmid > 103, `got ${vmid}`);
+  assert.ok(vmid > 104, `got ${vmid}`);
   releaseVmid(vmid);
 });
