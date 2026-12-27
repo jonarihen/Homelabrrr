@@ -2,8 +2,9 @@ import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
-import { vmLeases, vmSchedules, vmMigrations, users, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms, pveHosts, publicIpAssignments, publicIpPools, publicIps, firewalls, backupTasks } from '../db/schema/index.ts';
+import { vmLeases, vmSchedules, vmMigrations, users, vlans, userVlans, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms, pveHosts, publicIpAssignments, publicIpPools, publicIps, firewalls, backupTasks } from '../db/schema/index.ts';
 import https from 'node:https';
+import dns from 'node:dns/promises';
 import tls from 'node:tls';
 import { EventEmitter } from 'node:events';
 import express from 'express';
@@ -78,6 +79,7 @@ before(async () => {
     req.session = { userId: 2, isAdmin: false, username: 'other-owner' } as never;
     next();
   });
+  ownerApp.use('/ssh', (await import('./ssh.ts')).default);
   ownerApp.use(vmRouter);
 });
 
@@ -853,6 +855,47 @@ test('SSH configuration writes reject deletion contention and cannot recreate a 
   assert.equal((await request(app).put('/ssh/config/pve/101').send(body)).status, 404);
   assert.deepEqual(await testDb.db.select().from(vmSshConfigs), []);
   assert.deepEqual(await testDb.db.select().from(vmSshUserConfigs), []);
+});
+
+test('an operator can resave a hostname without repointing the shared target or undoing a concurrent change', async (t) => {
+  await seedHost();
+  await testDb.db.update(users).set({ can_operate_all_vms: true }).where(eq(users.id, 2));
+  const [vlan] = await testDb.db.insert(vlans).values({ name: 'ssh', tag: 1010 }).returning();
+  await testDb.db.insert(userVlans).values({ user_id: 2, vlan_id: vlan.id });
+  t.after(async () => {
+    await testDb.db.update(users).set({ can_operate_all_vms: false }).where(eq(users.id, 2));
+    await testDb.db.delete(vlans).where(eq(vlans.id, vlan.id));
+  });
+  const path = '/ssh/config/1~pve/101';
+  const original = { host: 'guest.example.test', username: 'operator', hostFingerprint: 'SHA256:original' };
+  const changed = { ...original, host: '10.10.10.12', hostFingerprint: 'SHA256:changed' };
+  t.mock.method(dns, 'lookup', async () => [{ address: '10.10.10.11', family: 4 }]);
+  let changeDuringCheck = false;
+  mockUpstream(t, async () => {
+    if (changeDuringCheck) {
+      changeDuringCheck = false;
+      assert.equal((await request(app).put(path).send(changed)).status, 200);
+    }
+    return { data: { status: 'running' } };
+  });
+  // First setup is allowed even if a legacy record has no host yet.
+  await testDb.db.insert(vmSshConfigs).values({ node: '1~pve', vmid: 101, host: '' });
+  assert.equal((await request(ownerApp).put(path).send(original)).status, 200);
+  assert.equal((await testDb.db.select().from(vmSshConfigs))[0].host, '10.10.10.11');
+
+  assert.equal((await request(app).put(path).send(original)).status, 200);
+  assert.equal((await request(ownerApp).put(path).send(original)).status, 200);
+  assert.equal((await testDb.db.select().from(vmSshConfigs))[0].host, original.host);
+  assert.equal((await testDb.db.select().from(vmSshUserConfigs).where(eq(vmSshUserConfigs.user_id, 2)))[0].username, original.username);
+  assert.equal((await request(ownerApp).put(path).send(changed)).status, 403);
+
+  // The operator's unchanged form was submitted before the administrator
+  // switched guests, but reaches the database after the new target was saved.
+  changeDuringCheck = true;
+  assert.equal((await request(ownerApp).put(path).send(original)).status, 403);
+  const [saved] = await testDb.db.select().from(vmSshConfigs);
+  assert.equal(saved.host, changed.host);
+  assert.equal(saved.host_fingerprint, changed.hostFingerprint);
 });
 
 test('SSH operator grants are preserved and revocation is rechecked using the held database', async (t) => {

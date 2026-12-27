@@ -15,13 +15,14 @@ import { normalizeSshHostFingerprint, scanSshHostFingerprint } from '../utils/ss
 import { decryptSecret, encryptSecret } from '../utils/secrets.ts';
 import { derivePublicKey } from '../utils/sshPublicKey.ts';
 import { logAudit } from '../utils/audit.ts';
-import { sendError } from '../utils/httpError.ts';
+import { httpError, sendError } from '../utils/httpError.ts';
 import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTargetPolicy.ts';
 import { sshClientError } from '../utils/sshError.ts';
 import { log } from '../utils/logger.ts';
 import { withVmPolicyWrite } from '../utils/vmMigrationLock.ts';
 import { getVMConfig } from '../proxmox.ts';
 import { getGlobalSshConfig, getUserSshConfig } from '../utils/sshConfigLookup.ts';
+import { validateHost } from '../utils/validation.ts';
 import { validateVmRouteParams } from './vms/shared.ts';
 
 // Convert a PPK key (any version) to OpenSSH PEM using puttygen.
@@ -245,28 +246,34 @@ router.put('/config/:node/:vmid', async (req, res) => {
     });
   } catch (err) { return sendError(res, err); }
 
-  // One saved target and host key per VM, used by everyone who connects: only
-  // the VM's assignee (or an admin) may repoint an existing one. Re-saving the
-  // same values (the connect form does) is fine for any operator.
-  const saved = await getGlobalSshConfig(node, vmid);
-  if (saved?.host && !req.session.isAdmin
-    && (saved.host !== target.host || Number(saved.port || 22) !== target.port || normalizeSshHostFingerprint(saved.host_fingerprint) !== normalizedFingerprint)
-    && !await userOwnsVm(req.session.userId, node, vmid)) {
-    return res.status(403).json({ error: 'Only the VM\'s assigned user or an administrator can change its saved SSH target' });
-  }
-
+  // The form always resubmits the shared settings along with the personal
+  // username. Compare the configured hostname before DNS pinning. Never write
+  // an unchanged target back over a newer one.
+  const mayRepoint = req.session.isAdmin || await userOwnsVm(req.session.userId, node, vmid);
+  const guestId = Number(vmid);
   try {
-    await withVmPolicyWrite(node, parseInt(vmid, 10), async (tx, currentNode) => {
-      await tx.insert(vmSshConfigs).values({
-        node: currentNode, vmid: parseInt(vmid, 10), host: target.host, port: target.port,
-        host_fingerprint: normalizedFingerprint, username: '',
-      }).onConflictDoUpdate({
-        target: [vmSshConfigs.node, vmSshConfigs.vmid],
-        set: { host: target.host, port: target.port, host_fingerprint: normalizedFingerprint },
-      });
-      await tx.insert(vmSshUserConfigs).values({ user_id: req.session.userId, node: currentNode, vmid: parseInt(vmid, 10), username })
+    await withVmPolicyWrite(node, guestId, async (tx, currentNode) => {
+      const saved = await getGlobalSshConfig(currentNode, guestId, tx);
+      const unchanged = saved && saved.host === validateHost(host) && Number(saved.port || 22) === target.port
+        && normalizeSshHostFingerprint(saved.host_fingerprint) === normalizedFingerprint;
+      if (!unchanged) {
+        if (saved?.host && !mayRepoint) {
+          throw httpError(403, "Only the VM's assigned user or an administrator can change its saved SSH target");
+        }
+        const settings = { host: target.host, port: target.port, host_fingerprint: normalizedFingerprint };
+        // At first setup an operator may fill a blank legacy row, but must
+        // never replace a target another request just initialized.
+        const [updated] = await tx.insert(vmSshConfigs).values({ node: currentNode, vmid: guestId, ...settings, username: '' })
+          .onConflictDoUpdate({
+            target: [vmSshConfigs.node, vmSshConfigs.vmid],
+            set: settings,
+            setWhere: mayRepoint ? undefined : eq(vmSshConfigs.host, ''),
+          }).returning({ id: vmSshConfigs.id });
+        if (!updated) throw httpError(409, 'The SSH target was just configured. Reload before retrying.');
+      }
+      await tx.insert(vmSshUserConfigs).values({ user_id: req.session.userId, node: currentNode, vmid: guestId, username })
         .onConflictDoUpdate({ target: [vmSshUserConfigs.user_id, vmSshUserConfigs.node, vmSshUserConfigs.vmid], set: { username } });
-    }, { userId: req.session.userId, op: 'vm.sshConfig.write' });
+    }, { userId: req.session.userId, op: mayRepoint ? undefined : 'vm.sshConfig.write' });
     await logAudit(req, 'ssh_config_updated', `${node}/${vmid}`, `targetType=${target.resolvedAddresses.length ? 'resolved' : 'configured'}; port=${target.port}${target.adminOverride ? '; admin override' : ''}`);
     res.json({ ok: true });
   } catch (err) { sendError(res, err); }

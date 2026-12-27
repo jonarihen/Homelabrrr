@@ -27,9 +27,9 @@ export function parsedPrivateKey(privateKey: string, passphrase?: string): unkno
   const cached = parsedKeys.get(id);
   if (cached && cached.expires > now) return cached.key;
   const result = ssh2.utils.parseKey(privateKey, passphrase);
-  // A failed parse is left for ssh2 to report, as before.
+  // Passing a failed key back as text would run the same synchronous KDF again in Client.connect().
   const key = Array.isArray(result) ? result[0] : result;
-  if (!key || key instanceof Error) return privateKey;
+  if (!key || key instanceof Error) throw new Error('SSH authentication failed: invalid private key or passphrase');
   if (parsedKeys.size >= PARSED_MAX) parsedKeys.delete(parsedKeys.keys().next().value as string);
   parsedKeys.set(id, { key, expires: now + PARSED_TTL_MS });
   return key;
