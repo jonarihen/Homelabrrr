@@ -5,7 +5,7 @@ import StatusBadge from '../../components/StatusBadge.jsx';
 import VMIPManagementPanel from '../../components/VMIPManagementPanel.jsx';
 import useSSHConfig from '../../hooks/useSSHConfig.js';
 import { isInternalNic } from '../../utils/guestAgentView.js';
-import { Button, Panel, Rows, Row, Section } from './sections.jsx';
+import { Button, Panel, Rows, Row, Section } from '../../components/sections.jsx';
 import { InputField } from './widgets.jsx';
 
 const NOTHING = { portForwards: [], websites: [], publicIps: [] };

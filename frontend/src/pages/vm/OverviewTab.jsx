@@ -4,7 +4,7 @@ import { displayNode } from '../../utils/nodeRef.js';
 import { describeDays, sleepLabel } from '../../utils/schedule.js';
 import { usedPercent } from '../../utils/guestAgentView.js';
 import GuestAgentSection from './GuestAgentSection.jsx';
-import { Button, Fact, Panel, Section } from './sections.jsx';
+import { Button, Fact, Panel, Section } from '../../components/sections.jsx';
 import { fmt, fmtUptime } from './format.js';
 
 function Stat({ label, value, hint, share }) {

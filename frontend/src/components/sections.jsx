@@ -1,5 +1,5 @@
-// The building blocks every tab of the VM page is made of, so they look alike:
-// a titled section, a bordered panel, and rows with a control on the right.
+// The building blocks of the VM page, the account page and other settings, so they
+// look alike: a titled section, a bordered panel, and rows with a control on the right.
 
 export function Section({ id, title, about, actions, children }) {
   return (

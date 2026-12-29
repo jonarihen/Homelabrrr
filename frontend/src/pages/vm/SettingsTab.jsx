@@ -1,5 +1,5 @@
 import { AGENT_STATES } from '../../utils/guestAgentView.js';
-import { Button, Row, Rows, Section } from './sections.jsx';
+import { Button, Row, Rows, Section } from '../../components/sections.jsx';
 import { fmt } from './format.js';
 
 export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardware, onAgent, canResetLogin, onResetLogin, onDelete }) {

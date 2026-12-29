@@ -60,6 +60,7 @@ import { parseTrustProxy } from './utils/proxyChain.ts';
 import { trustProxyCheck, inspectProxyChain } from './middleware/trustProxyCheck.ts';
 import { buildConfigReport, formatConfigReport } from './utils/configReport.ts';
 import { startScheduler, stopScheduler, waitForSchedulerIdle } from './scheduler.ts';
+import { startMailDelivery, stopMailDelivery } from './utils/mail.ts';
 import { startRebootScheduler, stopRebootScheduler } from './rebootScheduler.ts';
 import { collectBoundedBody } from './utils/boundedBody.ts';
 import { revalidateConsoles, trackConsoleSocket } from './utils/consoleSockets.ts';
@@ -646,6 +647,7 @@ const nodeHealthTimer = NODE_HEALTH_POLL_MS > 0
 // Background enforcement of per-VM power schedules (vm_schedules).
 startScheduler();
 startRebootScheduler();
+startMailDelivery();
 startElOverblikScheduler();
 startHardwareTelemetry();
 startElectricityPriceSync();
@@ -723,6 +725,7 @@ async function shutdown(signal) {
     closed,
     waitForSchedulerIdle(10_000),
     waitForBackupIdle(10_000),
+    stopMailDelivery(),
     waitForBackgroundWork(),
   ], 15_000);
   if (drained.status === 'timeout') server.closeAllConnections?.();

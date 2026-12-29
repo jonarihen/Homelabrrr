@@ -204,6 +204,13 @@
       "when": 1798586848917,
       "tag": "0028_vm_reboots",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798587924655,
+      "tag": "0029_mail",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../../api.js';
 import Modal from '../../components/Modal.jsx';
+import MailServerSection from '../../components/admin/MailServerSection.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
@@ -70,11 +71,13 @@ export default function NotificationsPage() {
 
   return (
     <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
+      <h1 className="aaris-display mb-6 text-lg text-gray-100">Notifications</h1>
+      <div className="mb-10 max-w-3xl"><MailServerSection /></div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="aaris-display text-lg text-gray-100">Notifications</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Route portal events to Discord webhooks — {webhooks.length} channel{webhooks.length !== 1 ? 's' : ''} configured
+          <h2 className="aaris-display text-sm text-gray-100">Discord channels</h2>
+          <p className="mt-1.5 text-xs text-gray-400">
+            Portal events posted to Discord webhooks. Everyone in the channel can read them.
           </p>
         </div>
         <button
@@ -92,7 +95,7 @@ export default function NotificationsPage() {
           {[1, 2].map(i => <div key={i} className="h-20 bg-gray-900 rounded-xl animate-pulse" />)}
         </div>
       ) : webhooks.length === 0 ? (
-        <div className="text-center py-20 text-gray-500">
+        <div className="border border-gray-800 bg-gray-900 px-4 py-10 text-center text-sm text-gray-400">
           <p>No webhooks configured yet.</p>
           <p className="text-sm mt-1">Create a Discord webhook in your server (Channel → Integrations → Webhooks) and paste its URL here.</p>
         </div>

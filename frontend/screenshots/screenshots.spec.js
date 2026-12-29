@@ -78,6 +78,22 @@ const exposure = {
   publicIps: [],
 };
 const sshConfig = { host: '10.10.0.21', port: 22, username: 'operator', hostFingerprint: 'SHA256:q8o2bYd0mJ3x1PvT5rWk7uZc9aLhNf4sEiGgXyQvB6M', keyId: 1, complete: true };
+const mailServer = {
+  enabled: true, host: 'smtp.protonmail.ch', port: 587, security: 'starttls', username: 'portal@example.com', hasPassword: true, fromAddress: 'portal@example.com', fromName: 'Homelabrrr',
+  outbox: { queued: 0, sent: 41, failed: 0, lastError: '' },
+};
+const notificationSettings = {
+  optOut: false,
+  mail: { available: true, address: 'operator@example.com', pending: null, topics: { maintenance: true, critical: true, announcements: false, activity: false } },
+  topics: [
+    { key: 'maintenance', label: 'Maintenance', about: 'Planned work on hosts and services.' },
+    { key: 'critical', label: 'Critical alerts', about: 'A host with your VMs is down or back, a backup or deployment of yours failed, warnings from administrators, or your account was locked after failed sign-ins.' },
+    { key: 'announcements', label: 'Other announcements', about: 'News that administrators publish.' },
+    { key: 'activity', label: 'Finished work', about: 'Backups and deployments of your VMs that went well.' },
+  ],
+};
+const webhooks = [{ id: 1, name: '#lab-alerts', urlHint: 'discord.com/api/webhooks/1234/••••••', enabled: true, eventTypes: ['node.unreachable', 'backup.failed'] }];
+const eventTypes = [{ key: 'node.unreachable', label: 'Node unreachable', category: 'health' }, { key: 'backup.failed', label: 'Backup failed', category: 'backup' }];
 const nightAt = (days) => { const at = new Date(); at.setDate(at.getDate() + days); at.setHours(4, 0, 0, 0); return at.toISOString(); };
 const toSunday = 7 - new Date().getDay();
 const reboots = {
@@ -124,6 +140,10 @@ function respond(url, method) {
   if (p.endsWith('/ip-management')) return networking;
   if (p.endsWith('/exposure')) return exposure;
   if (p.startsWith('/ssh/config/')) return sshConfig;
+  if (p === '/notifications/mail') return mailServer;
+  if (p === '/notifications/preferences') return notificationSettings;
+  if (p === '/notifications/webhooks') return webhooks;
+  if (p === '/notifications/event-types') return eventTypes;
   if (p.endsWith('/snapshots')) return snapshots;
   if (p.endsWith('/reboots')) return reboots;
   if (p.endsWith('/cloudinit')) return { cloudInit: true, canReset: true, ciuser: 'operator' };

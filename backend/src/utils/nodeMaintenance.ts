@@ -4,6 +4,7 @@ import { nodeMaintenance, portalNotices } from '../db/schema/index.ts';
 import { decodeNodeRef } from './nodeRef.ts';
 import { logAudit } from './audit.ts';
 import { httpError } from './httpError.ts';
+import { notify, portalLink } from './notify.ts';
 
 // ─── Node maintenance mode (soft drain) ──────────────────────────────────────
 //
@@ -175,6 +176,8 @@ export async function enterMaintenance({ node, reason = '', until = null, req = 
 
   await logAudit(req, updated ? 'node_maintenance_update' : 'node_maintenance_enter', nodeRef || node,
     `${cleanReason || 'no reason'}${normalizedUntil ? ` until ${normalizedUntil.toISOString()}` : ''}`);
+  // Only when it starts: correcting the reason or the end is no news.
+  if (!updated) void notify('notice.published', { domain: noticeTitle, status: 'maintenance', detail: noticeBody, url: portalLink('/welcome') });
   const [row] = await db.select().from(nodeMaintenance).where(eq(nodeMaintenance.id, id)).limit(1);
   return serializeMaintenance(row);
 }

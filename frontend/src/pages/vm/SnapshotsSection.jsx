@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api.js';
-import { Button } from './sections.jsx';
+import { Button } from '../../components/sections.jsx';
 
 export default function SnapshotsSection({ node, vmid }) {
   const [snapshots, setSnapshots] = useState([]);

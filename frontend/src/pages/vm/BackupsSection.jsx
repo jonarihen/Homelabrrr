@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../../api.js';
-import { Button } from './sections.jsx';
+import { Button } from '../../components/sections.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
 // ── Backups Section ─────────────────────────────────────────────────────────

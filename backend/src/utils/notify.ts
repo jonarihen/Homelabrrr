@@ -1,11 +1,18 @@
-import { eq } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { users, notificationWebhooks } from '../db/schema/index.ts';
+import { userEmails, users, notificationWebhooks, vmAssignments } from '../db/schema/index.ts';
 import { decryptSecret } from './secrets.ts';
 import { getHosts, getHostStatus } from '../proxmox.ts';
+import { mailEnabled, queueMail } from './mail.ts';
+import { MAIL_TOPICS, normalizeTopics, topicOf } from './mailTopics.ts';
+import { decodeNodeRef } from './nodeRef.ts';
+import { portalLink } from './portalLink.ts';
+
+export { portalLink };
 
 // ─── Event type registry ─────────────────────────────────────────────────────
-// The initial set of portal events that can be routed to Discord channels.
+// The portal events that can be routed to Discord channels and to people's mail
+// (who gets which mail: mailRecipients below and utils/mailTopics.ts).
 // `ownerScoped` events are about one user's own resource — the resource owner
 // can opt out of them (users.notify_opt_out) so nothing about their VMs is
 // broadcast. Non-scoped events (health/security/notices) always send.
@@ -49,7 +56,14 @@ export interface NotifyPayload {
   status?: unknown;
   detail?: unknown;
   url?: string;
-  ownerUserId?: number;
+  ownerUserId?: number | null;
+  /** Mail only: the account an event is about, or the host it happened on. */
+  accountUserId?: number | null;
+  hostId?: number;
+  /** Only this node of the host, instead of all of it. */
+  nodeName?: string;
+  /** Names of the host's nodes, to place assignments stored without a host. */
+  hostNodes?: string[];
   [key: string]: unknown;
 }
 
@@ -71,15 +85,6 @@ function colorForEvent(key: string, status: unknown): number {
   if (key === 'deployment.finished') return status === 'warning' ? COLORS.warning : COLORS.success;
   if (key === 'lease.expiring' || key === 'energy.meter_attention') return COLORS.warning;
   return COLORS.info;
-}
-
-// Absolute link back to a portal page, if a base URL is configured. Falls back
-// to ALLOWED_ORIGIN (the one host we already trust as the portal's public URL).
-export function portalLink(path?: string): string | undefined {
-  const base = (process.env.PORTAL_BASE_URL || process.env.ALLOWED_ORIGIN || '').replace(/\/+$/, '');
-  if (!base) return undefined;
-  if (!path) return base;
-  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
 function buildEmbed(eventType: string, payload: NotifyPayload): DiscordEmbed {
@@ -187,42 +192,101 @@ function enqueue(id: number, url: string, body: unknown): void {
 // backups, or auth. Call it inline without await right next to the
 // corresponding logAudit call; awaiting it is also safe.
 export async function notify(eventType: string, payload: NotifyPayload = {}): Promise<void> {
-  try {
-    const meta = EVENT_BY_KEY.get(eventType);
-    if (!meta) return;
-
-    // Per-user opt-out: suppress owner-scoped events when the resource owner
-    // has opted out of notifications about their own resources.
-    if (meta.ownerScoped && payload.ownerUserId) {
-      const [row] = await db.select({ notify_opt_out: users.notify_opt_out })
-        .from(users).where(eq(users.id, payload.ownerUserId)).limit(1);
-      if (row?.notify_opt_out) return;
-    }
-
-    const webhooks = await db.select({
-      id: notificationWebhooks.id,
-      url: notificationWebhooks.url,
-      event_types: notificationWebhooks.event_types,
-    }).from(notificationWebhooks).where(eq(notificationWebhooks.enabled, true));
-    if (!webhooks.length) return;
-
-    const body = { embeds: [buildEmbed(eventType, payload)] };
-
-    for (const wh of webhooks) {
-      // event_types is jsonb — already an array; guard against odd stored shapes.
-      const types = Array.isArray(wh.event_types) ? wh.event_types : [];
-      if (!types.includes(eventType)) continue;
-
-      let url;
-      try { url = decryptSecret(wh.url); } catch { continue; }
-      if (!url) continue;
-
-      enqueue(wh.id, url, body);
-    }
-  } catch (err) {
+  const meta = EVENT_BY_KEY.get(eventType);
+  if (!meta) return;
+  for (const [channel, send] of [['webhook', toWebhooks], ['mail', toMail]] as const) {
+    try { await send(eventType, meta, payload); }
     // A notifier failure must NEVER surface to the calling flow.
-    console.warn(`[notify] failed for ${eventType}: ${(err as Error).message}`);
+    catch (err) { console.warn(`[notify] ${channel} failed for ${eventType}: ${(err as Error).message}`); }
   }
+}
+
+type EventType = (typeof EVENT_TYPES)[number];
+
+async function toWebhooks(eventType: string, meta: EventType, payload: NotifyPayload) {
+  // Per-user opt-out: suppress owner-scoped events when the resource owner
+  // has opted out of notifications about their own resources.
+  if (meta.ownerScoped && payload.ownerUserId) {
+    const [row] = await db.select({ notify_opt_out: users.notify_opt_out })
+      .from(users).where(eq(users.id, payload.ownerUserId)).limit(1);
+    if (row?.notify_opt_out) return;
+  }
+
+  const webhooks = await db.select({
+    id: notificationWebhooks.id,
+    url: notificationWebhooks.url,
+    event_types: notificationWebhooks.event_types,
+  }).from(notificationWebhooks).where(eq(notificationWebhooks.enabled, true));
+  if (!webhooks.length) return;
+
+  const body = { embeds: [buildEmbed(eventType, payload)] };
+
+  for (const wh of webhooks) {
+    // event_types is jsonb — already an array; guard against odd stored shapes.
+    const types = Array.isArray(wh.event_types) ? wh.event_types : [];
+    if (!types.includes(eventType)) continue;
+
+    let url;
+    try { url = decryptSecret(wh.url); } catch { continue; }
+    if (!url) continue;
+
+    enqueue(wh.id, url, body);
+  }
+}
+
+// ─── Mail ────────────────────────────────────────────────────────────────────
+
+// Whom an event concerns. Mail is private, so this decides who may know:
+//   a notice            everyone
+//   somebody's own VM   its owner
+//   a host or node      people with a VM on it, and administrators
+//   anything else       administrators, plus the account it is about
+async function mailAudience(eventType: string, meta: EventType, payload: NotifyPayload): Promise<{ id: number; isAdmin: boolean }[]> {
+  const confirmed = db.select({ id: users.id, isAdmin: users.is_admin, topics: userEmails.topics, address: userEmails.address })
+    .from(userEmails).innerJoin(users, eq(users.id, userEmails.user_id)).$dynamic();
+  // Anybody can type a name that does not exist; that is no news.
+  if (eventType === 'security.lockout' && !payload.accountUserId) return [];
+  let rows;
+  if (eventType === 'notice.published') rows = await confirmed;
+  else if (meta.ownerScoped && payload.ownerUserId) rows = await confirmed.where(eq(users.id, payload.ownerUserId));
+  else if (payload.hostId !== undefined) {
+    const affected = await usersOnHost(payload.hostId, payload);
+    rows = (await confirmed).filter((row) => row.isAdmin || affected.has(row.id));
+  } else rows = await confirmed.where(payload.accountUserId ? or(eq(users.is_admin, true), eq(users.id, payload.accountUserId)) : eq(users.is_admin, true));
+  const topic = topicOf(eventType, payload.status);
+  return rows.filter((row) => row.address && topic && normalizeTopics(row.topics)[topic]).map((row) => ({ id: row.id, isAdmin: !!row.isAdmin }));
+}
+
+// Assignments from before hosts had numbers carry only the node's name. With a
+// single host there is no doubt; otherwise the name has to be one of its nodes.
+async function usersOnHost(hostId: number, { nodeName, hostNodes = [] }: NotifyPayload) {
+  const [assignments, hosts] = await Promise.all([
+    db.selectDistinct({ userId: vmAssignments.user_id, node: vmAssignments.node }).from(vmAssignments), getHosts(),
+  ]);
+  return new Set(assignments.filter(({ node }) => {
+    const ref = decodeNodeRef(node);
+    const onHost = ref.hostId === null ? hosts.length <= 1 || hostNodes.includes(ref.nodeName) : ref.hostId === hostId;
+    return onHost && (!nodeName || ref.nodeName === nodeName);
+  }).map(({ userId }) => userId));
+}
+
+async function toMail(eventType: string, meta: EventType, payload: NotifyPayload) {
+  const topic = MAIL_TOPICS.find((entry) => entry.key === topicOf(eventType, payload.status));
+  if (!topic || !await mailEnabled()) return;
+  const audience = await mailAudience(eventType, meta, payload);
+  if (!audience.length) return;
+  const subject = payload.vm || payload.domain;
+  const isNotice = eventType === 'notice.published';
+  const message = {
+    title: isNotice ? String(subject || meta.label) : `${meta.label}${subject ? `: ${subject}` : ''}`,
+    body: payload.detail ? String(payload.detail).slice(0, 4000) : '',
+    facts: (isNotice || !payload.status ? [] : [['Status', String(payload.status).slice(0, 256)]]) as [string, string][],
+    reason: `You get this mail because "${topic.label}" is on.`,
+  };
+  // Only administrators can open the admin pages.
+  const adminLink = !!payload.url && new URL(payload.url).pathname.startsWith('/admin/');
+  await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });
+  await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => !user.isAdmin && adminLink).map((user) => user.id), message);
 }
 
 // Send a one-off test embed to a raw webhook URL. Unlike notify(), this awaits
@@ -257,10 +321,14 @@ export async function pollNodeHealth(): Promise<void> {
     try { status = await getHostStatus(host); } catch { status = { online: false }; }
 
     const hostKey = `host:${host.id}`;
+    // As last seen; a host that is down cannot tell.
+    const hostNodes = [...nodeHealthState.keys()].filter((key) => key.startsWith(`${host.id}~`)).map((key) => decodeNodeRef(key).nodeName);
     if (!status.online) {
       if (nodeHealthState.get(hostKey) === 'online') {
         await notify('node.unreachable', {
           domain: host.name,
+          hostId: host.id,
+          hostNodes,
           status: 'unreachable',
           detail: 'Proxmox host is not responding',
           url: portalLink('/welcome'),
@@ -273,6 +341,8 @@ export async function pollNodeHealth(): Promise<void> {
     if (nodeHealthState.get(hostKey) === 'offline') {
       await notify('node.recovered', {
         domain: host.name,
+        hostId: host.id,
+        hostNodes,
         status: 'online',
         detail: 'Proxmox host is reachable again',
         url: portalLink('/welcome'),
@@ -287,6 +357,9 @@ export async function pollNodeHealth(): Promise<void> {
       if (prev && prev !== cur) {
         await notify(cur === 'online' ? 'node.recovered' : 'node.unreachable', {
           domain: `${host.name} / ${n.node}`,
+          hostId: host.id,
+          nodeName: n.node,
+          hostNodes: [n.node],
           status: n.status,
           detail: cur === 'online' ? 'Node is back online' : 'Node is offline',
           url: portalLink('/welcome'),

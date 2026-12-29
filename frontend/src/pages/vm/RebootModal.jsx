@@ -5,7 +5,7 @@ import Modal from '../../components/Modal.jsx';
 import TimezoneField from '../../components/TimezoneField.jsx';
 import { defaultRebootTime } from '../../utils/reboots.js';
 import { ALL_DAYS, localTimezone } from '../../utils/schedule.js';
-import { Button } from './sections.jsx';
+import { Button } from '../../components/sections.jsx';
 
 export default function RebootModal({ vm, node, vmid, onClose, onSaved }) {
   const [repeats, setRepeats] = useState(false);

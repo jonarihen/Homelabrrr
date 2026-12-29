@@ -99,6 +99,7 @@ This project pulls those into one interface so users can work inside guardrails 
 | Admin delegation | Role-based access control: named roles bundle the granular permission flags (hosts, firewalls, port forwards, VLANs, policies, templates, users, assignments, audit log, VM hardware, provisioning, read-only VM visibility, fleet-wide VM operation). A role fully defines its holder's permissions; users without a role use per-user flags |
 | Onboarding | One-time **invite links**: generate a shareable URL preloaded with a role/permissions, quotas, VLAN access, expiry, and optional required-2FA; the invitee self-registers (username + password), enrolls 2FA if required, and lands in the portal with exactly the preset access — no manual account creation or out-of-band password handoff |
 | Notifications | Discord webhook notifications for deployments, backups, node health, notices, and security events — configured per channel with per-event routing, a send-test button, encrypted webhook URLs, and per-user opt-out |
+| Mail | Private notifications through any SMTP server with TLS (Proton Mail preset). Users confirm their address with a code and choose maintenance, critical alerts, announcements and finished work; each user only gets what concerns their own VMs. Undelivered mail is retried for a day |
 | API tokens | Personal `Authorization: Bearer` tokens for scripting (curl, cron, CI) with explicit least-privilege scopes, optional expiry, one-time secret display, live owner permissions, and full audit attribution |
 | Security | Session auth, TOTP plus WebAuthn/passkeys and one-time recovery codes, active-session revocation, origin/CSRF checks, login throttling, versioned encryption keys, upstream TLS enforcement, SSH target/host-key checks, and outcome-aware audit logging |
 
@@ -133,7 +134,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `Console Dock` — multiple VNC/SSH sessions that can be minimized, restored, tiled, or popped out to standalone tabs; VNC consoles have a Paste button that types the clipboard into the guest (SSH terminals take native browser paste)
 - `SSH console` — signs in by itself with saved details, several shells per connection, clickable links, and a browser for the VM's tmux sessions (only tmux itself is needed on the VM). Theme, font, scrolling and clipboard behaviour are personal settings under Account → SSH console
 - `SSH Keys` — uploaded keys used by browser SSH and SFTP sessions
-- `Account` — password and TOTP management, named passkeys, one-time recovery codes, active-session revocation, scoped personal API tokens, and a notification opt-out toggle for events about your own resources
+- `Account` — password and TOTP management, named passkeys, one-time recovery codes, active-session revocation, scoped personal API tokens, and notifications: your mail address, what you get by mail, and whether Discord may mention your VMs
 
 ### Admin side
 
@@ -150,7 +151,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `All Websites` — register the external Caddy server (admin API URL, optional auth, TLS verify), set the homelab WAN IP (manual or auto-read from the linked FortiGate), pick the SSL/SSH inspection profile, and see every published site with its owner (with reassignment)
 - `Roles` — named permission sets (built-in Administrator/User plus custom roles); editing a role updates every user holding it
 - `VM Leases` — set the default lease duration + grace period, review every VM's lease with owner and live status, renew/adjust/extend any lease, exempt infra VMs, run the expiry sweep on demand, and backfill leases onto VMs that predate the feature; expired-past-grace VMs are highlighted as reclaimable
-- `Notifications` — add Discord webhooks, choose which event types each one receives, and send a test message; webhook URLs are encrypted at rest and all changes are audit-logged
+- `Notifications` — set up the mail server and send a test; add Discord webhooks, choose which event types each one receives, and send a test message; webhook URLs are encrypted at rest and all changes are audit-logged
 - `Audit Log` — change tracking with user/IP/timestamp
 - `Operations` — interrupted Proxmox task reconciliation, encrypted backup/restore-verification status, PostgreSQL retention/maintenance, and secret-key rotation planning
 - `Changelog` — recent platform changes shown from the sidebar for every signed-in user
@@ -322,7 +323,7 @@ deploy script, removes the dependency on that setting.
 - Docker Engine with the Docker Compose plugin
 - A Proxmox VE API token and network reachability from the backend container. Guest agent data needs `VM.GuestAgent.Audit` on that token (`VM.Monitor` on Proxmox VE 8), and changing the agent's settings or start with the host needs `VM.Config.Options`
 - A DNS name and TLS-terminating reverse proxy for normal production use
-- FortiGate, Caddy, Discord, and Proxmox host SSH access only when using the features that depend on them
+- FortiGate, Caddy, Discord, an SMTP server, and Proxmox host SSH access only when using the features that depend on them
 
 ### 1. Create your environment file
 
@@ -520,10 +521,10 @@ Example values live in [`.env.example`](.env.example).
 | `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGIN` | Passkey relying-party hostname and exact browser origin (normally derived from `ALLOWED_ORIGIN`) |
 | `COOKIE_SECURE` | Marks auth cookies as `Secure` (default `true`; set to `false` only for plain-HTTP local dev) |
 | `TRUST_PROXY` | Number of proxy hops in front of the backend (default `2`: external reverse proxy + bundled nginx; set `1` if clients reach port 8181 directly) — see [Counting your proxies](#4-counting-your-proxies-trust_proxy) |
-| `ALLOW_INSECURE_UPSTREAM_TLS` | Break-glass override for self-signed Proxmox/FortiGate certs (default `false`). For a self-signed Proxmox host, prefer pinning its certificate under **Admin → PVE Hosts** (Fetch certificate → confirm): only that host is affected and no flag is needed |
+| `ALLOW_INSECURE_UPSTREAM_TLS` | Break-glass override for self-signed Proxmox, FortiGate and mail server certs (default `false`). For a self-signed Proxmox host, prefer pinning its certificate under **Admin → PVE Hosts** (Fetch certificate → confirm): only that host is affected and no flag is needed |
 | `NODE_EXTRA_CA_CERTS` | Path to a PEM bundle of private CAs the backend should trust in addition to the public ones (standard Node.js variable, read at start). Use it when your Proxmox/FortiGate/Caddy certificates are issued by an internal CA: mount the bundle into the backend container (e.g. `./certs/lab-ca.pem:/certs/lab-ca.pem:ro` under `volumes:`) and set `NODE_EXTRA_CA_CERTS=/certs/lab-ca.pem` in its `environment:`. Hosts then keep **Verify TLS certificate** on |
 | `ALLOW_INTERNAL_IMAGE_URLS` | Allow cloud-image and ISO downloads from internal/reserved addresses, e.g. an internal mirror (default `false`) |
-| `PORTAL_BASE_URL` | Absolute portal URL used for "open in portal" links in Discord embeds and as the HTTPS origin for PayPal return URLs and webhook registration and for the Ko-fi webhook URL shown in the admin panel (falls back to `ALLOWED_ORIGIN`; Discord links omitted if neither is set) |
+| `PORTAL_BASE_URL` | Absolute portal URL used for "open in portal" links in mail and Discord embeds, and as the HTTPS origin for PayPal return URLs and webhook registration and for the Ko-fi webhook URL shown in the admin panel (falls back to `ALLOWED_ORIGIN`; Discord links omitted if neither is set) |
 | `PAYPAL_RECONCILE_INTERVAL_MINUTES` | PayPal reconciliation interval in minutes (default `360`, range 15–1440); a startup pass runs after boot |
 | `MAX_SITES_PER_MEMBER` | How many websites a member without website-management rights may publish (default `10`) |
 | `PORT_FORWARD_RESERVED_PORTS` | Comma-separated external ports restricted users may not forward on the shared WAN address (default: SSH, mail, web, firewall and Proxmox management ports) |

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-30 — Notifications by mail
+
+- Get notifications by mail: add your address under **Account** → **Notifications** and confirm it with the code you receive.
+- Maintenance and critical alerts are on by default. You can switch them off, or also get announcements and finished backups and deployments.
+- Mail is private. You only hear about your own VMs, the hosts they run on, your own account and announcements.
+- Putting a host in maintenance is now announced by mail and in Discord. Before, it only showed on the overview page.
+- Administrators: set up the mail server under **Notifications**. Any SMTP server with encryption works, and Proton Mail can be filled in with one click. If the server is unreachable, mail waits up to a day.
+
+![Your mail address and what you get by mail](docs/screenshots/changelog/2026-12-30-mail-settings.png)
+![Mail server settings for administrators](docs/screenshots/changelog/2026-12-30-mail-server.png)
+
 ## 2026-12-30 — Start with the host and scheduled reboots
 
 - Choose whether a VM starts by itself when its host comes back after a shutdown or power cut: **Power** tab → **Start with the host**. It turns off when the VM's lease expires.
