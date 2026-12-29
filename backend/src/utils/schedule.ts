@@ -92,6 +92,34 @@ export function nextTimeOccurrence(fromMs: number, timeZone: string, targetMinut
   return fromMs + 24 * 60 * 60 * 1000; // unreachable fallback
 }
 
+// The instant at which a wall clock in `timeZone` shows this date and time. A
+// time that daylight saving skips resolves to an hour beside it.
+function zonedInstant(year: number, month: number, day: number, minuteOfDay: number, timeZone: string) {
+  const wall = Date.UTC(year, month, day, 0, minuteOfDay);
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+  });
+  const offsetAt = (at: number) => {
+    const parts = Object.fromEntries(format.formatToParts(new Date(at)).map((p) => [p.type, Number(p.value)]));
+    return Date.UTC(parts.year!, parts.month! - 1, parts.day, parts.hour! % 24, parts.minute) - at;
+  };
+  const guess = wall - offsetAt(wall);
+  return wall - offsetAt(guess);
+}
+
+// First time after `fromMs` at which a repeating schedule is due.
+export function nextRun(fromMs: number, { time, days, timezone }: { time: string; days: number; timezone: string }) {
+  const [year, month, day] = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(fromMs)).split('-').map(Number) as [number, number, number];
+  for (let ahead = 0; ahead <= 8; ahead += 1) {
+    const date = new Date(Date.UTC(year, month - 1, day + ahead));
+    if (!dayActive(days, date.getUTCDay())) continue;
+    const at = zonedInstant(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), timeToMinutes(time), timezone);
+    if (at > fromMs) return at;
+  }
+  throw new RangeError('The schedule has no active day');
+}
+
 // Human-readable day summary for a mask: 'Every day', 'Weekdays', 'Weekends',
 // or a comma list like 'Mon, Wed, Fri'.
 export function describeDays(days: number) {

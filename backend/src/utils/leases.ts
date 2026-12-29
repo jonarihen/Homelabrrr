@@ -4,7 +4,7 @@ import { vmLeases, provisionedVms, vmAssignments, pveHosts } from '../db/schema/
 import { getSetting, setSetting } from '../db/settings.ts';
 import { withVmMigrationLock, vmMigrationPending, withVmPolicyWrite, type PolicyActor } from './vmMigrationLock.ts';
 import { logSystemAudit } from './audit.ts';
-import { getAllVMs, vmAction, lxcAction, guestPresence } from '../proxmox.ts';
+import { getAllVMs, vmAction, lxcAction, guestPresence, setAutostart } from '../proxmox.ts';
 import { decodeNodeRef, nodeLookupCandidates } from './nodeRef.ts';
 
 // ─── VM leases (per-VM TTL / expiry) ─────────────────────────────────────────
@@ -302,6 +302,15 @@ export async function runLeaseSweep() {
           }
         } else {
           audits.push(['lease_expired', target, live ? 'VM already stopped' : 'VM not found in cluster']);
+        }
+
+        // Or the host would bring it back the next time it boots.
+        if (live) {
+          try {
+            if (await setAutostart(current.node, current.vmid, false, tx)) audits.push(['vm_autostart_change', target, 'off, lease expired']);
+          } catch (err: any) {
+            audits.push(['lease_autostart_off_failed', target, err.message]);
+          }
         }
 
         const [latest] = await tx.select().from(vmLeases).where(eq(vmLeases.id, current.id)).for('update').limit(1);

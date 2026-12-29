@@ -127,6 +127,34 @@ export const vmSchedules = pgTable(
   (t) => [uniqueIndex('vm_schedules_node_vmid_unique').on(t.node, t.vmid)]
 );
 
+// Reboots the portal starts on the host at a set time: once, or repeating.
+export const vmReboots = pgTable(
+  'vm_reboots',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    node: text('node').notNull(),
+    vmid: integer('vmid').notNull(),
+    // Null once a one-off is done; the row stays a while to show how it went.
+    next_run_at: timestamp('next_run_at', { withTimezone: true, mode: 'date' }),
+    // Repeating ones have a wall-clock time, a day mask like vm_schedules, and a zone.
+    time: text('time'),
+    days: smallint('days'),
+    timezone: text('timezone'),
+    // Hard reset when the guest does not shut down in time.
+    force: boolean('force').notNull().default(false),
+    last_run_at: timestamp('last_run_at', { withTimezone: true, mode: 'date' }),
+    last_result: text('last_result').notNull().default(''),
+    last_error: text('last_error').notNull().default(''),
+    created_by_user_id: integer('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_vm_reboots_next_run').on(t.next_run_at),
+    index('idx_vm_reboots_vm').on(t.node, t.vmid),
+    index('idx_vm_reboots_creator').on(t.created_by_user_id),
+  ]
+);
+
 export const vmTemplates = pgTable(
   'vm_templates',
   {

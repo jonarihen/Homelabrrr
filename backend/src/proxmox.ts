@@ -873,6 +873,35 @@ export async function scheduledStartVM(node, vmid, database: DbOrTx = db) {
   return { vmtype, method: 'start' };
 }
 
+// Whether the host starts the guest when it boots itself.
+export async function setAutostart(node, vmid, enabled: boolean, database: DbOrTx = db) {
+  const { host, nodeName } = await resolveNode(node, { vmid, database });
+  const { vmtype } = await detectGuest(host, nodeName, vmid);
+  const path = `${guestPath(nodeName, vmtype, vmid)}/config`;
+  const config = await makeRequest(host, 'GET', path);
+  if ((Number(config?.onboot) === 1) === enabled) return false;
+  await makeRequest(host, 'PUT', path, { onboot: enabled ? 1 : 0 });
+  clearCachedVmConfig(node, vmid, vmtype);
+  return true;
+}
+
+// Ask the host to reboot a guest. The host shuts it down and starts it again by
+// itself, so this survives a restart of the portal. `upid` is null when the
+// guest is not running.
+export async function startReboot(node, vmid, timeoutSeconds: number, database: DbOrTx = db) {
+  const { host, nodeName } = await resolveNode(node, { vmid, database });
+  const { vmtype, status } = await detectGuest(host, nodeName, vmid);
+  if (status.status !== 'running') return { vmtype, upid: null };
+  const upid = await makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/status/reboot`, { timeout: timeoutSeconds });
+  return { vmtype, upid };
+}
+
+// The reset button of a VM. Containers have none.
+export async function resetVM(node, vmid, database: DbOrTx = db) {
+  const { host, nodeName } = await resolveNode(node, { vmid, database });
+  return makeRequest(host, 'POST', `${guestPath(nodeName, 'qemu', vmid)}/status/reset`, {});
+}
+
 function isMissingGuestError(err) {
   return err?.upstreamStatus === 404
     || (err?.upstreamStatus === 500 && /(?:configuration file|config).*does not exist|(?:VM|CT) \d+ does not exist/i.test(err.message));

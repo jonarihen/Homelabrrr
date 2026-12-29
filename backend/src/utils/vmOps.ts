@@ -54,6 +54,7 @@ export const VM_OP_TIERS = {
   'vm.backups.browse': 'operate',
   'vm.ipManagement.write': 'operate',
   'vm.agent.write': 'operate',
+  'vm.autostart': 'operate',
 
   // ─── own ─────────────────────────────────────────────────────────────────
   'vm.delete': 'own',
