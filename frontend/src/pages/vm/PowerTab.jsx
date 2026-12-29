@@ -39,7 +39,12 @@ function Reboots({ vm, node, vmid }) {
   const load = useCallback(() => api.get(url)
     .then((r) => { setState({ reboots: r.data?.reboots || [], canEdit: !!r.data?.canEdit }); setError(''); })
     .catch((err) => { setState((current) => ({ ...current, reboots: current.reboots || [] })); setError(err.response?.data?.error || 'Could not load the scheduled reboots'); }), [url]);
-  useEffect(() => { load(); }, [load]);
+  // Keeps the result and the next time up to date while the tab is open.
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 15000);
+    return () => clearInterval(timer);
+  }, [load]);
   const remove = async (id) => {
     try { await api.delete(`${url}/${id}`); await load(); }
     catch (err) { setError(err.response?.data?.error || 'Could not remove it'); }

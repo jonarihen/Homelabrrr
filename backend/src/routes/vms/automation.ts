@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, asc, count, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vmReboots } from '../../db/schema/index.ts';
+import { vmLeases, vmReboots } from '../../db/schema/index.ts';
 import { setAutostart } from '../../proxmox.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
@@ -22,10 +22,16 @@ router.put('/:node/:vmid/autostart', async (req, res) => {
   const { enabled } = req.body || {};
   if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false' });
   try {
-    if (enabled && !req.session.isAdmin && await leaseBlocksStart(node, vmid)) {
-      throw httpError(409, 'This VM\'s lease has expired. Renew it first.');
-    }
-    if (await setAutostart(node, vmid, enabled)) await logAudit(req, 'vm_autostart_change', `${node}/${vmid}`, enabled ? 'on' : 'off');
+    const changed = await withVmPolicyWrite(node, Number(vmid), async (tx, currentNode) => {
+      // Holding the lease row keeps it from expiring between the check and the change.
+      await tx.select({ id: vmLeases.id }).from(vmLeases)
+        .where(and(eq(vmLeases.vmid, Number(vmid)), inArray(vmLeases.node, nodeLookupCandidates(currentNode)))).for('update');
+      if (enabled && !req.session.isAdmin && await leaseBlocksStart(currentNode, vmid, tx)) {
+        throw httpError(409, 'This VM\'s lease has expired. Renew it first.');
+      }
+      return setAutostart(currentNode, vmid, enabled, tx);
+    }, { userId: req.session.userId, op: 'vm.autostart' });
+    if (changed) await logAudit(req, 'vm_autostart_change', `${node}/${vmid}`, enabled ? 'on' : 'off');
     res.json({ enabled });
   } catch (err) { sendError(res, err); }
 });

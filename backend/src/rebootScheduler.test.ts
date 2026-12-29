@@ -23,6 +23,7 @@ let guest: { type: 'qemu' | 'lxc'; status: string; onboot?: number };
 let taskResult = 'OK';
 let lostTask = false;
 let configFails = false;
+let onConfigRead: (() => Promise<void>) | null = null;
 let posts: { path: string; body: string }[] = [];
 
 function answer(method: string, url: URL, body: string): unknown {
@@ -71,6 +72,7 @@ beforeEach(async (t) => {
   taskResult = 'OK';
   lostTask = false;
   configFails = false;
+  onConfigRead = null;
   posts = [];
   session = { userId: ids.owner!, isAdmin: false };
   await testDb.db.delete(vmReboots);
@@ -82,7 +84,12 @@ beforeEach(async (t) => {
     req.setTimeout = () => {};
     req.destroy = (err: Error) => req.emit('error', err);
     req.write = (chunk: string) => { body += chunk; };
-    req.end = () => setImmediate(() => {
+    req.end = () => setImmediate(async () => {
+      if (onConfigRead && options.method === 'GET' && url.pathname.endsWith('/config')) {
+        const pause = onConfigRead;
+        onConfigRead = null;
+        await pause();
+      }
       const res = new EventEmitter() as any;
       let data: unknown = null;
       res.statusCode = 200;
@@ -289,4 +296,18 @@ test('switching off start with host is tried again until Proxmox has done it', a
   guest.onboot = 1;
   await runLeaseSweep();
   assert.equal(guest.onboot, 1);
+});
+
+test('start with host cannot slip in while the lease expires', async () => {
+  await testDb.db.insert(vmLeases).values({ node: NODE, vmid: 100, lease_days: 1, expires_at: ago(5) });
+  let sweep: Promise<unknown> | undefined;
+  // The request has checked the lease and read the setting; now the sweep comes.
+  onConfigRead = async () => {
+    sweep = runLeaseSweep();
+    await new Promise((resolve) => { setTimeout(resolve, 150); });
+  };
+  await request(app).put(`/vms/${NODE}/100/autostart`).send({ enabled: true });
+  await sweep;
+  assert.equal((await testDb.db.select().from(vmLeases))[0]!.expired, true);
+  assert.equal(guest.onboot ?? 0, 0);
 });
