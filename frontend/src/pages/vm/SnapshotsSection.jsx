@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api.js';
+import { Button } from './sections.jsx';
 
 export default function SnapshotsSection({ node, vmid }) {
   const [snapshots, setSnapshots] = useState([]);
@@ -61,11 +62,12 @@ export default function SnapshotsSection({ node, vmid }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="aaris-display text-sm text-gray-100">Snapshots</h2>
-        <button onClick={() => setShowForm(!showForm)} className="text-xs text-blue-400 hover:text-blue-300 transition-colors">
-          {showForm ? 'Cancel' : '+ New Snapshot'}
-        </button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="aaris-display text-sm text-gray-100">Snapshots</h2>
+          <p className="mt-1.5 text-xs text-gray-400">Quick restore points on the same storage. They do not replace a backup.</p>
+        </div>
+        <Button onClick={() => setShowForm(!showForm)}>{showForm ? 'Cancel' : 'New snapshot'}</Button>
       </div>
 
       {error && <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-3 text-red-400 text-xs">{error}</div>}

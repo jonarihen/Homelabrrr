@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-30 — VM pages with tabs
+
+- A VM's page is split into tabs: Overview, Graphs, Console, Networking, Backups, Power and Settings. Each tab has its own address, so you can bookmark it or send it to someone. Old links to a section still work.
+- **Console** shows VNC or SSH inside the page. It stays connected while you look at other tabs. The buttons at the top still open a console as a window.
+- **Networking** collects what was spread out: VLAN and address reservation per network card, the addresses the guest reports, and the SSH connection. It also lists your port forwards, websites and public addresses that lead to the VM.
+- **Power** and **Settings** explain what each action does. They replace the **Manage** menu.
+- Overview shows how full the main disk is when the guest agent runs.
+
+![Overview tab of a VM](docs/screenshots/changelog/2026-12-30-vm-overview.png)
+![Networking tab with interface, guest addresses and port forwards](docs/screenshots/changelog/2026-12-30-vm-networking.png)
+![Power tab](docs/screenshots/changelog/2026-12-30-vm-power.png)
+
 ## 2026-12-30 — A better SSH console
 
 - The console signs in by itself when the VM's details are saved and your key has no passphrase. Otherwise a small form asks only for what is missing. For a new VM it finds the address and server key itself.

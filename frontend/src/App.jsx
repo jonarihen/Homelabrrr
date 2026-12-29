@@ -133,7 +133,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/energy" element={<PrivateRoute><EnergyBudgetPage /></PrivateRoute>} />
     <Route path="/support" element={<PrivateRoute><SupportPage /></PrivateRoute>} />
 
-    <Route path="/vm/:node/:vmid" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />
+    <Route path="/vm/:node/:vmid/:tab?" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />
     <Route path="/vnc/:node/:vmid" element={<PrivateRoute><VmRoute><VNCPage /></VmRoute></PrivateRoute>} />
     <Route path="/ssh/:node/:vmid" element={<PrivateRoute><VmRoute><SSHPage /></VmRoute></PrivateRoute>} />
     <Route path="/provision" element={<PrivateRoute><ProvisionPage /></PrivateRoute>} />

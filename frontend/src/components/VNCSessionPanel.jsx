@@ -141,7 +141,7 @@ export default function VNCSessionPanel({ vm, visible = true }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-700 bg-gray-900 shrink-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 border-b border-gray-700 bg-gray-900 shrink-0">
         <span className={`text-xs px-2 py-0.5 rounded ${
           isConnected(status) ? 'bg-green-900 text-green-300' : 'bg-gray-800 text-gray-400'
         }`}>{status}</span>

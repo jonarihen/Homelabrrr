@@ -4,14 +4,14 @@ import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 
-export default function VLANModal({ vm, onClose, onSaved }) {
+export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved }) {
   const vmNode = routeNode(vm);
   const { user } = useAuth();
   const isAdmin = !!user?.isAdmin;
   const [vlans, setVlans]           = useState([]);
   const [config, setConfig]         = useState(null);
   const [selectedTag, setSelectedTag] = useState('');
-  const [netIface, setNetIface]     = useState('net0');
+  const [netIface, setNetIface]     = useState(netInterface);
   const [reboot, setReboot]         = useState(false);
   const [loading, setLoading]       = useState(true);
   const [saving, setSaving]         = useState(false);
@@ -26,13 +26,11 @@ export default function VLANModal({ vm, onClose, onSaved }) {
       setVlans(vlanRes.data);
       setConfig(cfgRes.data);
 
-      // Parse current VLAN tag from net0
-      const iface = 'net0';
-      const netStr = cfgRes.data[iface] || '';
+      const netStr = cfgRes.data[netInterface] || '';
       const tagMatch = netStr.match(/tag=(\d+)/);
       if (tagMatch) setSelectedTag(tagMatch[1]);
     }).catch(e => setError(e.response?.data?.error || 'Failed to load')).finally(() => setLoading(false));
-  }, [vmNode, vm.vmid]);
+  }, [vmNode, vm.vmid, netInterface]);
 
   // Detect available net interfaces from config
   const netInterfaces = config
