@@ -33,6 +33,7 @@ export const VM_OP_TIERS = {
   'vm.backups.storages': 'read',
   'vm.schedule.read': 'read',
   'vm.sshConfig.read': 'read',
+  'vm.agent.read': 'read',
 
   // ─── operate ─────────────────────────────────────────────────────────────
   'vm.power': 'operate',
@@ -52,6 +53,7 @@ export const VM_OP_TIERS = {
   // them over SFTP — it must not be looser than the SFTP gate.
   'vm.backups.browse': 'operate',
   'vm.ipManagement.write': 'operate',
+  'vm.agent.write': 'operate',
 
   // ─── own ─────────────────────────────────────────────────────────────────
   'vm.delete': 'own',

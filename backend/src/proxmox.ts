@@ -440,8 +440,24 @@ export async function getProvisionVMConfig(node, vmid) {
 // the VM is powered off, so every caller must treat a rejection as "unknown",
 // never as an error worth surfacing.
 export async function getVMAgentInterfaces(node, vmid) {
+  return getVMAgentData(node, vmid, 'network-get-interfaces');
+}
+
+// The read-only agent commands the portal uses. Agent endpoints that change or
+// execute anything in the guest are deliberately not reachable from here.
+const AGENT_QUERIES = new Set(['info', 'get-host-name', 'get-osinfo', 'get-timezone', 'get-users', 'get-fsinfo', 'network-get-interfaces']);
+
+export async function getVMAgentData(node, vmid, command) {
+  if (!AGENT_QUERIES.has(command)) throw invalidPathValue('Invalid guest agent command');
   const { host, nodeName } = await resolveNode(node, { vmid });
-  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/agent/network-get-interfaces`);
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/agent/${command}`);
+}
+
+// Every option with its running value and, when a change is still waiting for a
+// full stop and start, the staged one: [{ key, value, pending, delete }].
+export async function getVMPending(node, vmid) {
+  const { host, nodeName } = await resolveNode(node, { vmid });
+  return makeRequest(host, 'GET', `${guestPath(nodeName, 'qemu', vmid)}/pending`);
 }
 
 export async function updateVMConfig(node, vmid, config) {
