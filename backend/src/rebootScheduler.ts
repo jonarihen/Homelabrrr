@@ -20,15 +20,18 @@ const TICK_MS = 30_000;
 const TOO_LATE_MS = 15 * 60_000;
 // How long the guest gets to shut down.
 const SHUTDOWN_SECONDS = 300;
+// Hosts asked at the same time, so a popular hour does not use up the database
+// connections other work needs.
+const PARALLEL = 4;
 const KEEP_DONE_MS = 7 * 24 * 60 * 60_000;
 
 export type Reboot = typeof vmReboots.$inferSelect;
-type Result = 'ok' | 'forced' | 'failed' | 'missed' | 'not_running' | 'lease_expired';
+type Result = 'ok' | 'forced' | 'failed' | 'missed' | 'not_running' | 'lease_expired' | 'unknown';
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let ticking = false;
 let stopping = false;
-const inFlight = new Map<number, Promise<void>>();
+const inFlight = new Set<Promise<void>>();
 
 const following = (row: Reboot, now: number) => (row.time && row.days && row.timezone
   ? new Date(nextRun(now, { time: row.time, days: row.days, timezone: row.timezone })) : null);
@@ -38,9 +41,14 @@ async function finish(row: Reboot, result: Result, error = '') {
   await logSystemAudit(`vm_scheduled_reboot_${result}`, `${row.node}/${row.vmid}`, error, 'scheduler');
 }
 
-async function reboot(row: Reboot) {
-  // The lock is only held to claim the row and ask the host, not while waiting.
-  const started = await withVmMigrationLock(row.vmid, async (database) => {
+// What Proxmox reports when the guest ignored the shutdown. Any other failure
+// (a backup holds the VM, the host is away) is no reason to cut the power.
+const guestDidNotShutDown = (err: any) => /quit\/powerdown failed/i.test(err?.exitstatus || '');
+
+// Moves the row on and asks the host for the reboot. The lock is only held here,
+// not while the VM reboots.
+async function start(row: Reboot) {
+  return withVmMigrationLock(row.vmid, async (database) => {
     const now = Date.now();
     const late = now - row.next_run_at!.getTime() > TOO_LATE_MS;
     if (!late && await vmMigrationPending(database, row.vmid)) return null; // stays due, tried again
@@ -57,23 +65,38 @@ async function reboot(row: Reboot) {
       return { result: 'failed' as const, error: sanitizeError(err.message) };
     }
   }, true);
-  if (!started) return;
-  if ('result' in started) {
-    await finish(row, started.result!, started.error);
-    return;
+}
+
+async function outcome(row: Reboot, vmtype: string, upid: string): Promise<[Result, string?]> {
+  try {
+    await waitForTask(row.node, upid, { timeoutMs: (SHUTDOWN_SECONDS + 120) * 1000 });
+    return ['ok'];
+  } catch (err: any) {
+    // Without the task's own verdict the VM may be up and running again.
+    if (!err.exitstatus) return ['unknown', sanitizeError(err.message)];
+    if (!row.force || vmtype !== 'qemu' || !guestDidNotShutDown(err)) return ['failed', sanitizeError(err.message)];
   }
   try {
-    await waitForTask(row.node, started.upid, { timeoutMs: (SHUTDOWN_SECONDS + 120) * 1000 });
-    await finish(row, 'ok');
+    await resetVM(row.node, row.vmid);
+    return ['forced'];
   } catch (err: any) {
-    if (row.force && started.vmtype === 'qemu') {
-      try {
-        await resetVM(row.node, row.vmid);
-        await finish(row, 'forced');
-        return;
-      } catch (resetErr: any) { err = resetErr; }
-    }
-    await finish(row, 'failed', sanitizeError(err.message));
+    return ['failed', sanitizeError(err.message)];
+  }
+}
+
+async function run(row: Reboot) {
+  try {
+    const started = await start(row);
+    if (!started) return;
+    if ('result' in started) { await finish(row, started.result!, started.error); return; }
+    const watching = outcome(row, started.vmtype, started.upid)
+      .then(([result, error]) => finish(row, result, error))
+      .catch((err) => console.warn(`[reboots] could not record ${row.node}/${row.vmid}: ${err.message}`))
+      .finally(() => { inFlight.delete(watching); });
+    inFlight.add(watching);
+  } catch (err: any) {
+    // A busy VM leaves the row due; the next tick tries again until it is too late.
+    if (err.statusCode !== 409) console.warn(`[reboots] ${row.node}/${row.vmid}: ${err.message}`);
   }
 }
 
@@ -83,15 +106,10 @@ export async function runRebootTick() {
   try {
     const now = Date.now();
     await db.delete(vmReboots).where(and(isNull(vmReboots.next_run_at), lt(vmReboots.last_run_at, new Date(now - KEEP_DONE_MS))));
-    const due = await db.select().from(vmReboots).where(lte(vmReboots.next_run_at, new Date(now))).orderBy(asc(vmReboots.next_run_at)).limit(50);
-    for (const row of due) {
-      if (stopping || inFlight.has(row.id)) continue;
-      const run = reboot(row)
-        // A busy VM leaves the row due; the next tick tries again until it is too late.
-        .catch((err: any) => { if (err.statusCode !== 409) console.warn(`[reboots] ${row.node}/${row.vmid}: ${err.message}`); })
-        .finally(() => { inFlight.delete(row.id); });
-      inFlight.set(row.id, run);
-    }
+    const due = await db.select().from(vmReboots).where(lte(vmReboots.next_run_at, new Date(now))).orderBy(asc(vmReboots.next_run_at));
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      for (let row = due.shift(); row && !stopping; row = due.shift()) await run(row);
+    }));
   } catch (err: any) {
     console.error(`[reboots] tick failed: ${err.message}`);
   } finally {
@@ -101,7 +119,7 @@ export async function runRebootTick() {
 
 /** Resolves when nothing the last ticks started is still running. For tests. */
 export async function rebootsSettled() {
-  while (inFlight.size) await Promise.all(inFlight.values());
+  while (inFlight.size) await Promise.all(inFlight);
 }
 
 export function startRebootScheduler() {

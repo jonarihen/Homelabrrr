@@ -8,7 +8,7 @@ const RESULTS = {
   not_running: 'skipped, the VM was off',
   lease_expired: 'skipped, the lease had expired',
   running: 'rebooting now',
-  unknown: 'started, but the portal restarted before it finished',
+  unknown: 'started, but the portal lost sight of it',
 };
 
 const when = (value) => new Date(value).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

@@ -96,6 +96,8 @@ export const vmLeases = pgTable(
     expired: boolean('expired').default(false),
     expired_at: timestamp('expired_at', { withTimezone: true, mode: 'date' }),
     auto_stopped: boolean('auto_stopped').default(false),
+    // Expired, but Proxmox has not switched off "start with host" yet.
+    autostart_off_pending: boolean('autostart_off_pending').notNull().default(false),
     created_by: text('created_by').default(''),
     created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).defaultNow(),
   },

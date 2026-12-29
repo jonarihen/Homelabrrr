@@ -241,10 +241,32 @@ export async function summarizeLease(node: unknown, vmid: unknown, graceDays?: n
   return computeLeaseView(row, graceDays);
 }
 
+// Leases that expired while Proxmox would not switch off "start with host".
+async function retryAutostartOff() {
+  const pending = and(eq(vmLeases.autostart_off_pending, true), eq(vmLeases.expired, true), eq(vmLeases.exempt, false));
+  for (const { id, node, vmid } of await db.select().from(vmLeases).where(pending)) {
+    try {
+      const changed = await withVmMigrationLock(vmid, async (database) => {
+        if (await vmMigrationPending(database, vmid)) return false;
+        // Renewed meanwhile? Then the owner decides again.
+        const [current] = await database.select().from(vmLeases).where(and(eq(vmLeases.id, id), eq(vmLeases.node, node), pending)).limit(1);
+        if (!current) return false;
+        const switched = await setAutostart(node, vmid, false, database);
+        await database.update(vmLeases).set({ autostart_off_pending: false }).where(eq(vmLeases.id, id));
+        return switched;
+      }, true);
+      if (changed) await logSystemAudit('vm_autostart_change', `${node}/${vmid}`, 'off, lease expired');
+    } catch (err: any) {
+      console.warn(`[leases] start with host is still on for ${node}/${vmid}: ${err.message}`);
+    }
+  }
+}
+
 // Background sweep: find leases past their expiry (not exempt, not already
 // flagged), gracefully shut down any that are still running, and flag them
 // expired. Never deletes. Safe to call repeatedly.
 export async function runLeaseSweep() {
+  await retryAutostartOff();
   // Expiry selection lives in SQL now: not exempt, not already flagged, and
   // expires_at set and already in the past.
   const due = await db
@@ -305,10 +327,12 @@ export async function runLeaseSweep() {
         }
 
         // Or the host would bring it back the next time it boots.
+        let autostartPending = false;
         if (live) {
           try {
             if (await setAutostart(current.node, current.vmid, false, tx)) audits.push(['vm_autostart_change', target, 'off, lease expired']);
           } catch (err: any) {
+            autostartPending = true; // retryAutostartOff keeps trying
             audits.push(['lease_autostart_off_failed', target, err.message]);
           }
         }
@@ -317,7 +341,7 @@ export async function runLeaseSweep() {
         if (!latest || latest.node !== current.node || latest.expired || latest.exempt || !latest.expires_at) return;
         if (latest.expires_at.getTime() !== current.expires_at.getTime() || latest.expires_at.getTime() > Date.now()) return;
         await tx.update(vmLeases)
-          .set({ expired: true, expired_at: new Date(), auto_stopped: autoStopped })
+          .set({ expired: true, expired_at: new Date(), auto_stopped: autoStopped, autostart_off_pending: autostartPending })
           .where(and(
             eq(vmLeases.id, current.id), eq(vmLeases.node, current.node),
             eq(vmLeases.expired, false), eq(vmLeases.exempt, false),

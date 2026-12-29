@@ -21,16 +21,22 @@ let ids: Record<string, number>;
 const NODE = '1~pve1';
 let guest: { type: 'qemu' | 'lxc'; status: string; onboot?: number };
 let taskResult = 'OK';
+let lostTask = false;
+let configFails = false;
 let posts: { path: string; body: string }[] = [];
 
 function answer(method: string, url: URL, body: string): unknown {
   const path = url.pathname.replace('/api2/json', '');
   if (path === '/cluster/resources') return [{ vmid: 100, node: 'pve1', type: guest.type, status: guest.status }];
   if (path === '/nodes') return [{ node: 'pve1' }];
-  if (path.includes('/tasks/')) return { status: 'stopped', exitstatus: taskResult };
+  if (path.includes('/tasks/')) {
+    if (lostTask) throw new Error('unreachable');
+    return { status: 'stopped', exitstatus: taskResult };
+  }
   if (!path.startsWith(`/nodes/pve1/${guest.type}/100/`)) throw new Error('no such guest');
   if (method !== 'GET') posts.push({ path: path.split('/100/')[1]!, body });
   if (path.endsWith('/config')) {
+    if (configFails) throw new Error('unreachable');
     if (method === 'PUT') { guest.onboot = Number(new URLSearchParams(body).get('onboot') ?? JSON.parse(body).onboot); return null; }
     return guest.onboot === undefined ? {} : { onboot: guest.onboot };
   }
@@ -63,6 +69,8 @@ after(async () => { await closeDb(); await testDb.drop(); });
 beforeEach(async (t) => {
   guest = { type: 'qemu', status: 'running' };
   taskResult = 'OK';
+  lostTask = false;
+  configFails = false;
   posts = [];
   session = { userId: ids.owner!, isAdmin: false };
   await testDb.db.delete(vmReboots);
@@ -218,4 +226,67 @@ test('start with host is written once, refused for viewers, and ends with the le
   assert.equal(blocked.status, 409);
   assert.match(blocked.body.error, /lease has expired/);
   assert.equal((await request(app).put(url).send({ enabled: false })).status, 200);
+});
+
+test('a reset needs proof that the guest did not shut down', async (t) => {
+  // Another failure, such as a backup holding the VM, is no reason to cut the power.
+  taskResult = "can't lock file '/var/lock/qemu-server/lock-100.conf' - got timeout";
+  const locked = await schedule({ force: true });
+  await tick();
+  assert.equal((await read(locked)).last_result, 'failed');
+
+  // Losing sight of the task says nothing about the VM; it may well be up again.
+  lostTask = true;
+  const realNow = Date.now;
+  let polls = 0;
+  // Only the 4 seconds between two looks at the task pass at once.
+  const realTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', ((fn: () => void, ms: number, ...rest: any[]) => {
+    if (ms !== 4000) return realTimeout(fn, ms, ...rest);
+    polls += 1;
+    return realTimeout(fn, 0);
+  }) as any);
+  t.mock.method(Date, 'now', () => realNow() + polls * 60_000);
+  const lost = await schedule({ force: true, next_run_at: new Date(realNow() - 60_000) });
+  await tick();
+  assert.equal((await read(lost)).last_result, 'unknown');
+  assert.deepEqual(posts.map((p) => p.path), ['status/reboot', 'status/reboot']);
+});
+
+test('a reboot that worked is never followed by a reset, whatever the database does', async (t) => {
+  const { db } = await import('./db/client.ts');
+  const id = await schedule({ force: true });
+  const update = db.update.bind(db);
+  // The claim runs on its own connection, so this only breaks writing the result.
+  t.mock.method(db, 'update', ((table: any) => { if (table === vmReboots) throw new Error('database gone'); return update(table); }) as any);
+  await tick();
+  assert.deepEqual(posts.map((p) => p.path), ['status/reboot']);
+  assert.equal((await read(id)).last_result, 'running');
+});
+
+test('reboots that have to wait do not hold up the others', async () => {
+  await testDb.db.insert(vmMigrations).values({ vmid: 300, source_node: NODE, target_node: '2~pve2', status: 'running' } as any);
+  await testDb.db.insert(vmReboots).values(Array.from({ length: 60 }, () => ({ node: NODE, vmid: 300, next_run_at: ago(2) })));
+  const id = await schedule({ next_run_at: ago(1) });
+  await tick();
+  assert.equal((await read(id)).last_result, 'ok');
+});
+
+test('switching off start with host is tried again until Proxmox has done it', async () => {
+  guest.onboot = 1;
+  configFails = true;
+  await testDb.db.insert(vmLeases).values({ node: NODE, vmid: 100, lease_days: 1, expires_at: ago(5) });
+  await runLeaseSweep();
+  const lease = async () => (await testDb.db.select().from(vmLeases))[0]!;
+  assert.equal((await lease()).expired, true);
+  assert.equal(guest.onboot, 1);
+  await runLeaseSweep();
+  configFails = false;
+  await runLeaseSweep();
+  assert.equal(guest.onboot, 0);
+
+  // Done once: what an administrator sets afterwards stays.
+  guest.onboot = 1;
+  await runLeaseSweep();
+  assert.equal(guest.onboot, 1);
 });
