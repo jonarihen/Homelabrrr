@@ -8,7 +8,7 @@ Homelabrrr is a self-service portal that puts a guardrail layer between users an
 
 ## Commands
 
-The backend has a full test/lint/type-check surface (~620 tests via `node --test`, `eslint`, and a strict type-check of the db layer), and GitHub Actions (`.github/workflows/ci.yml`) runs CI on every PR — see the README's "Tests and Build Checks". Day-to-day development is still done by running the two processes and exercising the UI.
+The backend has a full test/lint/type-check surface (about 1,800 tests via `node --test`, `eslint`, and a strict type-check of the db layer), and GitHub Actions (`.github/workflows/ci.yml`) runs CI on every PR — see the README's "Tests and Build Checks". Day-to-day development is still done by running the two processes and exercising the UI.
 
 Backend npm scripts: `npm start` (`node src/index.ts`), `npm run dev` (`node --watch src/index.ts`), `npm test` (`node --test`), `npm run lint` (`eslint src`), `npm run typecheck` (strict `tsc --noEmit` of the db layer), `npm run db:generate` (drizzle-kit), `npm run import-sqlite`, `npm run restore-backup`. The backend is **TypeScript run directly** — Node's native type stripping means there is no build step; `.ts` files are executed as-is.
 
@@ -45,7 +45,7 @@ The backend requires `DATABASE_URL`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KE
 - **ESM + TypeScript everywhere** (`"type": "module"`). Node 26 (`engines: >=26.0.0 <27`), run via native type stripping — no build step. Files are `.ts` and import specifiers carry the explicit `.ts` extension (e.g. `import { db } from './db/client.ts'`). Keep to erasable syntax only: no `enum`, `namespace`, or constructor parameter properties.
 - **`src/index.ts`** is the entrypoint: `await initDatabase()` runs first (before any middleware is wired), then it wires Express routes, mounts the session middleware, and hosts the two **raw WebSocket proxies** (`/api/vnc` → Proxmox noVNC websocket, `/api/ssh` → `ssh2` shell). WS upgrades are authenticated by (a) origin check, (b) replaying the session cookie through the session middleware manually, and (c) a **single-use short-lived token** minted by the REST route and stored in an in-memory `Map` (`vncSessions`/`sshSessions`, exported from the route files). Tokens are marked `_consumed` on upgrade to block replay. On startup it also migrates any stored PuTTY `.ppk` SSH keys to OpenSSH format via the `puttygen` binary (installed in the backend Docker image).
 - **`src/db/`** is the database package (it replaces the old `src/db.js`):
-  - **`schema/*.ts`** — Drizzle table definitions, 46 tables split across `auth`/`infra`/`vms`/`network`/`web`/`workflows`/`ops`. Columns are snake_case (property keys match column names, so rows serialize straight into API JSON), booleans are real booleans, timestamps are `timestamptz`, structured data is `jsonb`, and binary is `bytea`. Table export names are camelCase.
+  - **`schema/*.ts`** — Drizzle table definitions, one file per area (`auth`, `infra`, `vms`, `network`, `web`, `workflows`, `ops`, `energy`, `payments`, `powerControl`). Columns are snake_case (property keys match column names, so rows serialize straight into API JSON), booleans are real booleans, timestamps are `timestamptz`, structured data is `jsonb`, and binary is `bytea`. Table export names are camelCase.
   - **`client.ts`** — the shared `pg.Pool` and `drizzle` instance. Import `{ db }` from here everywhere; don't construct pools elsewhere.
   - **`migrate.ts`** — a tiny runner that applies the numbered SQL files in `backend/drizzle/*.sql` in order, inside one advisory-locked transaction, recording each in `schema_migrations`.
   - **`init.ts`** — `initDatabase()`: runs migrations, asserts the secret-encryption key, seeds the built-in roles, adopts legacy plaintext/`v1` secrets, reconciles interrupted operations, and bootstraps the first admin. Called once from `index.ts`.
@@ -71,13 +71,15 @@ Session cookies are httpOnly/sameSite=lax/secure. TOTP 2FA with a `twoFactorEnro
 
 ## Frontend architecture
 
-- **React 18 + Vite 5 + Tailwind 3 + React Router 6.** Plain JS/JSX, no TypeScript.
+- **React 19 + Vite 8 + Tailwind 4 + React Router 7.** Plain JS/JSX, no TypeScript.
 - **`src/api.js`** — the single axios instance (`baseURL: '/api'`, `withCredentials`). A response interceptor redirects to `/login` on 401. Import this everywhere; don't call axios directly.
 - **Two contexts** wrap the app (`App.jsx`): `AuthContext` (current user + `permissions` map + loading) and `ConsoleSessionsContext` (the global multi-session VNC/SSH **console dock** — sessions that minimize/restore/tile/pop-out). Route guards `PrivateRoute`/`AdminRoute`/`AdminIndexRedirect` read from `AuthContext`; the 2FA-enrollment gate forces users to `/account`.
 - **Console access** uses `@novnc/novnc` (VNC over the backend ws proxy) and `@xterm/xterm` (SSH). VNC has a clipboard "Paste" that types the clipboard into the guest as keystrokes (`utils/vncPaste.js`) — no guest agent needed.
 - **Pages** split into user pages (`src/pages/*`) and admin pages (`src/pages/admin/*` under `AdminLayout`). Standalone routes exist for popped-out consoles (`/vnc/:node/:vmid`, `/ssh/:node/:vmid`).
 - **Changelog**: the sidebar changelog panel imports the repo-root `CHANGELOG.md` directly via Vite's `?raw` (`import ... from '../../../CHANGELOG.md?raw'`) and parses it client-side (`utils/changelog.js`). The frontend Dockerfile copies `CHANGELOG.md` into the build context. When you ship a user-visible change, add a dated `## YYYY-MM-DD — Title` entry to `CHANGELOG.md`.
 - **Screenshots in the changelog**: any changelog entry that touches the UI/UX **must include a screenshot** of the changed screen. Capture it from the running app (the Playwright setup in `frontend/screenshots/` runs the UI against a mocked API, or ask the user for one), save it as `docs/screenshots/changelog/YYYY-MM-DD-<slug>.png`, and add it under the entry's bullets as its own line: `![<what it shows>](docs/screenshots/changelog/YYYY-MM-DD-<slug>.png)`. The parser collects these lines into `entry.images`; the panel shows an **Example** button that opens them in a popup (the images are never inlined in the list). The frontend Dockerfile copies that folder into the build context, so a new image needs no Dockerfile change. Backend-only or invisible changes need no screenshot.
+
+- **Screenshots in pull requests** are a separate rule, with a "before" image as well: see [Pull request description](#pull-request-description).
 
 ## Design language
 
@@ -93,3 +95,47 @@ The full contract for converted modules lives in [`backend/docs/postgres-convent
 - Change the schema by editing `src/db/schema`, running `npm run db:generate`, hand-trimming the new numbered SQL file under `backend/drizzle/`, and letting it apply on boot. Never edit an applied migration; add a new numbered file.
 - Return errors through `sanitizeError` on 500 paths; log meaningful admin actions with `logAudit`.
 - Local commands are shown in PowerShell; the DB is PostgreSQL (`$env:DATABASE_URL=...`).
+
+## Project workflow
+
+How a change goes from idea to production. These rules apply to every coding agent; `AGENTS.md` points here.
+
+### Issues
+
+- Work that is not done right away gets a GitHub issue: what happens, where (file or screen), how to check it, and the likely fix if known. A change the owner asks for directly needs no issue.
+- Label it with its kind (`bug`, `enhancement`, `documentation` or `tech-debt`) and the areas it touches (`security`, `ux`, `accessibility`, `reliability`, `ops`). Security issues start with the severity: `[LOW] Cloning only moves net0 to the chosen VLAN`.
+- A problem found along the way that does not belong in the current pull request gets its own issue, mentioned in the pull request.
+
+### Branches and commits
+
+- Branch from an up-to-date `main`. Never push to `main`.
+- Name the branch `<kind>/issue-<number>-<slug>`, or `<kind>/<slug>` without an issue. Kinds: `fix`, `feat`, `refactor`, `ui`, `docs`, `test`, `ci`, `chore`. A branch name assigned by the tool (`claude/...`) is fine too.
+- One topic per pull request.
+- Titles and commit subjects say in plain English what changes, without a `feat:` or `fix:` prefix: "Let VM owners remove a data disk".
+
+### Before opening a pull request
+
+- Run the checks for every package you touched (README, "Tests and Build Checks"). For the frontend that includes `npm run e2e`.
+- A bug fix comes with a test that fails without it. New behaviour comes with tests.
+- Update what the change makes outdated, in the same pull request: `CHANGELOG.md` for anything a user can notice, `README.md` for features, setup and required privileges, `.env.example` and the README table for environment variables, and this file for commands, architecture and rules.
+
+### Pull request description
+
+`.github/pull_request_template.md` has the layout. Remove sections that do not apply; do not leave them empty.
+
+- **Issues first.** `Fixes #12` closes the issue on merge and needs the keyword for each one: `Fixes #12, fixes #13`. Use `Part of #12` when work remains.
+- **What and why**, including behaviour that changes for existing users.
+- **Before and after screenshots for every change to the UI.** Same screen, same data, same window size, side by side in a table. Something new only has an "after".
+  - Use the mocked API with demo data. This repository is public: no real host names, addresses or user names.
+  - "Before" is the UI without your change. Capture it from `main` before you start, or check out the commit your branch started from.
+  - "After" is normally the changelog screenshot. Save "before" as `docs/screenshots/pull-requests/YYYY-MM-DD-<slug>-before.png`, not in the `changelog` folder, because everything there is bundled into the app.
+  - Link images by commit: `https://raw.githubusercontent.com/jonarihen/Homelabrrr/<commit sha>/docs/screenshots/...`. Relative paths do not load in a description, and branch links break when the branch is deleted. Open the pull request afterwards and check that every image loads.
+- **Before deploying:** whatever the owner has to do first, such as a new environment variable, a Proxmox privilege, a migration that takes long, or reinstalling the deploy script.
+- **Testing:** what ran and the result, and what was not tested. That is usually a live Proxmox, FortiGate or Caddy host, so say it.
+
+### Merging and deploying
+
+- **Merging deploys to production.** `.github/workflows/deploy.yml` pulls `main` and rebuilds the containers as soon as a pull request is merged. Nobody has to run `git pull` or `docker compose` on the server. A backend restart drops open SSH and VNC sessions.
+- The owner merges. An agent does not merge or approve unless the owner asks for that pull request.
+- Merge only when CI is green and "Before deploying" is done. `main` has no branch protection, so GitHub does not stop a red merge.
+- The work is finished when the "Deploy to production" run has succeeded and the issues are closed. Report a failed deploy right away.
