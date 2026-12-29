@@ -2,13 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import useSupportStatus from '../hooks/useSupportStatus.js';
-import { makeCan, visibleSections } from '../utils/navSections.js';
+import { makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
 import ChangelogPanel from './ChangelogPanel.jsx';
 import { activateModal } from '../utils/modalFocus.js';
 
-const navItem = 'group flex items-center gap-2.5 pl-3 pr-3 py-2 border-l-2 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
+const navItem = 'group flex items-center gap-2.5 pr-3 border-l-2 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
+const ICONS = {
+  home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  chip: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z',
+  plus: 'M12 4.5v15m7.5-7.5h-15',
+  globe: 'M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418',
+  key: 'M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z',
+  bolt: 'M13.5 2.25L4.5 13.5h6l-1.5 8.25 10.5-12h-6l0-7.5z',
+  heart: 'M12 21s-8.25-4.5-8.25-10.125a4.5 4.5 0 018.25-2.4 4.5 4.5 0 018.25 2.4C20.25 16.5 12 21 12 21z',
+  user: 'M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z',
+};
 const activeNav = 'border-l-orange-600 bg-gray-800 text-gray-100';
 const inactiveNav = 'border-l-transparent';
+
+// One admin section is open at a time. Remembered because the shell remounts
+// on every page outside /admin.
+const OPEN_SECTION_KEY = 'homelabrrr.nav.openSection';
+function readOpenSection() {
+  try { return localStorage.getItem(OPEN_SECTION_KEY); } catch { return null; }
+}
+function storeOpenSection(id) {
+  try {
+    if (id) localStorage.setItem(OPEN_SECTION_KEY, id);
+    else localStorage.removeItem(OPEN_SECTION_KEY);
+  } catch { /* storage blocked: the menu still works, it just isn't remembered */ }
+}
 
 export default function Layout({ children }) {
   const { user, logout } = useAuth();
@@ -22,6 +45,21 @@ export default function Layout({ children }) {
   const drawerRef = useRef(null);
   const navRef = useRef(null);
   const menuButtonRef = useRef(null);
+  const [openSection, setOpenSection] = useState(() => sectionIdForPath(pathname) ?? readOpenSection());
+
+  // The section holding the current page opens itself, however it was reached.
+  useEffect(() => {
+    const id = sectionIdForPath(pathname);
+    if (!id) return;
+    setOpenSection(id);
+    storeOpenSection(id);
+  }, [pathname]);
+
+  const toggleSection = (id) => {
+    const next = openSection === id ? null : id;
+    setOpenSection(next);
+    storeOpenSection(next);
+  };
 
   // Any navigation — including Back/forward onto the path the drawer was
   // opened on — closes the drawer and forgets the stored path.
@@ -41,6 +79,18 @@ export default function Layout({ children }) {
     const release = activateModal({ dialog: drawerRef.current, content: navRef.current, trigger: menuButtonRef.current, onClose: close });
     return () => { desktop.removeEventListener('change', close); release(); };
   }, [drawerOpen]);
+
+  const sections = visibleSections(makeCan(user));
+  const mainLinks = [
+    { to: '/welcome', label: 'Overview', icon: ICONS.home },
+    { to: '/dashboard', label: 'My VMs', icon: ICONS.chip },
+    (user?.isAdmin || user?.canProvision || user?.canCreateVms) && { to: '/provision', label: 'New VM', icon: ICONS.plus },
+    { to: '/websites', label: 'Websites', icon: ICONS.globe },
+    { to: '/ssh-keys', label: 'SSH Keys', icon: ICONS.key },
+    { to: '/energy', label: 'Energy & Budget', icon: ICONS.bolt },
+    supportVisible && { to: '/support', label: 'Support the Lab', icon: ICONS.heart },
+    { to: '/account', label: 'Account', icon: ICONS.user },
+  ].filter(Boolean);
 
   const handleLogout = async () => {
     await logout();
@@ -99,74 +149,47 @@ export default function Layout({ children }) {
           </div>
         </div>
 
-        <nav ref={navRef} onClick={() => setDrawerPath(null)} className="flex-1 py-3 space-y-0.5 overflow-y-auto">
-          <NavLink to="/welcome" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /> Overview
-          </NavLink>
-          <NavLink to="/dashboard" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z" /> My VMs
-          </NavLink>
-          <NavLink to="/energy" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M13.5 2.25L4.5 13.5h6l-1.5 8.25 10.5-12h-6l0-7.5z" /> Energy & Budget
-          </NavLink>
-          {(user?.isAdmin || user?.canProvision || user?.canCreateVms) && (
-            <NavLink to="/provision" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-              <Icon d="M12 4.5v15m7.5-7.5h-15" /> New VM
-            </NavLink>
-          )}
-          <NavLink to="/websites" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" /> Websites
-          </NavLink>
-          <NavLink to="/ssh-keys" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" /> SSH Keys
-          </NavLink>
-          {supportVisible && (
-            <NavLink to="/support" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-              <Icon d="M12 21s-8.25-4.5-8.25-10.125a4.5 4.5 0 018.25-2.4 4.5 4.5 0 018.25 2.4C20.25 16.5 12 21 12 21z" /> Support the Lab
-            </NavLink>
-          )}
-          <NavLink to="/account" className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-            <Icon d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" /> Account
-          </NavLink>
+        <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 py-3 space-y-0.5 overflow-y-auto">
+          {mainLinks.map((link) => <NavItem key={link.to} link={link} />)}
 
           {/* Admin sections are derived from utils/navSections.js: a section is
               rendered exactly when it still holds a link this user may follow,
               so a section gate can no longer drift away from its links and
               swallow a page the user was granted. */}
-          {visibleSections(makeCan(user)).map((section) => (
-            <NavSection key={section.label} label={section.label}>
-              {section.links.map((link) => (
-                <NavLink key={link.to} to={link.to} className={({ isActive }) => `${navItem} ${isActive ? activeNav : inactiveNav}`}>
-                  <Icon d={link.icon} /> {link.label}
-                </NavLink>
-              ))}
-            </NavSection>
-          ))}
+          {sections.length > 0 && (
+            <p className="px-3 pt-4 pb-1.5 font-mono text-[11px] text-gray-500 uppercase tracking-[0.18em]">Admin</p>
+          )}
+          {sections.map((section) => (section.links.length === 1
+            // Nothing to fold away: a delegated user's only page stays one click away.
+            ? <NavItem key={section.id} link={section.links[0]} />
+            : (
+              <NavSection
+                key={section.id}
+                section={section}
+                open={openSection === section.id}
+                current={sectionIdForPath(pathname) === section.id}
+                onToggle={() => toggleSection(section.id)}
+              />
+            )))}
         </nav>
 
-        <div className="p-3 border-t border-gray-800">
+        <div className="py-2 border-t border-gray-800">
           <a
             href="https://discord.gg/KMj63SbyfH"
             target="_blank"
             rel="noreferrer"
             title="Join the Discord for status updates — get notified about maintenance windows and breakdowns"
-            className="group mb-3 block w-full border border-gray-800 bg-gray-900/85 px-3 py-2 text-left transition-colors hover:border-orange-600/60 hover:bg-gray-800"
+            className={`${navItem} pl-3 py-1.5 ${inactiveNav}`}
           >
-            <span className="flex items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-300 group-hover:text-gray-100 transition-colors">
-              <span className="inline-flex items-center gap-2">
-                <DiscordIcon />
-                Discord / Status
-              </span>
-              <span className="text-gray-600 group-hover:text-orange-500 transition-colors">↗</span>
-            </span>
-            <span className="mt-1 block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500">
-              Maintenance + outage alerts
-            </span>
+            <DiscordIcon />
+            <span className="flex-1">Discord / Status</span>
+            <span aria-hidden="true" className="text-gray-600 group-hover:text-orange-500 transition-colors">↗</span>
           </a>
-          <ChangelogPanel />
+          <ChangelogPanel className={`${navItem} w-full pl-3 py-1.5 text-left ${inactiveNav}`} />
           <button
+            type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-2 border-l-2 border-transparent font-mono text-[11px] uppercase tracking-[0.08em] text-gray-500 hover:text-red-400 hover:border-l-red-500 hover:bg-red-500/5 transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 border-l-2 border-transparent font-mono text-[11px] uppercase tracking-[0.08em] text-gray-500 hover:text-red-400 hover:border-l-red-500 hover:bg-red-500/5 transition-colors"
           >
             <Icon d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
             Logout
@@ -182,11 +205,37 @@ export default function Layout({ children }) {
   );
 }
 
-function NavSection({ label, children }) {
+function NavItem({ link, nested = false }) {
   return (
-    <div className="pt-5">
-      <p className="px-3 pb-1.5 font-mono text-[11px] text-gray-400 uppercase tracking-[0.18em]">{label}</p>
-      <div className="space-y-0.5">{children}</div>
+    <NavLink to={link.to} className={({ isActive }) => `${navItem} ${nested ? 'pl-7 py-1.5' : 'pl-3 py-2'} ${isActive ? activeNav : inactiveNav}`}>
+      <Icon d={link.icon} /> {link.label}
+    </NavLink>
+  );
+}
+
+function NavSection({ section, open, current, onToggle }) {
+  const ref = useRef(null);
+  const listId = `nav-${section.id}`;
+  // Opening a section near the bottom would otherwise unfold it out of view.
+  useEffect(() => {
+    if (open) ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
+  return (
+    <div ref={ref}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={listId}
+        className={`${navItem} w-full pl-3 py-2 text-left ${current && !open ? activeNav : inactiveNav}`}
+      >
+        <Icon d={section.icon} />
+        <span className="flex-1">{section.label}</span>
+        <svg aria-hidden="true" className={`w-3.5 h-3.5 shrink-0 text-gray-500 motion-safe:transition-transform ${open ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
+      {open && <div id={listId} role="group" aria-label={section.label} className="pb-1.5">{section.links.map((link) => <NavItem key={link.to} link={link} nested />)}</div>}
     </div>
   );
 }

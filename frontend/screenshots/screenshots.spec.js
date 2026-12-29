@@ -24,13 +24,43 @@ const vms = [
   vm(108, 'game-server', 'pve2', 'stopped', 0, 0, 8),
 ];
 
-const rrd = Array.from({ length: 60 }, (_, i) => ({
-  time: 1700000000 + i * 60,
-  cpu: 0.15 + 0.1 * Math.sin(i / 5) + (i % 7) * 0.01,
-  mem: (1.4 + 0.2 * Math.sin(i / 9)) * GB, maxmem: 4 * GB,
-  netin: 40000 + 25000 * Math.abs(Math.sin(i / 4)), netout: 20000 + 15000 * Math.abs(Math.cos(i / 6)),
-  diskread: 8000 + 4000 * Math.abs(Math.sin(i / 3)), diskwrite: 30000 + 20000 * Math.abs(Math.cos(i / 5)),
-}));
+// Repeatable noise, so a regenerated screenshot only changes with the UI.
+const noise = (i, seed) => { const v = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453; return v - Math.floor(v); };
+const RRD_STEP = { hour: 60, day: 1800, week: 10800, month: 43200, year: 604800 };
+function rrd(timeframe) {
+  const step = RRD_STEP[timeframe] || 60;
+  const end = Math.floor(Date.now() / 1000 / step) * step;
+  return Array.from({ length: 60 }, (_, i) => {
+    const burst = i > 38 && i < 46 ? 1 : 0;
+    return {
+      time: end - (59 - i) * step,
+      cpu: 0.07 + 0.05 * noise(i, 1) + 0.42 * burst * (0.7 + 0.3 * noise(i, 2)), maxcpu: 4,
+      mem: (1.35 + 0.15 * Math.sin(i / 9) + 0.5 * burst) * GB, maxmem: 4 * GB,
+      netin: 30e3 + 40e3 * noise(i, 3) + 900e3 * burst * noise(i, 4), netout: 18e3 + 25e3 * noise(i, 5) + 350e3 * burst * noise(i, 6),
+      diskread: 4e3 + 9e3 * noise(i, 7) + 2.4e6 * burst * noise(i, 8), diskwrite: 40e3 + 60e3 * noise(i, 9) + 1.3e6 * burst * noise(i, 10),
+    };
+  });
+}
+
+const guestAgent = {
+  state: 'running', canConfigure: true, restartRequired: false,
+  settings: { enabled: true, freezeFs: true, fstrim: false, type: 'virtio' },
+  guest: {
+    agentVersion: '9.2.0', hostname: 'web-01', users: ['operator'],
+    os: { name: 'Ubuntu 26.04 LTS', kernel: '7.0.0-12-generic', arch: 'x86_64' },
+    timezone: { zone: 'CET', offsetSeconds: 3600 },
+    filesystems: [
+      { mountpoint: '/', device: 'sda1', type: 'ext4', usedBytes: 11.8 * GB, totalBytes: 30.9 * GB },
+      { mountpoint: '/boot/efi', device: 'sda15', type: 'vfat', usedBytes: 0.006 * GB, totalBytes: 0.1 * GB },
+      { mountpoint: '/srv', device: 'sdb1', type: 'xfs', usedBytes: 81 * GB, totalBytes: 100 * GB },
+    ],
+    interfaces: [
+      { name: 'eth0', mac: 'bc:24:11:00:00:01', addresses: [{ ip: '10.10.0.21', prefix: 24 }, { ip: '2001:db8:10::21', prefix: 64 }] },
+      { name: 'docker0', mac: '02:42:8e:11:20:01', addresses: [{ ip: '172.17.0.1', prefix: 16 }] },
+      { name: 'br-5f1c', mac: '02:42:19:7a:33:02', addresses: [{ ip: '172.18.0.1', prefix: 16 }] },
+    ],
+  },
+};
 
 const fw = { id: 1, name: 'edge-fw', host: '192.0.2.1', external_ip: '203.0.113.10', root_wan_zone: 'underlay' };
 const vlans = [
@@ -59,7 +89,9 @@ function respond(url, method) {
   if (p === '/auth/me') return admin;
   if (p === '/vms') return vms;
   if (/^\/vms\/[^/]+\/\d+\/status$/.test(p)) return { ...vms[0], uptime: 1234567, cpus: 4, netin: 9e9, netout: 3e9, diskread: 2e10, diskwrite: 5e10 };
-  if (p.endsWith('/rrddata')) return rrd;
+  if (p.endsWith('/rrddata')) return rrd(url.searchParams.get('timeframe'));
+  if (p.endsWith('/guest-agent')) return guestAgent;
+  if (p.endsWith('/detected-ips')) return { candidates: [{ ip: '10.10.0.21', source: 'guest_agent' }] };
   if (p.endsWith('/config')) return { scsi0: 'local-lvm:vm-101-disk-0,size=32G', net0: 'virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=10' };
   if (p.endsWith('/schedule')) return { schedule: null };
   if (p === '/admin/firewalls') return [fw];

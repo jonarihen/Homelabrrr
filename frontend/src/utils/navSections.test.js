@@ -8,7 +8,7 @@
 // Run with:  node --test src/utils/navSections.test.js   (from frontend/)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADMIN_ONLY, NAV_SECTIONS, adminRoutePermissions, makeCan, visibleSections } from './navSections.js';
+import { ADMIN_ONLY, NAV_SECTIONS, adminRoutePermissions, makeCan, sectionIdForPath, visibleSections } from './navSections.js';
 
 // Every granular permission the sidebar knows about, straight from the model.
 const ALL_PERMS = [...new Set(
@@ -35,9 +35,10 @@ test('a user with no permissions at all sees no admin sections', () => {
 test('an admin sees every section and every link, admin-only children included', () => {
   const sections = visibleSections(canFrom(user({}, true)));
   assert.deepEqual(shape(sections), [
-    ['Infrastructure', ['PVE Hosts', 'Energy Data', 'Support payments', 'Operations', 'Firewalls', 'Workflows', 'Templates', 'VM Leases']],
-    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Websites', 'Assignments']],
-    ['Access', ['Users', 'Roles', 'Notifications', 'Audit Log']],
+    ['VMs & Hosts', ['PVE Hosts', 'Templates', 'Assignments', 'VM Leases', 'Operations']],
+    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Firewalls', 'Workflows', 'All Websites']],
+    ['Access', ['Users', 'Roles', 'Audit Log']],
+    ['Portal', ['Notifications', 'Energy Data', 'Support payments']],
   ]);
 });
 
@@ -53,8 +54,8 @@ test('admin-only links stay hidden from every granular grant', () => {
   assert.equal(labels.includes('Support payments'), false);
   // ...but everything else is there, in order.
   assert.deepEqual(shape(sections), [
-    ['Infrastructure', ['PVE Hosts', 'Operations', 'Firewalls', 'Workflows', 'Templates']],
-    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Websites', 'Assignments']],
+    ['VMs & Hosts', ['PVE Hosts', 'Templates', 'Assignments', 'Operations']],
+    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Firewalls', 'Workflows', 'All Websites']],
     ['Access', ['Users', 'Roles', 'Audit Log']],
   ]);
 });
@@ -87,6 +88,23 @@ test('every link declares at least one permission — no unreachable entries', (
       assert.ok(link.to && link.label && link.icon, `${link.label} is missing to/label/icon`);
     }
   }
+});
+
+test('sections have unique ids, and every page belongs to exactly one', () => {
+  const ids = NAV_SECTIONS.map((section) => section.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(NAV_SECTIONS.every((section) => section.id && section.icon));
+  const paths = NAV_SECTIONS.flatMap((section) => section.links.map((link) => link.to));
+  assert.equal(new Set(paths).size, paths.length);
+});
+
+test('the open section follows the page; pinned pages belong to none', () => {
+  assert.equal(sectionIdForPath('/admin/vlans'), 'network');
+  assert.equal(sectionIdForPath('/admin/hosts/7'), 'compute');
+  assert.equal(sectionIdForPath('/admin/users'), 'access');
+  assert.equal(sectionIdForPath('/dashboard'), null);
+  assert.equal(sectionIdForPath('/websites'), null);
+  assert.equal(sectionIdForPath('/admin/usersx'), null);
 });
 
 test('visibleSections does not mutate the shared model', () => {
@@ -137,63 +155,33 @@ test('a section appears exactly when at least one of its links is visible', () =
   }
 });
 
-// The pre-fix sidebar, reproduced verbatim, so the refactor can be diffed
-// against it instead of trusted. Section gates were hand-maintained; the link
-// gates below are the ones that actually shipped.
-function legacySidebar({ isAdmin = false, permissions = {} }) {
+// The original hand-gated sidebar, as the links it granted (its sections have
+// since been regrouped), so the model can be diffed against it instead of trusted.
+function legacyLinks({ isAdmin = false, permissions = {} }) {
   const can = (perm) => !!(isAdmin || permissions[perm]);
-  const out = [];
-  const showInfra = can('canManageHosts') || can('canManageFirewalls') || can('canManageTemplates');
-  const showNet = can('canManageVlans') || can('canManagePolicies') || can('canManageAssignments') || can('canManageWebsites');
-  const showAccess = can('canManageUsers') || can('canViewAuditLog') || isAdmin;
-  if (showInfra) {
-    const links = [];
-    if (can('canManageHosts')) links.push('PVE Hosts');
-    if (can('canManageFirewalls')) links.push('Firewalls');
-    if (can('canManageFirewalls')) links.push('Workflows');
-    if (can('canManageTemplates')) links.push('Templates');
-    if (isAdmin) links.push('VM Leases');
-    out.push(['Infrastructure', links]);
-  }
-  if (showNet) {
-    const links = [];
-    if (can('canManageVlans')) links.push('VLANs');
-    if (can('canManagePolicies')) links.push('Policies');
-    if (can('canManageFirewalls') || can('canManagePortForwards')) links.push('Port Forwarding');
-    if (can('canManageWebsites')) links.push('Websites');
-    if (can('canManageAssignments')) links.push('Assignments');
-    out.push(['Networking', links]);
-  }
-  if (showAccess) {
-    const links = [];
-    if (can('canManageUsers')) links.push('Users');
-    if (can('canManageUsers')) links.push('Roles');
-    if (isAdmin) links.push('Notifications');
-    if (can('canViewAuditLog')) links.push('Audit Log');
-    out.push(['Access', links]);
-  }
-  return out;
+  return [
+    can('canManageHosts') && 'PVE Hosts',
+    can('canManageFirewalls') && 'Firewalls',
+    can('canManageFirewalls') && 'Workflows',
+    can('canManageTemplates') && 'Templates',
+    isAdmin && 'VM Leases',
+    can('canManageVlans') && 'VLANs',
+    can('canManagePolicies') && 'Policies',
+    // The section gate used to hide this link from users holding nothing else.
+    (can('canManageFirewalls') || can('canManagePortForwards')) && 'Port Forwarding',
+    can('canManageWebsites') && 'All Websites',
+    can('canManageAssignments') && 'Assignments',
+    can('canManageUsers') && 'Users',
+    can('canManageUsers') && 'Roles',
+    isAdmin && 'Notifications',
+    can('canViewAuditLog') && 'Audit Log',
+  ].filter(Boolean);
 }
 
-test('behavior is unchanged except where the old section gate swallowed Port Forwarding', () => {
-  let fixed = 0;
+test('regrouping changed where links live, never who sees them', () => {
+  const added = new Set(['Operations', 'Energy Data', 'Support payments']);
   for (const u of [...everyGrantCombination().map((p) => user(p)), user({}, true)]) {
-    const legacy = legacySidebar(u);
-    const next = shape(visibleSections(makeCan(u)))
-      .map(([section, links]) => [section, links.filter((label) => label !== 'Operations' && label !== 'Energy Data' && label !== 'Support payments')])
-      .filter(([, links]) => links.length > 0);
-    const p = u.permissions;
-    const legacyHidNetworking = !(p.canManageVlans || p.canManagePolicies || p.canManageAssignments || p.canManageWebsites) && !u.isAdmin;
-    const mayForward = !!(p.canManageFirewalls || p.canManagePortForwards);
-    if (legacyHidNetworking && mayForward) {
-      // The bug: the link was permitted but its section was gated off.
-      fixed++;
-      assert.deepEqual(next, [...legacy, ['Networking', ['Port Forwarding']]].sort(
-        (a, b) => ['Infrastructure', 'Networking', 'Access'].indexOf(a[0]) - ['Infrastructure', 'Networking', 'Access'].indexOf(b[0]),
-      ));
-    } else {
-      assert.deepEqual(next, legacy, `changed for ${JSON.stringify(u)}`);
-    }
+    const labels = visibleSections(makeCan(u)).flatMap((section) => section.links.map((link) => link.label));
+    assert.deepEqual(labels.filter((label) => !added.has(label)).sort(), legacyLinks(u).sort(), `changed for ${JSON.stringify(u)}`);
   }
-  assert.ok(fixed > 0, 'expected the port-forward regression to be reproducible');
 });

@@ -448,7 +448,7 @@ export class CaddyClient {
         `The only Caddy http server available ("${choice.name}"`
         + `${choice.listen.length ? `, listening on ${choice.listen.join(', ')}` : ''}) does not listen on :443, `
         + 'so an HTTPS site published there would never serve. Add a :443 listener to Caddy, '
-        + 'or set the correct server key on the Caddy server record in Admin → Websites.',
+        + 'or set the correct server key on the Caddy server record in Admin → All Websites.',
       );
       err.code = 'caddy_no_https_server';
       throw err;
