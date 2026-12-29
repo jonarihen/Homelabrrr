@@ -13,6 +13,7 @@ const CATEGORY_LABELS = {
   notice: 'Notices',
   security: 'Security',
   lease: 'Leases',
+  alarm: 'VM alarms',
 };
 
 export default function NotificationsPage() {

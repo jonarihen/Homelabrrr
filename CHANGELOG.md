@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-30 — Alarms for your VMs
+
+- Set alarms on a VM's new **Alarms** tab: a disk that fills up, high memory, a busy processor, or the VM being stopped, started or rebooted. You choose the limits, per VM.
+- Alarms come by mail, to you alone, or to Discord. Discord is a shared channel that everyone on the server can read, and the portal says so before you choose it.
+- You also hear when a level is back to normal, and when a planned reboot failed or was skipped.
+- Each alarm shows its current value, and has a button to send a test.
+- Disk alarms need the QEMU guest agent. If it does not answer, the alarm says it is not watching.
+- Administrators: to allow Discord, choose "VM alarms that users send to Discord" for a channel under **Notifications**.
+
+![Alarms tab with a disk alarm going off](docs/screenshots/changelog/2026-12-30-vm-alarms.png)
+![New alarm with the notice about the shared Discord channel](docs/screenshots/changelog/2026-12-30-vm-alarm-new.png)
+
 ## 2026-12-30 — Notifications by mail
 
 - Get notifications by mail: add your address under **Account** → **Notifications** and confirm it with the code you receive.
