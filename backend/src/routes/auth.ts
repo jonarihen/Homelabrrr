@@ -259,6 +259,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       // attempts short-circuit at the guard above, so this fires a single time).
       notify('security.lockout', {
         domain: shownName,
+        accountUserId: user?.id,
         status: 'locked out',
         detail: `Account locked after ${LOCKOUT_MAX} failed logins from ${clientIp || 'unknown address'}`,
         url: portalLink('/admin/audit-log'),

@@ -1,12 +1,17 @@
+import { createHash, randomInt } from 'node:crypto';
 import { Router } from 'express';
-import { eq } from 'drizzle-orm';
+import { rateLimit } from 'express-rate-limit';
+import { and, eq, gt, isNotNull, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { users, notificationWebhooks } from '../db/schema/index.ts';
-import { requireAuth, requireAdmin } from '../middleware/auth.ts';
+import { userEmails, users, notificationWebhooks } from '../db/schema/index.ts';
+import { requireAuth, requireAdmin, requireInteractiveSession } from '../middleware/auth.ts';
 import { sanitizeError } from '../utils/sanitize.ts';
 import { logAudit } from '../utils/audit.ts';
 import { encryptSecret, decryptSecret } from '../utils/secrets.ts';
 import { EVENT_TYPES, sendTestWebhook } from '../utils/notify.ts';
+import { httpError, sendError } from '../utils/httpError.ts';
+import { getMailConfig, isEmailAddress, mailEnabled, outboxStatus, render, saveMailConfig, sendNow } from '../utils/mail.ts';
+import { MAIL_TOPICS, normalizeTopics } from '../utils/mailTopics.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -75,16 +80,143 @@ router.get('/event-types', (req, res) => {
 
 // ─── Per-user notification preferences ───────────────────────────────────────
 
+async function preferences(userId: number) {
+  const [user] = await db.select({ notify_opt_out: users.notify_opt_out }).from(users).where(eq(users.id, userId)).limit(1);
+  const [mail] = await db.select().from(userEmails).where(eq(userEmails.user_id, userId)).limit(1);
+  return {
+    optOut: !!user?.notify_opt_out,
+    mail: {
+      available: await mailEnabled(),
+      address: mail?.address || null,
+      pending: mail?.pending_address && mail.code_expires_at && mail.code_expires_at.getTime() > Date.now() ? mail.pending_address : null,
+      topics: normalizeTopics(mail?.topics),
+    },
+    topics: MAIL_TOPICS.map(({ key, label, about }) => ({ key, label, about })),
+  };
+}
+
 router.get('/preferences', async (req, res) => {
-  const [row] = await db.select({ notify_opt_out: users.notify_opt_out }).from(users)
-    .where(eq(users.id, req.session.userId)).limit(1);
-  res.json({ optOut: !!row?.notify_opt_out });
+  res.json(await preferences(req.session.userId));
 });
 
 router.put('/preferences', async (req, res) => {
-  const optOut = !!req.body.optOut;
-  await db.update(users).set({ notify_opt_out: optOut }).where(eq(users.id, req.session.userId));
-  res.json({ optOut });
+  const { userId } = req.session;
+  const { optOut, topics } = req.body || {};
+  if (optOut !== undefined) await db.update(users).set({ notify_opt_out: !!optOut }).where(eq(users.id, userId));
+  if (topics && typeof topics === 'object') {
+    // Only known topics with a real yes or no; the others keep their value.
+    const changes = Object.fromEntries(MAIL_TOPICS.filter(({ key }) => typeof topics[key] === 'boolean').map(({ key }) => [key, topics[key]]));
+    await db.insert(userEmails).values({ user_id: userId, topics: changes })
+      .onConflictDoUpdate({ target: userEmails.user_id, set: { topics: sql`${userEmails.topics} || ${JSON.stringify(changes)}::jsonb` } });
+  }
+  res.json(await preferences(userId));
+});
+
+// ─── The user's own mail address ─────────────────────────────────────────────
+// Nothing is sent to an address before its owner typed the code from it, so
+// nobody can point the portal's mail at somebody else.
+
+const CODE_MINUTES = 30;
+const CODE_ATTEMPTS = 5;
+const hashCode = (userId: number, code: string) => createHash('sha256').update(`${userId}:${code}`).digest('hex');
+const perUser = (max: number, minutes: number, error: string) => rateLimit({
+  windowMs: minutes * 60_000, max, standardHeaders: true, legacyHeaders: false, message: { error },
+  keyGenerator: (req: any) => `user:${req.session.userId}`,
+});
+const codeLimiter = perUser(5, 60, 'Too many codes requested. Try again in an hour.');
+const testLimiter = perUser(10, 10, 'Too many test mails. Try again in a few minutes.');
+
+router.post('/mail/address', requireInteractiveSession, codeLimiter, async (req, res) => {
+  const { userId } = req.session;
+  const address = typeof req.body?.address === 'string' ? req.body.address.trim() : '';
+  try {
+    if (!isEmailAddress(address)) throw httpError(400, 'Enter a valid mail address');
+    const config = await getMailConfig();
+    if (!config.enabled) throw httpError(409, 'Mail is not set up on this portal');
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const pending = { pending_address: address, code_hash: hashCode(userId, code), code_expires_at: new Date(Date.now() + CODE_MINUTES * 60_000), code_attempts: 0 };
+    await db.insert(userEmails).values({ user_id: userId, ...pending }).onConflictDoUpdate({ target: userEmails.user_id, set: pending });
+    try {
+      await sendNow(config, address, render({
+        title: `${code} is your code`,
+        body: `Enter this code in the portal to confirm this address: ${code}\n\nIt works for ${CODE_MINUTES} minutes. If you did not ask for it, ignore this mail; you will not get any more.`,
+        reason: 'Somebody entered this address in their account.',
+        settings: false,
+      }));
+    } catch (err) {
+      console.warn(`[mail] confirmation failed: ${err.message}`);
+      throw httpError(502, 'The mail could not be sent. Check the address, or tell an administrator.');
+    }
+    await logAudit(req, 'user_mail_code_sent', String(userId), '');
+    res.json(await preferences(userId));
+  } catch (err) { sendError(res, err); }
+});
+
+router.post('/mail/address/confirm', requireInteractiveSession, async (req, res) => {
+  const { userId } = req.session;
+  const code = String(req.body?.code || '').replace(/\s/g, '');
+  try {
+    // Count the attempt first, so parallel guesses cannot share one.
+    const [row] = await db.update(userEmails).set({ code_attempts: sql`${userEmails.code_attempts} + 1` })
+      .where(and(eq(userEmails.user_id, userId), isNotNull(userEmails.code_hash), gt(userEmails.code_expires_at, new Date()), lt(userEmails.code_attempts, CODE_ATTEMPTS))).returning();
+    if (!row) throw httpError(400, 'The code has expired. Ask for a new one.');
+    if (hashCode(userId, code) !== row.code_hash) {
+      throw httpError(400, row.code_attempts >= CODE_ATTEMPTS ? 'Wrong code. Ask for a new one.' : 'Wrong code. Try again.');
+    }
+    await db.update(userEmails)
+      .set({ address: row.pending_address, verified_at: new Date(), pending_address: null, code_hash: null, code_expires_at: null, code_attempts: 0 })
+      .where(and(eq(userEmails.user_id, userId), eq(userEmails.code_hash, row.code_hash)));
+    await logAudit(req, 'user_mail_confirmed', String(userId), '');
+    res.json(await preferences(userId));
+  } catch (err) { sendError(res, err); }
+});
+
+// Removes the address, or only the one waiting for its code (?pending=1).
+router.delete('/mail/address', requireInteractiveSession, async (req, res) => {
+  const { userId } = req.session;
+  const unconfirmed = { pending_address: null, code_hash: null, code_expires_at: null, code_attempts: 0 };
+  await db.update(userEmails).set(req.query.pending === '1' ? unconfirmed : { ...unconfirmed, address: null, verified_at: null })
+    .where(eq(userEmails.user_id, userId));
+  await logAudit(req, 'user_mail_removed', String(userId), '');
+  res.json(await preferences(userId));
+});
+
+// ─── Mail server (admin only) ────────────────────────────────────────────────
+
+async function serializeMailConfig() {
+  const config = await getMailConfig();
+  return {
+    enabled: config.enabled, host: config.host, port: config.port, security: config.security, username: config.username,
+    hasPassword: !!config.password, fromAddress: config.from_address, fromName: config.from_name, outbox: await outboxStatus(),
+  };
+}
+
+router.get('/mail', requireAdmin, async (req, res) => {
+  res.json(await serializeMailConfig());
+});
+
+router.put('/mail', requireAdmin, requireInteractiveSession, async (req, res) => {
+  try {
+    const saved = await saveMailConfig(req.body || {});
+    await logAudit(req, 'mail_config_update', saved.host, `${saved.enabled ? 'on' : 'off'} port=${saved.port} ${saved.security} from=${saved.from_address}`);
+    res.json(await serializeMailConfig());
+  } catch (err) { sendError(res, err); }
+});
+
+router.post('/mail/test', requireAdmin, requireInteractiveSession, testLimiter, async (req, res) => {
+  const to = typeof req.body?.to === 'string' ? req.body.to.trim() : '';
+  try {
+    if (!isEmailAddress(to)) throw httpError(400, 'Enter a valid mail address');
+    const config = await getMailConfig();
+    if (!config.host) throw httpError(400, 'Save the mail server first');
+    await sendNow(config, to, render({ title: 'Test mail', body: 'Mail from the portal works.', reason: 'An administrator sent this test.', settings: false }));
+    await logAudit(req, 'mail_test', config.host, '');
+    res.json({ ok: true });
+  } catch (err) {
+    // The server's own answer is what helps to fix the settings.
+    if (err.statusCode) sendError(res, err);
+    else res.status(502).json({ error: sanitizeError(err.message) });
+  }
 });
 
 // ─── Webhook management (admin only) ─────────────────────────────────────────

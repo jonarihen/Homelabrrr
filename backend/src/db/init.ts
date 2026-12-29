@@ -7,7 +7,7 @@ import { setSetting, getSetting } from './settings.ts';
 import { importDatabase } from '../scripts/importSqlite.ts';
 import {
   users, roles, rolePermissions, sshKeys, pveHosts, firewalls,
-  notificationWebhooks, caddyServers, provisionedVms, vmMigrations, isos,
+  mailConfig, notificationWebhooks, caddyServers, provisionedVms, vmMigrations, isos,
   hardwareConnections, eloverblikConnections, paypalConfigs, kofiConfig,
 } from './schema/index.ts';
 import {
@@ -33,6 +33,7 @@ const ENCRYPTED_COLUMNS = [
   { label: 'users.totp_secret', table: users, id: users.id, column: users.totp_secret, key: 'totp_secret' as const },
   { label: 'firewalls.api_key', table: firewalls, id: firewalls.id, column: firewalls.api_key, key: 'api_key' as const },
   { label: 'notification_webhooks.url', table: notificationWebhooks, id: notificationWebhooks.id, column: notificationWebhooks.url, key: 'url' as const },
+  { label: 'mail_config.password', table: mailConfig, id: mailConfig.id, column: mailConfig.password, key: 'password' as const },
   { label: 'caddy_servers.auth_secret', table: caddyServers, id: caddyServers.id, column: caddyServers.auth_secret, key: 'auth_secret' as const },
   { label: 'caddy_servers.ssh_secret', table: caddyServers, id: caddyServers.id, column: caddyServers.ssh_secret, key: 'ssh_secret' as const },
   { label: 'hardware_connections.secret', table: hardwareConnections, id: hardwareConnections.id, column: hardwareConnections.secret, key: 'secret' as const },
