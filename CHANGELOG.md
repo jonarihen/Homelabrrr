@@ -3,7 +3,7 @@
 ## 2026-12-30 — Start with the host and scheduled reboots
 
 - Choose whether a VM starts by itself when its host comes back after a shutdown or power cut: **Power** tab → **Start with the host**. It turns off when the VM's lease expires.
-- Plan reboots on the **Power** tab, once or on chosen days. The host does it, so nothing has to be set up inside the VM. The list shows how the last one went.
+- Plan reboots on the **Power** tab, once or on chosen days. The host does it, so nothing has to be set up inside the VM. The list shows how the last one went and updates while the tab is open.
 - If the VM does not shut down within 5 minutes, the reboot is reported as failed. You can choose to have the VM reset instead.
 - A reboot that comes more than 15 minutes late, for example because the portal was down, is skipped.
 - The power schedule is now called **Off hours**.

@@ -14,6 +14,7 @@ const NODE_DEPENDENCIES = [
   ['backup jobs', 'backup_tasks', 'node'],
   ['VM leases', 'vm_leases', 'node'],
   ['power schedules', 'vm_schedules', 'node'],
+  ['scheduled reboots', 'vm_reboots', 'node'],
 ] as const;
 
 const HOST_ID_DEPENDENCIES = [
@@ -21,6 +22,8 @@ const HOST_ID_DEPENDENCIES = [
   ['maintenance windows', 'node_maintenance', 'pve_host_id'],
   ['public IP assignments', 'public_ip_assignments', 'proxmox_host_id'],
 ] as const;
+
+export const hostDependencyTables = new Set<string>([...NODE_DEPENDENCIES, ...HOST_ID_DEPENDENCIES].map(([, table]) => table));
 
 // Table/column names here are compile-time constants (the whitelist), so they
 // are safe to emit through sql.identifier. to_regclass returns NULL for a table

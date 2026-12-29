@@ -78,6 +78,19 @@ test('a reboot is planned once or repeating, and removed again', async ({ page }
   expect(seen.removed).toEqual([2]);
 });
 
+test('the result of a reboot shows up while the tab is open', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-30T10:00:00Z') });
+  const seen = await openPower(page);
+  await expect(page.getByText('None planned.')).toBeVisible();
+  const row = { id: 1, repeats: false, nextRunAt: null, lastRunAt: '2026-12-30T10:00:00Z', lastResult: 'running', lastError: '', force: false };
+  seen.reboots = [row];
+  await page.clock.runFor(15100);
+  await expect(page.getByText('Rebooting now')).toBeVisible();
+  seen.reboots = [{ ...row, lastResult: 'ok' }];
+  await page.clock.runFor(15100);
+  await expect(page.getByText('Rebooted', { exact: true })).toBeVisible();
+});
+
 test('viewers see the plan without buttons, and containers have no reset', async ({ page }) => {
   await openPower(page, { canEdit: false });
   await expect(page.getByText('None planned.')).toBeVisible();
