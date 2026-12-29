@@ -33,8 +33,8 @@ export function Row({ title, about, children }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3">
       <div className="min-w-0 max-w-2xl flex-1 basis-44">
-        <p className="text-sm text-gray-100">{title}</p>
-        {about && <div className="mt-0.5 text-xs text-gray-400">{about}</div>}
+        {title && <p className="text-sm text-gray-100">{title}</p>}
+        {about && <div className={`text-xs text-gray-400 ${title ? 'mt-0.5' : ''}`}>{about}</div>}
       </div>
       {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
     </div>

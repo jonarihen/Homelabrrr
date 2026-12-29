@@ -56,6 +56,7 @@ The backend requires `DATABASE_URL`, `SESSION_SECRET`, and `SECRET_ENCRYPTION_KE
 - **`src/proxmox.ts`** — multi-host Proxmox client. Every request resolves which registered `pve_hosts` row to use. Auth is a PVE API token (`PVEAPIToken=...`). TLS verification is per-host (`verify_tls`); `assertSecureTls` refuses insecure hosts unless `ALLOW_INSECURE_UPSTREAM_TLS=true`.
 - **`src/fortigate.ts`** — FortiGate REST client (VLANs, policies, VIPs/port-forwards, DHCP, switch discovery).
 - **`src/routes/*`** — one router per domain (`auth`, `admin`, `vms`, `ssh`, `sftp`, `provision`, `cloudimages`). Routers apply `requireAuth` at the top and gate individual handlers.
+- **`src/scheduler.ts`** (off hours) and **`src/rebootScheduler.ts`** (scheduled reboots) — background loops, started and stopped in `index.ts`. Rows that belong to a VM (`node` + `vmid`) must also be handled in `routes/migrate.ts` (repoint), `routes/vms/delete.ts` (clean up) and `utils/vmidRetention.ts` (do not reuse the id).
 - **`src/utils/`** — cross-cutting helpers. Notably `secrets.ts` (AES encryption at rest, `enc:v2:<key-id>:` envelope), `audit.ts` (`logAudit`), `capacity.ts` (pre-flight node memory/storage checks), `cpuTopology.ts`, `vmTags.ts` (stamps owner/VLAN as PVE tags), `sshHostKey.ts` (host-key fingerprint verification), `sanitize.ts` (`sanitizeError` scrubs leaked details before returning 500s).
 
 ### node references — important

@@ -79,6 +79,8 @@ This project pulls those into one interface so users can work inside guardrails 
 | --- | --- |
 | VM & LXC access | Assigned VM/container listing, status/actions, browser VNC, snapshots, backups grouped by storage (with PBS encryption/verification status), and file-level backup restore |
 | Power schedules | Per-VM automatic stop/start windows (e.g. stop 23:00, start 08:00 on weekdays) enforced by a minute-granularity background loop: graceful shutdown with a hard-stop fallback, timezone- and day-aware evaluation, manual-override-wins semantics, a "skip tonight" one-off, and a "sleeps 23:00–08:00" badge on the card/detail page — every action audit-logged |
+| Start with host | Owners decide whether a VM starts when its host boots (Proxmox `onboot`). Switched off when the VM's lease expires |
+| Scheduled reboots | One-off or repeating, in any timezone, carried out by the Proxmox host. Optional hard reset when the guest does not shut down in 5 minutes; skipped when more than 15 minutes late |
 | Cloud-init recovery | Owners of a cloud-init VM can self-service **reset the cloud-init password and/or SSH public key** (picked from stored keys or pasted), with an inline reboot to apply — no admin round-trip, no secret ever stored |
 | Console workflow | Floating multi-session SSH/VNC console dock with minimize/restore, tiling, pop-out tabs, and clipboard paste into VNC (typed into the guest as keystrokes, no agent needed) |
 | SSH & SFTP | Browser SSH terminal, uploaded encrypted keys, host-key verification, and SFTP upload/download/file management |
@@ -318,7 +320,7 @@ deploy script, removes the dependency on that setting.
 ### Prerequisites
 
 - Docker Engine with the Docker Compose plugin
-- A Proxmox VE API token and network reachability from the backend container. Guest agent data needs `VM.GuestAgent.Audit` on that token (`VM.Monitor` on Proxmox VE 8), and changing the agent's settings needs `VM.Config.Options`
+- A Proxmox VE API token and network reachability from the backend container. Guest agent data needs `VM.GuestAgent.Audit` on that token (`VM.Monitor` on Proxmox VE 8), and changing the agent's settings or start with the host needs `VM.Config.Options`
 - A DNS name and TLS-terminating reverse proxy for normal production use
 - FortiGate, Caddy, Discord, and Proxmox host SSH access only when using the features that depend on them
 

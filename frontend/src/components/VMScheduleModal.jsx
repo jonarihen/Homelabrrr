@@ -1,22 +1,10 @@
 import { useState, useEffect } from 'react';
 import Modal from './Modal.jsx';
 import api from '../api.js';
-import {
-  ALL_DAYS, WEEKDAYS, WEEKENDS, DAY_LABELS,
-  dayActive, toggleDay, describeDays, localTimezone,
-} from '../utils/schedule.js';
+import DayPicker from './DayPicker.jsx';
+import TimezoneField from './TimezoneField.jsx';
+import { ALL_DAYS, localTimezone } from '../utils/schedule.js';
 
-
-// Curated IANA zones for the datalist — any valid zone can still be typed.
-const COMMON_TIMEZONES = [
-  'UTC', 'Europe/Copenhagen', 'Europe/London', 'Europe/Berlin', 'Europe/Paris',
-  'Europe/Madrid', 'Europe/Oslo', 'Europe/Stockholm', 'America/New_York',
-  'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Sao_Paulo',
-  'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney',
-];
-
-// Render order: Mon-first, Sunday last (bit indices stay Sun=0..Sat=6).
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
   const [loading, setLoading] = useState(true);
@@ -117,7 +105,7 @@ export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
   const skipUntilText = existing?.skipUntil ? new Date(existing.skipUntil).toLocaleString() : '';
 
   return (
-    <Modal title="Power Schedule" onClose={saving ? () => {} : onClose} size="md">
+    <Modal title="Off hours" onClose={saving ? () => {} : onClose} size="md">
       <div className="p-5 space-y-5">
         <p className="text-xs text-gray-400">
           Automatically shut <span className="font-mono text-gray-200">{vm?.name || `VM ${vmid}`}</span> down
@@ -142,7 +130,7 @@ export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
                 onChange={(e) => set({ enabled: e.target.checked })}
                 className="rounded border-gray-600 bg-gray-800 text-blue-500 focus:ring-blue-500/20"
               />
-              <span className="text-sm text-gray-200">Enable automatic power schedule</span>
+              <span className="text-sm text-gray-200">Use off hours</span>
             </label>
 
             {/* Times */}
@@ -157,65 +145,8 @@ export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
               </div>
             </div>
 
-            {/* Days */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500">Active days</label>
-                <div className="flex gap-1.5">
-                  {[
-                    { label: 'All', mask: ALL_DAYS },
-                    { label: 'Weekdays', mask: WEEKDAYS },
-                    { label: 'Weekends', mask: WEEKENDS },
-                  ].map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => set({ days: preset.mask })}
-                      className={`px-2 py-0.5 rounded font-mono text-[11px] uppercase tracking-wide border transition-colors ${
-                        form.days === preset.mask
-                          ? 'border-orange-600 text-orange-400 bg-orange-600/10'
-                          : 'border-gray-700 text-gray-400 hover:text-gray-200'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex gap-1.5">
-                {DAY_ORDER.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => set({ days: toggleDay(form.days, d) })}
-                    className={`flex-1 py-2 rounded-lg font-mono text-[11px] uppercase tracking-wide border transition-colors ${
-                      dayActive(form.days, d)
-                        ? 'border-blue-500/50 bg-blue-600/15 text-blue-300'
-                        : 'border-gray-700 bg-gray-800/50 text-gray-500 hover:text-gray-300'
-                    }`}
-                  >
-                    {DAY_LABELS[d]}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-1.5 text-xs text-gray-500">{describeDays(form.days)}</p>
-            </div>
-
-            {/* Timezone */}
-            <div>
-              <label className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 mb-1.5">Timezone</label>
-              <input
-                list="vm-schedule-timezones"
-                value={form.timezone}
-                onChange={(e) => set({ timezone: e.target.value })}
-                placeholder="Europe/Copenhagen"
-                className="input"
-              />
-              <datalist id="vm-schedule-timezones">
-                {COMMON_TIMEZONES.map((tz) => <option key={tz} value={tz} />)}
-              </datalist>
-              <p className="mt-1.5 text-xs text-gray-500">Times are evaluated in this IANA timezone (DST-aware).</p>
-            </div>
+            <DayPicker label="Active days" value={form.days} onChange={(days) => set({ days })} />
+            <TimezoneField value={form.timezone} onChange={(timezone) => set({ timezone })} />
 
             {/* Skip tonight */}
             {existing?.enabled && (
