@@ -4,6 +4,7 @@
 export const MAIL_TOPICS = [
   { key: 'maintenance', label: 'Maintenance', about: 'Planned work on hosts and services.', on: true },
   { key: 'critical', label: 'Critical alerts', about: 'A host with your VMs is down or back, a backup or deployment of yours failed, warnings from administrators, or your account was locked after failed sign-ins.', on: true },
+  { key: 'alarms', label: 'VM alarms', about: 'The alarms you set on your VMs. Switching this off silences all of them.', on: true },
   { key: 'announcements', label: 'Other announcements', about: 'News that administrators publish.', on: false },
   { key: 'activity', label: 'Finished work', about: 'Backups and deployments of your VMs that went well.', on: false },
 ] as const;

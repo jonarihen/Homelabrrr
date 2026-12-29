@@ -157,6 +157,29 @@ export const vmReboots = pgTable(
   ]
 );
 
+// Alarms a user set on a VM. Each belongs to the user who made it.
+export const vmAlarms = pgTable(
+  'vm_alarms',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    node: text('node').notNull(),
+    vmid: integer('vmid').notNull(),
+    user_id: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(), // utils/vmAlarms.ts: ALARM_KINDS
+    threshold: smallint('threshold'), // percent
+    minutes: smallint('minutes'),
+    mountpoint: text('mountpoint').notNull().default(''), // empty: any
+    by_mail: boolean('by_mail').notNull().default(false),
+    by_discord: boolean('by_discord').notNull().default(false),
+    // What the monitor saw last, and why it could not look.
+    state: jsonb('state').notNull().default({}),
+    note: text('note').notNull().default(''),
+    // Changed with the settings, so the monitor never saves what it saw for the old ones.
+    updated_at: timestamp('updated_at', { withTimezone: true, mode: 'date', precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_vm_alarms_vm').on(t.node, t.vmid), index('idx_vm_alarms_user').on(t.user_id)]
+);
+
 export const vmTemplates = pgTable(
   'vm_templates',
   {

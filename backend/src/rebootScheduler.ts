@@ -7,6 +7,7 @@
 import { and, asc, eq, isNull, lt, lte } from 'drizzle-orm';
 import { db } from './db/client.ts';
 import { vmReboots } from './db/schema/index.ts';
+import { reportRebootProblem } from './alarmMonitor.ts';
 import { resetVM, startReboot, waitForTask } from './proxmox.ts';
 import { logSystemAudit } from './utils/audit.ts';
 import { leaseBlocksStart } from './utils/leases.ts';
@@ -39,6 +40,8 @@ const following = (row: Reboot, now: number) => (row.time && row.days && row.tim
 async function finish(row: Reboot, result: Result, error = '') {
   await db.update(vmReboots).set({ last_result: result, last_error: error }).where(eq(vmReboots.id, row.id));
   await logSystemAudit(`vm_scheduled_reboot_${result}`, `${row.node}/${row.vmid}`, error, 'scheduler');
+  // One that worked is noticed like any other reboot.
+  if (result === 'failed' || result === 'missed') await reportRebootProblem(row.node, row.vmid, result, error);
 }
 
 // What Proxmox reports when the guest ignored the shutdown. Any other failure

@@ -269,7 +269,7 @@ test('confirming, changing and removing an address', async () => {
   assert.equal((await request(app).get('/notifications/preferences')).body.mail.address, 'new@example.com');
 
   const choices = await request(app).put('/notifications/preferences').send({ topics: { activity: true, critical: false, bogus: true, maintenance: 'no' } });
-  assert.deepEqual(choices.body.mail.topics, { maintenance: true, critical: false, announcements: false, activity: true });
+  assert.deepEqual(choices.body.mail.topics, { maintenance: true, critical: false, alarms: true, announcements: false, activity: true });
   assert.equal(choices.body.optOut, false);
   const removed = await request(app).delete('/notifications/mail/address');
   assert.deepEqual([removed.body.mail.address, removed.body.mail.topics.activity], [null, true]);
