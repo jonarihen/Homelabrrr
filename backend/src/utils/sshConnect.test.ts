@@ -17,6 +17,9 @@ const hostFingerprint = `SHA256:${createHash('sha256')
 let liveConnections = 0;
 let authDelayMs = 0;
 let refuseShell = false;
+let shellDelayMs = 0;
+/** Terminal sizes the guest was told about, oldest first. */
+let guestSizes: string[] = [];
 
 const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
   liveConnections += 1;
@@ -28,10 +31,11 @@ const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
   client.on('ready', () => {
     client.on('session', (accept) => {
       const session = accept();
-      session.on('pty', (accept) => accept?.());
+      session.on('pty', (accept, _reject, { cols, rows }) => { guestSizes.push(`pty ${cols}x${rows}`); accept?.(); });
+      session.on('window-change', (accept, _reject, { cols, rows }) => { guestSizes.push(`resize ${cols}x${rows}`); accept?.(); });
       session.on('shell', (accept, reject) => {
         if (refuseShell) { reject(); return; }
-        accept();
+        setTimeout(() => { if (!closed) accept(); }, shellDelayMs);
       });
     });
   });
@@ -108,6 +112,43 @@ test('closing the console ends an established shell', async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   await new Promise((resolve) => setTimeout(resolve, 50)); // let the shell open
+  ws.close();
+  await waitForConnectionsToClose();
+});
+
+async function waitForGuestSizes(count: number) {
+  for (let attempt = 0; attempt < 100 && guestSizes.length < count; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test('a terminal size sent before the shell exists is the size the shell opens at', async (t) => {
+  // The browser sends its size once, when the socket opens. Losing it left
+  // full-screen programs (vim, nano) drawing in an 80x24 corner of the console.
+  guestSizes = [];
+  const ws = fakeClient();
+  t.after(() => ws.close());
+  const done = proxySshShell(ws, session());
+  ws.emit('message', JSON.stringify({ type: 'resize', cols: 182, rows: 36 }));
+  await done;
+  await waitForGuestSizes(1);
+  assert.deepEqual(guestSizes, ['pty 182x36']);
+  ws.close();
+  await waitForConnectionsToClose();
+});
+
+test('a terminal resized while the shell is opening, and after, reaches the guest', async (t) => {
+  guestSizes = [];
+  shellDelayMs = 100;
+  const ws = fakeClient();
+  t.after(() => { shellDelayMs = 0; ws.close(); });
+  await proxySshShell(ws, session()); // resolves once the shell is requested
+  ws.emit('message', JSON.stringify({ type: 'resize', cols: 182, rows: 36 }));
+  await waitForGuestSizes(2);
+  assert.deepEqual(guestSizes, ['pty 80x24', 'resize 182x36']);
+  ws.emit('message', JSON.stringify({ type: 'resize', cols: 120, rows: 40 }));
+  await waitForGuestSizes(3);
+  assert.deepEqual(guestSizes.slice(2), ['resize 120x40']);
   ws.close();
   await waitForConnectionsToClose();
 });

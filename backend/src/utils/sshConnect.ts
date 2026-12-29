@@ -111,6 +111,19 @@ export async function proxySshShell(clientWs, sshSession) {
   const { requestId, node, vmid, port } = sshSession;
   let conn = null;
   let clientGone = false;
+  // The browser reports its size as soon as the socket opens, long before there
+  // is a shell to resize. Keep the latest one so the PTY starts at that size
+  // instead of ssh2's 80x24 default.
+  let shell = null;
+  let size = { rows: 24, cols: 80 };
+  clientWs.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(raw);
+      if (msg.type !== 'resize' || !isTerminalSize(msg.cols) || !isTerminalSize(msg.rows)) return;
+      size = { rows: msg.rows, cols: msg.cols };
+      shell?.setWindow(size.rows, size.cols, 0, 0);
+    } catch { /* ignore bad messages */ }
+  });
   const handshake = new AbortController();
   clientWs.on('close', () => {
     clientGone = true;
@@ -163,11 +176,16 @@ export async function proxySshShell(clientWs, sshSession) {
 
   // ssh2 throws "Not connected" synchronously if the transport dropped right after ready.
   try {
-    conn.shell({ term: 'xterm-256color' }, (err, stream) => {
+    const requested = size;
+    conn.shell({ term: 'xterm-256color', ...requested }, (err, stream) => {
       if (err) {
         failShell(err);
         return;
       }
+
+      shell = stream;
+      // Resized while the shell was opening.
+      if (size !== requested) stream.setWindow(size.rows, size.cols, 0, 0);
 
       // A browser that stops reading must not make the portal buffer the
       // guest's output without limit: pause the shell while the socket is
@@ -201,8 +219,6 @@ export async function proxySshShell(clientWs, sshSession) {
           // array of that size, so a tiny message could allocate gigabytes.
           if (msg.type === 'data' && typeof msg.data === 'string') {
             stream.write(Buffer.from(msg.data, 'base64'));
-          } else if (msg.type === 'resize' && isTerminalSize(msg.cols) && isTerminalSize(msg.rows)) {
-            stream.setWindow(msg.rows, msg.cols, 0, 0);
           }
         } catch { /* ignore bad messages */ }
       });
