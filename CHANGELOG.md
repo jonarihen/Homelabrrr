@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-29 — Full-screen programs fill the SSH console
+
+- Programs that take over the whole terminal, such as vim, nano, Codex and Claude, now fill the SSH console. They used to draw in the top-left corner until you resized the window.
+- Long commands and column output in the normal shell now also use the full width.
+
+![SSH console with vim filling the whole terminal](docs/screenshots/changelog/2026-12-29-ssh-full-size-terminal.png)
+
 ## 2026-12-27 — VM access, restores and saved connections
 
 - On installations with several Proxmox hosts, the dashboard shows a legacy assignment once it can identify a single matching guest. Refresh the dashboard after an offline host comes back.

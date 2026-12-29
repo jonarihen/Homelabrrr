@@ -221,6 +221,8 @@ function SSHTerminal({ token, visible, onReconnect, reconnecting = false, reconn
             term.write(bytes);
           } else if (msg.type === 'status') {
             setStatus(msg.status === 'connected' ? CONNECTED : DISCONNECTED);
+            // The size sent on open can arrive before the backend listens for it.
+            if (msg.status === 'connected') sendSize();
           } else if (msg.type === 'error') {
             term.write(`\r\n\x1b[31mError: ${msg.error}\x1b[0m\r\n`);
             setStatus(CONNECTION_ERROR);
