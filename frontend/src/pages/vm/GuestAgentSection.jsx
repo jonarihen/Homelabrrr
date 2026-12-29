@@ -2,7 +2,7 @@ import { useState } from 'react';
 import ErrorCallout from '../../components/ErrorCallout.jsx';
 import { AGENT_STATES, INSTALL_STEPS, isInternalNic, timezoneText, usedPercent } from '../../utils/guestAgentView.js';
 import { fmt } from './format.js';
-import { Button, Fact, Panel, Section } from './sections.jsx';
+import { Button, Fact, Panel, Section } from '../../components/sections.jsx';
 
 // How to install the agent inside the guest, per system.
 export function AgentInstallHelp() {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../api.js';
-import { Button, Fact, Panel, Section } from '../pages/vm/sections.jsx';
+import { Button, Fact, Panel, Section } from './sections.jsx';
 
 export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', onSshHostUpdate, onChangeVlan }) {
   const [interfaces, setInterfaces] = useState([]);

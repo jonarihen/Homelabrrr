@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import SSHSessionPanel from '../../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../../components/VNCSessionPanel.jsx';
-import { Button, Panel } from './sections.jsx';
+import { Button, Panel } from '../../components/sections.jsx';
 
 const KINDS = [
   { key: 'vnc', label: 'VNC', about: 'The VM\'s own screen and keyboard. Works without a network.' },

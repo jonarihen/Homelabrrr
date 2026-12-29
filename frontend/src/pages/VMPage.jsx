@@ -17,7 +17,7 @@ import { sleepLabel, describeDays } from '../utils/schedule.js';
 import { bootDiskKeys } from '../utils/diskLabel.js';
 import { primaryIp } from '../utils/guestAgentView.js';
 import { POWER_ICONS } from './vm/icons.js';
-import { Button } from './vm/sections.jsx';
+import { Button } from '../components/sections.jsx';
 import PerformanceSection from './vm/PerformanceSection.jsx';
 import GuestAgentModal from './vm/GuestAgentModal.jsx';
 import CloudInitCredentialsModal from './vm/CloudInitCredentialsModal.jsx';

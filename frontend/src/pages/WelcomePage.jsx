@@ -20,6 +20,8 @@ const NOTICE_LEVELS = {
   warning: { label: 'Warning', tag: 'border-red-500/40 text-red-400', accent: 'border-l-red-500' },
 };
 
+// Who gets a new notice by mail, by its level (backend: utils/mailTopics.ts).
+const NOTICE_MAIL = { maintenance: 'maintenance mail', warning: 'critical alerts', info: 'other announcements' };
 const EMPTY_NOTICE = { title: '', body: '', level: 'info' };
 
 // Setup-status rows: missing (red) first, then warn (amber), then ok.
@@ -427,6 +429,7 @@ export default function WelcomePage() {
                       rows={2}
                       className="w-full bg-gray-950 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-orange-600 resize-y"
                     />
+                    {!noticeForm.id && <p className="text-xs text-gray-400">If mail is set up, this also goes to everyone who gets {NOTICE_MAIL[noticeForm.level]}.</p>}
                     <div className="flex gap-2">
                       <PanelButton primary disabled={noticeSaving} onClick={saveNotice}>
                         {noticeForm.id ? 'Save' : 'Publish'}

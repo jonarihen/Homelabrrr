@@ -3,7 +3,7 @@ import api from '../../api.js';
 import { describeReboot } from '../../utils/reboots.js';
 import { describeDays, sleepLabel } from '../../utils/schedule.js';
 import RebootModal from './RebootModal.jsx';
-import { Button, Row, Rows, Section } from './sections.jsx';
+import { Button, Row, Rows, Section } from '../../components/sections.jsx';
 
 function Autostart({ base, enabled, hasLease, onChanged }) {
   const [saving, setSaving] = useState(false);
