@@ -10,25 +10,29 @@ const SAVE_DELAY_MS = 500;
 // change shows at once. Loaded the first time something needs them.
 export function ConsoleSettingsProvider({ children }) {
   const { user } = useAuth();
-  const [state, setState] = useState({ settings: CONSOLE_DEFAULTS, loaded: false });
+  // Kept with the account they belong to, so another one never sees them.
+  const [state, setState] = useState({ owner: null, settings: CONSOLE_DEFAULTS });
   const [saveState, setSaveState] = useState(''); // '' | 'saving' | 'saved' | 'error'
   const requested = useRef(null);
   const timer = useRef(null);
-  const latest = useRef(CONSOLE_DEFAULTS);
   const userId = user?.id ?? null;
+  const loaded = userId !== null && state.owner === userId;
+  const settings = loaded ? state.settings : CONSOLE_DEFAULTS;
+  const latest = useRef(settings);
+  latest.current = settings;
 
-  const apply = useCallback((settings) => {
-    latest.current = settings;
-    setState({ settings, loaded: true });
-  }, []);
+  const apply = useCallback((next) => {
+    latest.current = next;
+    setState({ owner: userId, settings: next });
+  }, [userId]);
 
-  // Another account's settings must not linger after a switch.
-  useEffect(() => {
+  // Forget the request when the account changes. This has to be the cleanup:
+  // a console that appears together with the account has already asked for its
+  // settings by the time an effect here would run.
+  useEffect(() => () => {
+    clearTimeout(timer.current);
     requested.current = null;
-    latest.current = CONSOLE_DEFAULTS;
-    setState({ settings: CONSOLE_DEFAULTS, loaded: false });
     setSaveState('');
-    return () => clearTimeout(timer.current);
   }, [userId]);
 
   const load = useCallback(() => {
@@ -48,15 +52,16 @@ export function ConsoleSettingsProvider({ children }) {
       const sent = latest.current;
       api.put('/preferences/console', sent)
         .then((r) => {
-          setSaveState('saved');
           // The server may have corrected a value; keep newer changes, though.
-          if (latest.current === sent) apply(withDefaults(r.data));
+          if (latest.current !== sent) return;
+          setSaveState('saved');
+          apply(withDefaults(r.data));
         })
         .catch(() => setSaveState('error'));
     }, SAVE_DELAY_MS);
   }, [apply]);
 
-  const value = useMemo(() => ({ ...state, saveState, load, update }), [state, saveState, load, update]);
+  const value = useMemo(() => ({ settings, loaded, saveState, load, update }), [settings, loaded, saveState, load, update]);
   return <ConsoleSettingsContext.Provider value={value}>{children}</ConsoleSettingsContext.Provider>;
 }
 

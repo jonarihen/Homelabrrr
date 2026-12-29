@@ -250,3 +250,49 @@ test('the console fits a phone', async ({ page }) => {
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
+
+test('opening the console by its address loads the settings without a second try', async ({ page }) => {
+  // StrictMode runs effects twice while developing, which hides a lost first request.
+  await page.route('**/src/main.jsx*', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replaceAll('StrictMode', 'Fragment') });
+  });
+  const seen = await setup(page, { settings: { autoConnect: false } });
+  await expect(page.getByLabel('User')).toHaveValue('ubuntu');
+  expect(seen.connects).toEqual([]);
+});
+
+test('leaving while it reconnects opens no connection nobody can see', async ({ page }) => {
+  const seen = await setup(page);
+  await connected(page);
+  let answer;
+  await page.route('**/api/ssh/connect', (route) => { answer = () => route.fulfill({ json: { token: 'late' } }); });
+  await seen.sockets[0].socket.close();
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  await expect.poll(() => !!answer).toBe(true);
+  await page.evaluate(() => { history.pushState({}, '', '/account/console'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.xterm')).toHaveCount(0);
+  const late = page.waitForResponse('**/api/ssh/connect');
+  await answer();
+  await late;
+  await page.waitForTimeout(200);
+  expect(seen.sockets).toHaveLength(1);
+});
+
+test('files are opened with the new login after changing the sign-in details', async ({ page }) => {
+  const seen = await setup(page);
+  await connected(page);
+  const logins = [];
+  await page.route('**/api/sftp/connect', (route) => { logins.push(route.request().postDataJSON().keyId); return route.fulfill({ json: { token: `files-${logins.length}` } }); });
+  await page.route('**/api/sftp/ls', (route) => route.fulfill({ json: { path: '/home/ubuntu', entries: [] } }));
+  await page.getByRole('button', { name: 'Files' }).click();
+  await expect.poll(() => logins).toEqual([2]);
+  await seen.sockets[0].socket.close();
+  await page.getByRole('button', { name: 'Change sign-in details' }).click();
+  await page.getByLabel('Key', { exact: true }).selectOption('desktop');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await connected(page);
+  await page.getByRole('button', { name: 'Files' }).click();
+  await expect.poll(() => logins).toEqual([2, 1]);
+});

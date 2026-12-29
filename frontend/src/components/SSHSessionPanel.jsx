@@ -23,6 +23,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   const { settings } = useConsoleSettings();
   const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
   const connectionRef = useRef(null);
+  const attempt = useRef(0); // outdates a reconnect that is still waiting for its token
   const [connection, setConnection] = useState(null);
   const [status, setStatus] = useState(CONNECTING);
   const [problem, setProblem] = useState('');
@@ -73,7 +74,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     setConnection(next);
   }, [removeTab]);
 
-  useEffect(() => () => connectionRef.current?.end(), []);
+  useEffect(() => () => { attempt.current += 1; connectionRef.current?.end(); }, []);
 
   const signedIn = useCallback((token, login) => {
     loginRef.current = login;
@@ -87,14 +88,21 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     setSftp({ token: null, connecting: false, error: '' });
     setTabs((current) => (current.some((tab) => tab.id === 'main') ? current : [MAIN, ...current]));
     setView((current) => (current === 'files' ? 'main' : current));
-    try { start(await loginRef.current.mintToken()); }
-    catch (err) { setProblem(err.response?.data?.error || 'Could not reconnect'); }
-    finally { setReconnecting(false); }
+    const mine = ++attempt.current;
+    try {
+      const token = await loginRef.current.mintToken();
+      if (mine === attempt.current) start(token);
+    } catch (err) {
+      if (mine === attempt.current) setProblem(err.response?.data?.error || 'Could not reconnect');
+    } finally { setReconnecting(false); }
   }, [reconnecting, start]);
 
   const changeDetails = () => {
+    attempt.current += 1;
+    loginRef.current = null;
     connectionRef.current?.end();
     connectionRef.current = null;
+    setSftp({ token: null, connecting: false, error: '' }); // it belongs to the old login
     setConnection(null);
     setTabs([MAIN]);
     setView('main');
@@ -115,16 +123,21 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   };
 
   const mintSftpToken = async () => {
-    const { keyId, passphrase } = loginRef.current;
-    const { data } = await api.post('/sftp/connect', { node: routeNode(vm), vmid: vm.vmid, keyId, passphrase });
-    setSftp({ token: data.token, connecting: false, error: '' });
+    const login = loginRef.current;
+    const { data } = await api.post('/sftp/connect', { node: routeNode(vm), vmid: vm.vmid, keyId: login.keyId, passphrase: login.passphrase });
+    if (loginRef.current === login) setSftp({ token: data.token, connecting: false, error: '' });
     return data.token;
   };
   const openFiles = async () => {
     if (!sftp.token) {
       setSftp({ token: null, connecting: true, error: '' });
+      const login = loginRef.current;
       try { await mintSftpToken(); }
-      catch (err) { setSftp({ token: null, connecting: false, error: err.response?.data?.error || 'Could not open the files' }); return; }
+      catch (err) {
+        if (loginRef.current === login) setSftp({ token: null, connecting: false, error: err.response?.data?.error || 'Could not open the files' });
+        return;
+      }
+      if (loginRef.current !== login) return;
     }
     setView('files');
   };

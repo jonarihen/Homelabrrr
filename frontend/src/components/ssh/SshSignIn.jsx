@@ -121,7 +121,8 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '' 
         setError(err.response?.data?.error || 'Could not load the SSH details');
       }
     })();
-    return () => { current = false; };
+    // Also drops a sign-in that is still waiting for its token.
+    return () => { current = false; generation.current += 1; };
     // Runs once per VM; later settings changes must not restart a sign-in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, settingsLoaded]);
