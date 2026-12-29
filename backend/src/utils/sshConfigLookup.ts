@@ -32,7 +32,9 @@ export async function getUserSshConfig(userId, node, vmid) {
   const candidates = nodeLookupCandidates(node);
   if (candidates.length === 0) return null;
   const rows = await db
-    .select({ node: vmSshUserConfigs.node, username: vmSshUserConfigs.username })
+    .select({
+      id: vmSshUserConfigs.id, node: vmSshUserConfigs.node, username: vmSshUserConfigs.username, key_id: vmSshUserConfigs.key_id,
+    })
     .from(vmSshUserConfigs)
     .where(and(
       eq(vmSshUserConfigs.user_id, userId),
