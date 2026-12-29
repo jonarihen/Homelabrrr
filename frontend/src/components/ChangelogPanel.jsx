@@ -35,14 +35,14 @@ function formatDateLabel(date) {
   });
 }
 
-export default function ChangelogPanel() {
+export default function ChangelogPanel({ className }) {
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState(null);
   const triggerRef = useRef(null);
   const entries = useMemo(() => parseChangelog(changelogMarkdown), []);
   const latestEntry = entries[0];
   const latestDateLabel = useMemo(
-    () => (latestEntry ? formatDateLabel(latestEntry.date) : 'No entries'),
+    () => (latestEntry ? formatDateLabel(latestEntry.date).replace(/, \d{4}$/, '') : 'No entries'),
     [latestEntry]
   );
 
@@ -119,29 +119,13 @@ export default function ChangelogPanel() {
 
   return (
     <>
-      <div className="mb-3">
-        <button
-          ref={triggerRef}
-          type="button"
-          onClick={() => setOpen(true)}
-          className="w-full border border-gray-800 bg-gray-900/85 px-3 py-2 text-left text-sm text-gray-300 transition-colors hover:bg-gray-800 hover:text-white"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.08em]">
-              <svg className="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-8.625a2.625 2.625 0 00-2.625-2.625H7.125A2.625 2.625 0 004.5 5.625v12.75A2.625 2.625 0 007.125 21h9.75a2.625 2.625 0 002.625-2.625V18M8.25 7.5h7.5M8.25 11.25h7.5M8.25 15h4.5" />
-              </svg>
-              <span>Changelog</span>
-            </span>
-            <svg className="h-4 w-4 text-gray-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-            </svg>
-          </div>
-          <div className="mt-1 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500">
-            {latestDateLabel}
-          </div>
-        </button>
-      </div>
+      <button ref={triggerRef} type="button" onClick={() => setOpen(true)} className={className}>
+        <svg aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-8.625a2.625 2.625 0 00-2.625-2.625H7.125A2.625 2.625 0 004.5 5.625v12.75A2.625 2.625 0 007.125 21h9.75a2.625 2.625 0 002.625-2.625V18M8.25 7.5h7.5M8.25 11.25h7.5M8.25 15h4.5" />
+        </svg>
+        <span className="flex-1">Changelog</span>
+        <span className="text-[10px] tracking-normal text-gray-500">{latestDateLabel}</span>
+      </button>
       {typeof document !== 'undefined' ? createPortal(modal, document.body) : null}
     </>
   );

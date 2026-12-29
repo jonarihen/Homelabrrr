@@ -40,8 +40,10 @@ test('the navigation drawer opens and closes with the keyboard at phone width', 
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expect(menu).toBeFocused();
 
-  // Following a link closes the drawer.
+  // Unfolding a group keeps the drawer open; following a link closes it.
   await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Access', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
   await page.getByRole('link', { name: 'Roles' }).click();
   await expect(page).toHaveURL(/\/admin\/roles$/);
   await expect(page.getByRole('dialog', { name: 'Navigation' })).toHaveCount(0);
