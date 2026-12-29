@@ -1,5 +1,5 @@
 {
-  "id": "39aeb883-2732-41a2-8f6b-dca9d15a99e0",
+  "id": "c0f24fba-85d4-4367-b725-2d83162b8c78",
   "prevId": "fc2bf3c9-e690-4d40-8122-252f31984877",
   "version": "7",
   "dialect": "postgresql",
@@ -7024,6 +7024,12 @@
         },
         "kind": {
           "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "topic": {
+          "name": "topic",
           "type": "text",
           "primaryKey": false,
           "notNull": true

@@ -7,7 +7,7 @@ import request from 'supertest';
 import { eq } from 'drizzle-orm';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
 import { startSmtpServer } from '../testUtils/smtpServer.ts';
-import { mailConfig, mailOutbox, userEmails, users, vmAssignments } from '../db/schema/index.ts';
+import { mailConfig, mailOutbox, pveHosts, userEmails, users, vmAssignments } from '../db/schema/index.ts';
 
 let testDb: TestDatabase;
 let closeDb: () => Promise<void>;
@@ -105,6 +105,43 @@ test('a host that is down concerns those with a VM on it', async () => {
   await testDb.db.insert(vmAssignments).values([{ user_id: ids.owner!, node: '7~pve1', vmid: 100 }, { user_id: ids.all!, node: '71~pve1', vmid: 101 }]);
   await notify('node.unreachable', { domain: 'pve', hostId: 7 });
   assert.deepEqual(await delivered(), ['admin', 'owner']);
+  // One node of a cluster only concerns the people on that node.
+  smtp.mails.length = 0;
+  await notify('node.unreachable', { domain: 'pve / pve2', hostId: 7, nodeName: 'pve2' });
+  assert.deepEqual(await delivered(), ['admin']);
+  smtp.mails.length = 0;
+  await notify('node.recovered', { domain: 'pve / pve1', hostId: 7, nodeName: 'pve1' });
+  assert.deepEqual(await delivered(), ['admin', 'owner']);
+});
+
+test('assignments from before hosts had numbers count too', async () => {
+  const host = (id: number) => ({ id, name: `h${id}`, host: `h${id}.invalid`, token_id: 't', token_secret: 's' });
+  await testDb.db.insert(vmAssignments).values([{ user_id: ids.owner!, node: 'pve1', vmid: 100 }, { user_id: ids.all!, node: 'pve9', vmid: 101 }]);
+  await testDb.db.insert(pveHosts).values(host(7));
+  try {
+    // With one host there is no doubt where they are.
+    await notify('node.unreachable', { domain: 'pve', hostId: 7 });
+    assert.deepEqual(await delivered(), ['admin', 'all', 'owner']);
+    // With more, the names of the host's nodes decide.
+    smtp.mails.length = 0;
+    await testDb.db.insert(pveHosts).values(host(8));
+    await notify('node.unreachable', { domain: 'pve', hostId: 7, hostNodes: ['pve1', 'pve2'] });
+    assert.deepEqual(await delivered(), ['admin', 'owner']);
+  } finally { await testDb.db.delete(pveHosts); }
+});
+
+test('switching something off also stops mail about it that is still waiting', async () => {
+  smtp.state.refuse = 'busy';
+  await notify('backup.failed', { vm: 'web-01', ownerUserId: ids.owner });
+  await notify('notice.published', { domain: 'Work', status: 'maintenance' });
+  await mail.deliverMail();
+  smtp.state.refuse = '';
+  as('owner');
+  await request(app).put('/notifications/preferences').send({ topics: { critical: false } });
+  await testDb.db.update(mailOutbox).set({ next_attempt_at: new Date() });
+  await mail.deliverMail();
+  assert.deepEqual(smtp.mails.filter((m) => m.to[0] === 'owner@example.com').map((m) => m.text.match(/Subject: (.*)\r/)![1]), ['[Homelabrrr] Work']);
+  assert.equal((await testDb.db.select().from(mailOutbox).where(eq(mailOutbox.status, 'queued'))).length, 0);
 });
 
 test('a lockout is told to the account and administrators, without admin links or invented names', async () => {

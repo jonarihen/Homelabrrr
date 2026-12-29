@@ -6,6 +6,7 @@ import { and, asc, count, desc, eq, gt, inArray, lt, lte, ne } from 'drizzle-orm
 import { db } from '../db/client.ts';
 import { mailConfig, mailOutbox, userEmails } from '../db/schema/index.ts';
 import { httpError } from './httpError.ts';
+import { normalizeTopics, type MailTopic } from './mailTopics.ts';
 import { portalLink } from './portalLink.ts';
 import { sanitizeError } from './sanitize.ts';
 import { decryptSecret, encryptSecret } from './secrets.ts';
@@ -132,7 +133,7 @@ let draining: Promise<void> | null = null;
 let stopping = false;
 
 /** Queue a message for users. Callers have already checked that they want it. */
-export async function queueMail(kind: string, userIds: number[], message: Message) {
+export async function queueMail({ kind, topic }: { kind: string; topic: MailTopic }, userIds: number[], message: Message) {
   if (!userIds.length) return 0;
   const recent = await db.select({ user_id: mailOutbox.user_id, n: count() }).from(mailOutbox)
     .where(and(eq(mailOutbox.kind, kind), inArray(mailOutbox.user_id, userIds), gt(mailOutbox.created_at, new Date(Date.now() - 60 * 60_000))))
@@ -140,7 +141,7 @@ export async function queueMail(kind: string, userIds: number[], message: Messag
   const full = new Set(recent.filter((row) => row.n >= MAX_PER_HOUR).map((row) => row.user_id));
   if (full.size) console.warn(`[mail] hourly limit reached for ${full.size} user(s), "${message.title.slice(0, 80)}" not sent to them`);
   const mail = render(message);
-  const rows = userIds.filter((id) => !full.has(id)).map((user_id) => ({ user_id, kind, ...mail }));
+  const rows = userIds.filter((id) => !full.has(id)).map((user_id) => ({ user_id, kind, topic, ...mail }));
   if (!rows.length) return 0;
   await db.insert(mailOutbox).values(rows);
   void deliverMail();
@@ -155,13 +156,14 @@ async function deliverDue() {
   await db.update(mailOutbox).set({ status: 'failed', last_error: 'Not delivered within a day' })
     .where(and(eq(mailOutbox.status, 'queued'), lt(mailOutbox.created_at, new Date(now.getTime() - STALE_MS))));
   while (!stopping) {
-    const [item] = await db.select({ mail: mailOutbox, address: userEmails.address }).from(mailOutbox)
+    const [item] = await db.select({ mail: mailOutbox, address: userEmails.address, topics: userEmails.topics }).from(mailOutbox)
       .leftJoin(userEmails, eq(userEmails.user_id, mailOutbox.user_id))
       .where(and(eq(mailOutbox.status, 'queued'), lte(mailOutbox.next_attempt_at, new Date()))).orderBy(asc(mailOutbox.id)).limit(1);
     if (!item) return;
-    const { mail, address } = item;
+    const { mail, address, topics } = item;
     const update = (set: Partial<typeof mailOutbox.$inferInsert>) => db.update(mailOutbox).set(set).where(eq(mailOutbox.id, mail.id));
-    if (!address) { await update({ status: 'failed', last_error: 'The user removed their address' }); continue; }
+    if (!address) { await update({ status: 'dropped', text: '', html: '' }); continue; }
+    if (!normalizeTopics(topics)[mail.topic as MailTopic]) { await update({ status: 'dropped', text: '', html: '' }); continue; }
     try {
       await sendNow(config, address, mail);
       // The text is not needed any more; the row stays for the hourly limit.

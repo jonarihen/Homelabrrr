@@ -1,10 +1,11 @@
-import { eq, inArray, like, or } from 'drizzle-orm';
+import { eq, or } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import { userEmails, users, notificationWebhooks, vmAssignments } from '../db/schema/index.ts';
 import { decryptSecret } from './secrets.ts';
 import { getHosts, getHostStatus } from '../proxmox.ts';
 import { mailEnabled, queueMail } from './mail.ts';
 import { MAIL_TOPICS, normalizeTopics, topicOf } from './mailTopics.ts';
+import { decodeNodeRef } from './nodeRef.ts';
 import { portalLink } from './portalLink.ts';
 
 export { portalLink };
@@ -59,6 +60,10 @@ export interface NotifyPayload {
   /** Mail only: the account an event is about, or the host it happened on. */
   accountUserId?: number | null;
   hostId?: number;
+  /** Only this node of the host, instead of all of it. */
+  nodeName?: string;
+  /** Names of the host's nodes, to place assignments stored without a host. */
+  hostNodes?: string[];
   [key: string]: unknown;
 }
 
@@ -234,7 +239,7 @@ async function toWebhooks(eventType: string, meta: EventType, payload: NotifyPay
 // Whom an event concerns. Mail is private, so this decides who may know:
 //   a notice            everyone
 //   somebody's own VM   its owner
-//   a host              people with a VM on it, and administrators
+//   a host or node      people with a VM on it, and administrators
 //   anything else       administrators, plus the account it is about
 async function mailAudience(eventType: string, meta: EventType, payload: NotifyPayload): Promise<{ id: number; isAdmin: boolean }[]> {
   const confirmed = db.select({ id: users.id, isAdmin: users.is_admin, topics: userEmails.topics, address: userEmails.address })
@@ -245,11 +250,24 @@ async function mailAudience(eventType: string, meta: EventType, payload: NotifyP
   if (eventType === 'notice.published') rows = await confirmed;
   else if (meta.ownerScoped && payload.ownerUserId) rows = await confirmed.where(eq(users.id, payload.ownerUserId));
   else if (payload.hostId !== undefined) {
-    const onHost = db.select({ id: vmAssignments.user_id }).from(vmAssignments).where(like(vmAssignments.node, `${payload.hostId}~%`));
-    rows = await confirmed.where(or(eq(users.is_admin, true), inArray(users.id, onHost)));
+    const affected = await usersOnHost(payload.hostId, payload);
+    rows = (await confirmed).filter((row) => row.isAdmin || affected.has(row.id));
   } else rows = await confirmed.where(payload.accountUserId ? or(eq(users.is_admin, true), eq(users.id, payload.accountUserId)) : eq(users.is_admin, true));
   const topic = topicOf(eventType, payload.status);
   return rows.filter((row) => row.address && topic && normalizeTopics(row.topics)[topic]).map((row) => ({ id: row.id, isAdmin: !!row.isAdmin }));
+}
+
+// Assignments from before hosts had numbers carry only the node's name. With a
+// single host there is no doubt; otherwise the name has to be one of its nodes.
+async function usersOnHost(hostId: number, { nodeName, hostNodes = [] }: NotifyPayload) {
+  const [assignments, hosts] = await Promise.all([
+    db.selectDistinct({ userId: vmAssignments.user_id, node: vmAssignments.node }).from(vmAssignments), getHosts(),
+  ]);
+  return new Set(assignments.filter(({ node }) => {
+    const ref = decodeNodeRef(node);
+    const onHost = ref.hostId === null ? hosts.length <= 1 || hostNodes.includes(ref.nodeName) : ref.hostId === hostId;
+    return onHost && (!nodeName || ref.nodeName === nodeName);
+  }).map(({ userId }) => userId));
 }
 
 async function toMail(eventType: string, meta: EventType, payload: NotifyPayload) {
@@ -267,8 +285,8 @@ async function toMail(eventType: string, meta: EventType, payload: NotifyPayload
   };
   // Only administrators can open the admin pages.
   const adminLink = !!payload.url && new URL(payload.url).pathname.startsWith('/admin/');
-  await queueMail(eventType, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });
-  await queueMail(eventType, audience.filter((user) => !user.isAdmin && adminLink).map((user) => user.id), message);
+  await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });
+  await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => !user.isAdmin && adminLink).map((user) => user.id), message);
 }
 
 // Send a one-off test embed to a raw webhook URL. Unlike notify(), this awaits
@@ -303,11 +321,14 @@ export async function pollNodeHealth(): Promise<void> {
     try { status = await getHostStatus(host); } catch { status = { online: false }; }
 
     const hostKey = `host:${host.id}`;
+    // As last seen; a host that is down cannot tell.
+    const hostNodes = [...nodeHealthState.keys()].filter((key) => key.startsWith(`${host.id}~`)).map((key) => decodeNodeRef(key).nodeName);
     if (!status.online) {
       if (nodeHealthState.get(hostKey) === 'online') {
         await notify('node.unreachable', {
           domain: host.name,
           hostId: host.id,
+          hostNodes,
           status: 'unreachable',
           detail: 'Proxmox host is not responding',
           url: portalLink('/welcome'),
@@ -321,6 +342,7 @@ export async function pollNodeHealth(): Promise<void> {
       await notify('node.recovered', {
         domain: host.name,
         hostId: host.id,
+        hostNodes,
         status: 'online',
         detail: 'Proxmox host is reachable again',
         url: portalLink('/welcome'),
@@ -336,6 +358,8 @@ export async function pollNodeHealth(): Promise<void> {
         await notify(cur === 'online' ? 'node.recovered' : 'node.unreachable', {
           domain: `${host.name} / ${n.node}`,
           hostId: host.id,
+          nodeName: n.node,
+          hostNodes: [n.node],
           status: n.status,
           detail: cur === 'online' ? 'Node is back online' : 'Node is offline',
           url: portalLink('/welcome'),

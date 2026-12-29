@@ -38,10 +38,12 @@ export const mailOutbox = pgTable(
     user_id: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     // The event it is about; the hourly limit is counted per kind.
     kind: text('kind').notNull(),
+    // Checked again when it goes out, in case the user switched it off meanwhile.
+    topic: text('topic').notNull(),
     subject: text('subject').notNull(),
     text: text('text').notNull(),
     html: text('html').notNull(),
-    status: text('status').notNull().default('queued'), // queued | sent | failed
+    status: text('status').notNull().default('queued'), // queued | sent | failed | dropped
     attempts: integer('attempts').notNull().default(0),
     next_attempt_at: timestamp('next_attempt_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     last_error: text('last_error').notNull().default(''),
