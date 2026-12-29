@@ -1,323 +1,263 @@
-import { useEffect, useRef, useState } from 'react';
-import '@xterm/xterm/css/xterm.css';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api.js';
+import { useConsoleSettings } from '../contexts/ConsoleSettingsContext.jsx';
 import { routeNode } from '../utils/nodeRef.js';
-import SSHConnectForm from './SSHConnectForm.jsx';
+import { CONNECTED, CONNECTING, canReconnect, isConnected } from '../utils/consoleStatus.js';
+import Modal from './Modal.jsx';
 import SFTPBrowser from './SFTPBrowser.jsx';
-import {
-  CONNECTING, CONNECTED, DISCONNECTED, CONNECTION_ERROR,
-  canReconnect, isConnected,
-} from '../utils/consoleStatus.js';
-import { stringToBase64Utf8 } from '../utils/encoding.js';
+import ConsoleSettingsForm from './ssh/ConsoleSettingsForm.jsx';
+import SshSignIn from './ssh/SshSignIn.jsx';
+import TerminalView from './ssh/TerminalView.jsx';
+import TmuxMenu from './ssh/TmuxMenu.jsx';
+import { openConsoleConnection } from './ssh/consoleConnection.js';
 
-export default function SSHSessionPanel({ vm, visible = true }) {
-  const [step, setStep] = useState('config');
-  const [sshToken, setSshToken] = useState(null);
-  const [sftpToken, setSftpToken] = useState(null);
-  const [activeTab, setActiveTab] = useState('terminal');
-  const [sftpConnecting, setSftpConnecting] = useState(false);
-  const [sftpError, setSftpError] = useState('');
-  const formRef = useRef({ keyId: '', passphrase: '' });
-  const mintTokenRef = useRef(null);
+const MAIN = { id: 'main', kind: 'shell', title: 'Shell' };
+const MAX_TERMINALS = 8;
+
+/**
+ * The SSH console of one VM: sign-in, then terminals (shells and tmux sessions)
+ * and a file browser over the same login. `leading` and `trailing` are placed
+ * in the toolbar, so a page needs no second bar of its own.
+ */
+export default function SSHSessionPanel({ vm, visible = true, leading, trailing }) {
+  const { settings } = useConsoleSettings();
+  const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
+  const connectionRef = useRef(null);
+  const attempt = useRef(0); // outdates a reconnect that is still waiting for its token
+  const [connection, setConnection] = useState(null);
+  const [status, setStatus] = useState(CONNECTING);
+  const [problem, setProblem] = useState('');
+  const [review, setReview] = useState(false);
+  const [tabs, setTabs] = useState([MAIN]);
+  const [view, setView] = useState('main'); // a terminal id, or 'files'
   const [reconnecting, setReconnecting] = useState(false);
-  const [reconnectError, setReconnectError] = useState('');
+  const [tmux, setTmux] = useState({ installed: false, sessions: [] });
+  const [sftp, setSftp] = useState({ token: null, connecting: false, error: '' });
+  const [finding, setFinding] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const terminals = useRef({});
+  const nextTab = useRef(1);
+  const nextShell = useRef(2);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
 
-  const handleSshConnect = (token, mintToken, formState) => {
-    setSshToken(token);
-    mintTokenRef.current = mintToken;
-    formRef.current = formState;
-    setStep('connected');
+  const removeTab = useCallback((id) => {
+    const rest = tabsRef.current.filter((tab) => tab.id !== id);
+    if (!rest.length) return; // the last one stays, with its output and the way back
+    const index = tabsRef.current.findIndex((tab) => tab.id === id);
+    setTabs(rest);
+    setView((current) => (current === id ? rest[Math.max(0, index - 1)].id : current));
+  }, []);
+
+  const start = useCallback((token) => {
+    connectionRef.current?.end();
+    setStatus(CONNECTING);
+    setProblem('');
+    let next = null;
+    next = openConsoleConnection(token, {
+      onStatus: (value, message) => {
+        if (connectionRef.current !== next) return;
+        setStatus(value);
+        setProblem(message);
+        if (value !== CONNECTED) return;
+        // Bring back the other terminals after a reconnect.
+        for (const tab of tabsRef.current) if (tab.id !== 'main') next.open(tab.id, { kind: tab.kind, session: tab.session, mouse: tab.mouse });
+        next.tmux('list').then((reply) => { if (connectionRef.current === next) setTmux(reply); }).catch(() => {});
+      },
+      onClosed: (id, message) => {
+        if (connectionRef.current !== next) return;
+        if (message) setProblem(message);
+        removeTab(id);
+      },
+    });
+    connectionRef.current = next;
+    setConnection(next);
+  }, [removeTab]);
+
+  useEffect(() => () => { attempt.current += 1; connectionRef.current?.end(); }, []);
+
+  const signedIn = useCallback((token, login) => {
+    loginRef.current = login;
+    setReview(false);
+    start(token);
+  }, [start]);
+
+  const reconnect = useCallback(async () => {
+    if (!loginRef.current || reconnecting) return;
+    setReconnecting(true);
+    setSftp({ token: null, connecting: false, error: '' });
+    setTabs((current) => (current.some((tab) => tab.id === 'main') ? current : [MAIN, ...current]));
+    setView((current) => (current === 'files' ? 'main' : current));
+    const mine = ++attempt.current;
+    try {
+      const token = await loginRef.current.mintToken();
+      if (mine === attempt.current) start(token);
+    } catch (err) {
+      if (mine === attempt.current) setProblem(err.response?.data?.error || 'Could not reconnect');
+    } finally { setReconnecting(false); }
+  }, [reconnecting, start]);
+
+  const changeDetails = () => {
+    attempt.current += 1;
+    loginRef.current = null;
+    connectionRef.current?.end();
+    connectionRef.current = null;
+    setSftp({ token: null, connecting: false, error: '' }); // it belongs to the old login
+    setConnection(null);
+    setTabs([MAIN]);
+    setView('main');
+    setTmux({ installed: false, sessions: [] });
+    setReview(true);
   };
 
-  const reconnectSsh = async () => {
-    if (!mintTokenRef.current || reconnecting) return;
-
-    setReconnecting(true);
-    setReconnectError('');
-    setSftpToken(null);
-    setSftpError('');
-    setActiveTab('terminal');
-    try {
-      setSshToken(await mintTokenRef.current());
-    } catch (e) {
-      setReconnectError(e.response?.data?.error || 'Failed to reconnect');
-    } finally {
-      setReconnecting(false);
-    }
+  const openTab = (tab) => {
+    const id = `t${nextTab.current++}`;
+    setTabs((current) => [...current, { id, ...tab }]);
+    setView(id);
+    connection.open(id, { kind: tab.kind, session: tab.session, mouse: tab.mouse });
+  };
+  const openSession = (session) => {
+    const existing = tabs.find((tab) => tab.session === session.id);
+    if (existing) setView(existing.id);
+    else openTab({ kind: 'tmux', session: session.id, title: session.name, mouse: settings.tmuxMouse });
   };
 
   const mintSftpToken = async () => {
-    const vmNode = routeNode(vm);
-    const { data } = await api.post('/sftp/connect', {
-      node: vmNode,
-      vmid: vm.vmid,
-      keyId: formRef.current.keyId,
-      passphrase: formRef.current.passphrase,
-    });
-    setSftpToken(data.token);
+    const login = loginRef.current;
+    const { data } = await api.post('/sftp/connect', { node: routeNode(vm), vmid: vm.vmid, keyId: login.keyId, passphrase: login.passphrase });
+    if (loginRef.current === login) setSftp({ token: data.token, connecting: false, error: '' });
     return data.token;
   };
-
   const openFiles = async () => {
-    if (sftpToken) {
-      setActiveTab('files');
-      return;
+    if (!sftp.token) {
+      setSftp({ token: null, connecting: true, error: '' });
+      const login = loginRef.current;
+      try { await mintSftpToken(); }
+      catch (err) {
+        if (loginRef.current === login) setSftp({ token: null, connecting: false, error: err.response?.data?.error || 'Could not open the files' });
+        return;
+      }
+      if (loginRef.current !== login) return;
     }
-
-    setSftpConnecting(true);
-    setSftpError('');
-    try {
-      await mintSftpToken();
-      setActiveTab('files');
-    } catch (e) {
-      setSftpError(e.response?.data?.error || 'Failed to connect SFTP');
-    } finally {
-      setSftpConnecting(false);
-    }
+    setView('files');
   };
 
-  if (step === 'config') {
+  if (!connection) {
     return (
-      <div className="h-full overflow-y-auto p-5">
-        <SSHConnectForm vm={vm} onConnect={handleSshConnect} />
+      <div className="flex h-full min-h-0 flex-col">
+        {(leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
+        <div className="min-h-0 flex-1"><SshSignIn key={review ? 'review' : 'first'} vm={vm} onConnect={signedIn} review={review} problem={problem} /></div>
       </div>
     );
   }
 
+  const connected = isConnected(status);
+  const down = canReconnect(status);
+  const terminal = terminals.current[view];
+  const full = tabs.length >= MAX_TERMINALS;
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-1 px-3 py-1.5 border-b border-gray-700 bg-gray-900/80 shrink-0">
-        <TabButton active={activeTab === 'terminal'} onClick={() => setActiveTab('terminal')} icon={
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3" />
-          </svg>
-        }>Terminal</TabButton>
+    <div className="@container flex h-full min-h-0 flex-col" onKeyDown={(event) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f' && view !== 'files') { event.preventDefault(); setFinding(true); }
+    }}>
+      <Toolbar>
+        {leading}
+        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full">
+          {tabs.map((tab) => (
+            <span key={tab.id} className={`group flex h-7 shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+              <button type="button" role="tab" aria-selected={view === tab.id} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className="max-w-[12rem] truncate px-2.5 text-xs">
+                {tab.title}
+              </button>
+              {tabs.length > 1 && (
+                <button type="button" onClick={() => (connected ? connection.close(tab.id) : removeTab(tab.id))} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className="mr-1 p-0.5 text-gray-500 hover:text-white">
+                  <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || full} onClick={() => openTab({ kind: 'shell', title: `Shell ${nextShell.current++}` })} d="M12 5v14M5 12h14" />
+        <div className="flex-1" />
+        <span role="status" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-gray-400" title={loginRef.current?.target}>
+          <span className={`aaris-led ${connected ? 'aaris-led--ok' : down ? 'aaris-led--error' : 'aaris-led--warning aaris-led--pulse'}`} />
+          <span className="@max-md:sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
+        </span>
+        <button type="button" aria-pressed={view === 'files'} onClick={() => (view === 'files' ? setView(tabs[0].id) : openFiles())} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
+          {sftp.connecting ? 'Opening…' : 'Files'}
+        </button>
+        {connected && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} />}
+        <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
+        <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+        {trailing}
+      </Toolbar>
 
-        <TabButton
-          active={activeTab === 'files'}
-          onClick={openFiles}
-          loading={sftpConnecting}
-          icon={
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" />
-            </svg>
-          }
-        >Files</TabButton>
-
-        {sftpError && <span className="text-xs text-red-400 ml-2">{sftpError}</span>}
-      </div>
-
-      <div className={`min-h-0 flex-1 ${activeTab === 'terminal' ? '' : 'hidden'}`}>
-        <SSHTerminal
-          token={sshToken}
-          visible={visible && activeTab === 'terminal'}
-          onReconnect={reconnectSsh}
-          reconnecting={reconnecting}
-          reconnectError={reconnectError}
-        />
-      </div>
-
-      {activeTab === 'files' && sftpToken && (
-        <div className="min-h-0 flex-1 relative">
-          <SFTPBrowser token={sftpToken} onReconnect={mintSftpToken} />
+      {(down || problem || sftp.error) && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-300">
+          <span className="min-w-0 flex-1">{sftp.error || problem || 'The session ended.'}</span>
+          {down ? <>
+            <button type="button" onClick={reconnect} disabled={reconnecting} className="btn-primary px-3 py-1 font-medium">{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
+            <button type="button" onClick={changeDetails} className="text-gray-400 hover:text-white">Change sign-in details</button>
+          </> : <button type="button" onClick={() => { setProblem(''); setSftp((current) => ({ ...current, error: '' })); }} className="text-gray-400 hover:text-white">Dismiss</button>}
         </div>
       )}
+      {finding && view !== 'files' && <FindBar terminal={terminal} onClose={() => { setFinding(false); terminal?.endFind(); }} />}
+
+      <div className="relative min-h-0 flex-1">
+        {tabs.map((tab) => (
+          <TerminalView
+            key={tab.id}
+            ref={(handle) => { if (handle) terminals.current[tab.id] = handle; else delete terminals.current[tab.id]; }}
+            connection={connection}
+            channel={tab.id}
+            settings={settings}
+            active={visible && view === tab.id}
+            ended={down ? problem || 'The session ended.' : ''}
+            onReconnect={reconnect}
+          />
+        ))}
+        {view === 'files' && sftp.token && <div className="absolute inset-0 bg-gray-950"><SFTPBrowser token={sftp.token} onReconnect={mintSftpToken} /></div>}
+      </div>
+
+      {settingsOpen && <Modal title="Console settings" size="lg" onClose={() => { setSettingsOpen(false); terminal?.focus(); }}><div className="p-4"><ConsoleSettingsForm /></div></Modal>}
     </div>
   );
 }
 
-function TabButton({ active, onClick, icon, children, loading = false }) {
+function Toolbar({ children }) {
+  return <div className="relative flex min-h-9 shrink-0 items-center gap-1 border-b border-gray-800 bg-gray-900 px-2 @max-xl:flex-wrap">{children}</div>;
+}
+
+function IconButton({ label, onClick, disabled, d }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={loading}
-      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-        active
-          ? 'bg-gray-700 text-white'
-          : 'text-gray-400 hover:text-white hover:bg-gray-800'
-      } ${loading ? 'opacity-50' : ''}`}
-    >
-      {icon}
-      {loading ? 'Connecting...' : children}
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label} className="flex h-7 w-7 shrink-0 items-center justify-center text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent">
+      <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={d} /></svg>
     </button>
   );
 }
 
-function SSHTerminal({ token, visible, onReconnect, reconnecting = false, reconnectError = '' }) {
-  const containerRef = useRef(null);
-  const termRef = useRef(null);
-  const wsRef = useRef(null);
-  const fitAddonRef = useRef(null);
-  const resizeObserverRef = useRef(null);
-  const [status, setStatus] = useState(CONNECTING);
-
-  useEffect(() => {
-    let disposed = false;
-    setStatus(CONNECTING);
-
-    async function init() {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
-        import('@xterm/xterm'),
-        import('@xterm/addon-fit'),
-      ]);
-
-      if (disposed) { console.warn('[SSH] disposed after xterm import'); return; }
-      if (!containerRef.current) { console.warn('[SSH] containerRef null after xterm import'); return; }
-
-      const fitAddon = new FitAddon();
-      fitAddonRef.current = fitAddon;
-
-      const term = new Terminal({
-        cursorBlink: true,
-        fontSize: 14,
-        fontFamily: "'IBM Plex Mono', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, monospace",
-        theme: {
-          background: '#0b0d11',
-          foreground: '#e9ecef',
-          cursor: '#ff5a1f',
-          selectionBackground: '#3a3f47',
-          black: '#0b0d11',
-          red: '#e5484d',
-          green: '#3fd97f',
-          yellow: '#ffb224',
-          blue: '#8b939e',
-          magenta: '#ff8a55',
-          cyan: '#39c5cf',
-          white: '#e9ecef',
-        },
-      });
-
-      term.loadAddon(fitAddon);
-      term.open(containerRef.current);
-      fitAddon.fit();
-      termRef.current = term;
-
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const wsUrl = `${proto}://${window.location.host}/api/ssh`;
-      console.log('[SSH] opening authenticated WebSocket');
-      const ws = new WebSocket(wsUrl, ['vmmgr-shell', `vmmgr-token-${token}`]);
-      wsRef.current = ws;
-
-      const sendSize = () => {
-        if (ws.readyState === 1 && termRef.current) {
-          ws.send(JSON.stringify({
-            type: 'resize',
-            cols: termRef.current.cols,
-            rows: termRef.current.rows,
-          }));
-        }
-      };
-
-      ws.onopen = sendSize;
-
-      ws.onmessage = (e) => {
-        try {
-          const msg = JSON.parse(e.data);
-          if (msg.type === 'data') {
-            const bin = atob(msg.data);
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-            term.write(bytes);
-          } else if (msg.type === 'status') {
-            setStatus(msg.status === 'connected' ? CONNECTED : DISCONNECTED);
-            // The size sent on open can arrive before the backend listens for it.
-            if (msg.status === 'connected') sendSize();
-          } else if (msg.type === 'error') {
-            term.write(`\r\n\x1b[31mError: ${msg.error}\x1b[0m\r\n`);
-            setStatus(CONNECTION_ERROR);
-          }
-        } catch {
-        }
-      };
-
-      ws.onclose = (e) => {
-        console.warn('[SSH] WebSocket closed, code:', e.code, 'reason:', e.reason);
-        term.write('\r\n\x1b[33mConnection closed — use Reconnect to start a new session.\x1b[0m\r\n');
-        setStatus(DISCONNECTED);
-      };
-
-      ws.onerror = (e) => {
-        console.error('[SSH] WebSocket error', e);
-        setStatus(CONNECTION_ERROR);
-      };
-
-      term.onData((data) => {
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'data', data: stringToBase64Utf8(data) }));
-        }
-      });
-
-      term.onResize(({ cols, rows }) => {
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'resize', cols, rows }));
-        }
-      });
-
-      const resizeObserver = new ResizeObserver(() => {
-        try {
-          fitAddon.fit();
-          sendSize();
-        } catch {
-        }
-      });
-      resizeObserver.observe(containerRef.current);
-      resizeObserverRef.current = resizeObserver;
-    }
-
-    init();
-
-    return () => {
-      disposed = true;
-      resizeObserverRef.current?.disconnect();
-      wsRef.current?.close();
-      termRef.current?.dispose();
-    };
-  }, [token]);
-
-  useEffect(() => {
-    if (!visible || !termRef.current || !fitAddonRef.current) return undefined;
-
-    const timer = window.setTimeout(() => {
-      try {
-        fitAddonRef.current?.fit();
-        if (wsRef.current?.readyState === 1) {
-          wsRef.current.send(JSON.stringify({
-            type: 'resize',
-            cols: termRef.current.cols,
-            rows: termRef.current.rows,
-          }));
-        }
-      } catch {
-      }
-    }, 80);
-
-    return () => window.clearTimeout(timer);
-  }, [visible]);
-
+function FindBar({ terminal, onClose }) {
+  const [query, setQuery] = useState('');
+  const [missing, setMissing] = useState(false);
+  const find = (text, backwards) => setMissing(!!text && !terminal?.find(text, backwards));
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-700 bg-gray-900 shrink-0">
-        <span className={`text-xs px-2 py-0.5 rounded ${
-          isConnected(status) ? 'bg-green-900 text-green-300' : 'bg-gray-800 text-gray-400'
-        }`}>{reconnecting ? 'Reconnecting...' : status}</span>
-
-        {onReconnect && canReconnect(status) && (
-          <button
-            type="button"
-            onClick={onReconnect}
-            disabled={reconnecting}
-            className="text-xs px-3 py-1 rounded btn-primary disabled:opacity-40 disabled:cursor-not-allowed font-medium"
-            title="Open a new SSH session with the same key and host settings"
-          >
-            {reconnecting ? 'Reconnecting...' : 'Reconnect'}
-          </button>
-        )}
-
-        {reconnectError && <span className="text-xs text-red-400">{reconnectError}</span>}
-      </div>
-
-      <div ref={containerRef} className="flex-1 min-h-0 bg-[#0b0d11] p-1" />
+    <div className="flex shrink-0 items-center gap-2 border-b border-gray-800 bg-gray-900 px-2 py-1">
+      <input
+        autoFocus
+        value={query}
+        aria-label="Search the output"
+        placeholder="Search the output"
+        onChange={(event) => { setQuery(event.target.value); find(event.target.value, true); }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') { event.preventDefault(); find(query, !event.shiftKey); }
+          if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
+        }}
+        className="input !w-64 !py-1 !text-xs"
+      />
+      <button type="button" onClick={() => find(query, true)} className="text-xs text-gray-400 hover:text-white">Previous</button>
+      <button type="button" onClick={() => find(query, false)} className="text-xs text-gray-400 hover:text-white">Next</button>
+      <span role="status" className="text-xs text-gray-400">{missing ? 'Not found' : ''}</span>
+      <div className="flex-1" />
+      <button type="button" onClick={onClose} className="text-xs text-gray-400 hover:text-white">Close</button>
     </div>
   );
 }

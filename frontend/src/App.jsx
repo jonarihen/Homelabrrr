@@ -2,6 +2,7 @@ import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, N
 import { isValidVmRoute } from './utils/apiPath.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { ConsoleSessionsProvider } from './contexts/ConsoleSessionsContext.jsx';
+import { ConsoleSettingsProvider } from './contexts/ConsoleSettingsContext.jsx';
 import { FeedbackProvider } from './contexts/FeedbackContext.jsx';
 import ReauthPrompt from './components/account/ReauthPrompt.jsx';
 import Login from './pages/Login.jsx';
@@ -111,9 +112,11 @@ function RootRedirect() {
 // navigation while they hold unsaved changes (useBlocker).
 function RootLayout() {
   return (
-    <ConsoleSessionsProvider>
-      <Outlet />
-    </ConsoleSessionsProvider>
+    <ConsoleSettingsProvider>
+      <ConsoleSessionsProvider>
+        <Outlet />
+      </ConsoleSessionsProvider>
+    </ConsoleSettingsProvider>
   );
 }
 
@@ -136,7 +139,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/provision" element={<PrivateRoute><ProvisionPage /></PrivateRoute>} />
     <Route path="/websites" element={<PrivateRoute><WebsitesPage /></PrivateRoute>} />
     <Route path="/ssh-keys" element={<PrivateRoute><SSHKeysPage /></PrivateRoute>} />
-    <Route path="/account" element={<PrivateRoute allow2faBypass><AccountPage /></PrivateRoute>} />
+    <Route path="/account/:section?" element={<PrivateRoute allow2faBypass><AccountPage /></PrivateRoute>} />
 
     <Route path="/admin" element={<AdminRoute><AdminLayout /></AdminRoute>}>
       <Route index element={<AdminIndexRedirect />} />

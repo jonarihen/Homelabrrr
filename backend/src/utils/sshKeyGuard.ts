@@ -33,6 +33,18 @@ function readString(data: Buffer, offset: number): { value: Buffer; next: number
   return { value: data.subarray(offset + 4, offset + 4 + length), next: offset + 4 + length };
 }
 
+/** Does this private key need a passphrase? Reads the key's own header, without parsing it. */
+export function isPassphraseProtected(privateKey: string): boolean {
+  const match = OPENSSH_RE.exec(privateKey.trim());
+  if (match) {
+    // The cipher is named inside the base64 body; "none" means unprotected.
+    const data = Buffer.from(match[1], 'base64');
+    const cipher = data.subarray(0, 15).toString('utf8') === 'openssh-key-v1\0' ? readString(data, 15) : null;
+    return !!cipher && cipher.value.toString('utf8') !== 'none';
+  }
+  return /^(-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type: 4,ENCRYPTED|Encryption: aes)/m.test(privateKey);
+}
+
 // bcrypt rounds stated by an OpenSSH key, or null when it has none (or is not one).
 function openSshBcryptRounds(key: string): number | null {
   const match = OPENSSH_RE.exec(key);

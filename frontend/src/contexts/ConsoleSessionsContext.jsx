@@ -354,7 +354,7 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
       onMouseDown={() => onFocus(session.id)}
     >
       <div
-        className="flex items-center justify-between gap-3 border-b border-gray-700 bg-gray-950 px-4 py-3 cursor-move shrink-0 touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500"
+        className="flex items-center justify-between gap-3 border-b border-gray-700 bg-gray-950 py-1.5 pl-3 pr-1.5 cursor-move shrink-0 touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500"
         onPointerDown={startDrag}
         onKeyDown={handleMoveKey}
         onFocus={() => onFocus(session.id)}
@@ -363,14 +363,10 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
         aria-roledescription="movable window"
         aria-label={`Move ${consoleTitle(session)} window (arrow keys, Shift for larger steps)`}
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm text-white font-semibold">
-            <SessionTypeBadge type={session.type} />
-            <span className="truncate">{consoleTitle(session)}</span>
-          </div>
-          <p className="mt-0.5 truncate font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500">
-            {displayNode(session.vm.node)} / {session.vm.vmid}
-          </p>
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-white">
+          <SessionTypeBadge type={session.type} compact />
+          <span className="truncate">{consoleTitle(session)}</span>
+          <span className="shrink-0 font-mono text-[11px] font-normal text-gray-400">{displayNode(session.vm.node)}/{session.vm.vmid}</span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">

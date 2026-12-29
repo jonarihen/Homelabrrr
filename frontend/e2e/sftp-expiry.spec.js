@@ -11,7 +11,7 @@ async function openFiles(page) {
     id: 11, username: 'operator', isAdmin: false, twoFactorEnabled: true, require2fa: false, permissions: {},
   } }));
   await page.route('**/api/vms/1~pve/101/status', route => route.fulfill({ json: { name: 'test-vm' } }));
-  await page.route('**/api/ssh/keys', route => route.fulfill({ json: [{ id: 1, name: 'test-key' }] }));
+  await page.route('**/api/ssh/keys', route => route.fulfill({ json: [{ id: 1, name: 'test-key', encrypted: true }] }));
   await page.route('**/api/ssh/config/1~pve/101', route => route.fulfill({ json: {
     host: '192.0.2.10', port: 22, username: 'root', hostFingerprint: 'SHA256:test',
   } }));
@@ -32,7 +32,7 @@ async function openFiles(page) {
     return route.fulfill({ json: { path: '/home/operator', entries } });
   });
   await page.goto('/ssh/1~pve/101');
-  await page.locator('input[placeholder="Leave empty if none"]').fill('test-passphrase');
+  await page.getByLabel('Key passphrase').fill('test-passphrase');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Files', exact: true }).click();
@@ -88,7 +88,7 @@ for (const operation of ['ls', 'download', 'upload', 'mkdir', 'delete', 'rename'
     expect(connectBodies[1]).toEqual(connectBodies[0]);
     expect(listings.at(-1)).toEqual({ token: 'sftp-token-2', path: '/home/operator' });
     expect(await page.evaluate(() => window.sftpPageMarker)).toBe('still-mounted');
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('tab', { name: 'Shell', exact: true }).click();
     await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   });
 }

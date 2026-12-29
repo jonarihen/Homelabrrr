@@ -20,6 +20,10 @@ let refuseShell = false;
 let shellDelayMs = 0;
 /** Terminal sizes the guest was told about, oldest first. */
 let guestSizes: string[] = [];
+/** Commands run on their own channel, and what the guest answers to them. */
+let guestCommands: string[] = [];
+let answer: (command: string) => { code: number; output?: string } | 'interactive' = () => ({ code: 0 });
+let guestTerminals: any[] = [];
 
 const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
   liveConnections += 1;
@@ -35,7 +39,16 @@ const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
       session.on('window-change', (accept, _reject, { cols, rows }) => { guestSizes.push(`resize ${cols}x${rows}`); accept?.(); });
       session.on('shell', (accept, reject) => {
         if (refuseShell) { reject(); return; }
-        setTimeout(() => { if (!closed) accept(); }, shellDelayMs);
+        setTimeout(() => { if (!closed) guestTerminals.push(accept()); }, shellDelayMs);
+      });
+      session.on('exec', (accept, _reject, { command }) => {
+        guestCommands.push(command);
+        const reply = answer(command);
+        const stream = accept();
+        if (reply === 'interactive') { guestTerminals.push(stream); return; }
+        if (reply.output) stream.write(reply.output);
+        stream.exit(reply.code);
+        stream.end();
       });
     });
   });
@@ -151,6 +164,129 @@ test('a terminal resized while the shell is opening, and after, reaches the gues
   assert.deepEqual(guestSizes.slice(2), ['resize 120x40']);
   ws.close();
   await waitForConnectionsToClose();
+});
+
+async function until(check: () => unknown, what: string) {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+const text = (value: string) => Buffer.from(value).toString('base64');
+
+async function openConsole(t) {
+  guestSizes = []; guestCommands = []; guestTerminals = [];
+  const ws = fakeClient();
+  t.after(() => { answer = () => ({ code: 0 }); ws.close(); });
+  await proxySshShell(ws, session());
+  await until(() => ws.sent.some((m) => m.type === 'opened' && m.ch === 'main'), 'the shell');
+  const say = (msg: unknown) => ws.emit('message', JSON.stringify(msg));
+  const got = (type: string, ch: string) => ws.sent.filter((m) => m.type === type && m.ch === ch);
+  return { ws, say, got };
+}
+
+test('a second terminal shares the connection and is kept apart from the first', async (t) => {
+  const { say, got, ws } = await openConsole(t);
+  say({ type: 'open', ch: 't1', kind: 'shell', cols: 100, rows: 30 });
+  await until(() => got('opened', 't1').length, 'the second terminal');
+  assert.equal(guestSizes.at(-1), 'pty 100x30');
+  assert.equal(liveConnections, 1);
+
+  const heard: string[] = [];
+  guestTerminals[0].on('data', (d) => heard.push(`main:${d}`));
+  guestTerminals[1].on('data', (d) => heard.push(`t1:${d}`));
+  say({ type: 'data', data: text('a') });
+  say({ type: 'data', ch: 't1', data: text('b') });
+  await until(() => heard.length === 2, 'input');
+  assert.deepEqual(heard.sort(), ['main:a', 't1:b']);
+  guestTerminals[1].write('hello');
+  await until(() => got('data', 't1').length, 'output');
+  assert.equal(got('data', 'main').length, 0);
+
+  // Closing one leaves the console open; closing the last one ends it.
+  say({ type: 'close', ch: 't1' });
+  await until(() => got('closed', 't1').length, 'the second terminal to close');
+  assert.equal(ws.readyState, 1);
+  say({ type: 'close', ch: 'main' });
+  await until(() => ws.readyState !== 1, 'the console to end');
+  assert.ok(ws.sent.some((m) => m.status === 'disconnected'));
+  await waitForConnectionsToClose();
+});
+
+test('the console survives its first shell while another terminal is open', async (t) => {
+  const { say, got, ws } = await openConsole(t);
+  say({ type: 'open', ch: 't1', kind: 'shell' });
+  await until(() => got('opened', 't1').length, 'the second terminal');
+  guestTerminals[0].exit(0); guestTerminals[0].end();
+  await until(() => got('closed', 'main').length, 'the shell to exit');
+  assert.equal(ws.readyState, 1);
+});
+
+test('the number of terminals is limited, and bad channel ids are ignored', async (t) => {
+  const { say, got, ws } = await openConsole(t);
+  for (let i = 1; i <= 8; i += 1) say({ type: 'open', ch: `t${i}`, kind: 'shell' });
+  await until(() => got('opened', 't7').length && got('closed', 't8').length, 'the terminals');
+  assert.match(String(got('closed', 't8')[0].error), /At most 8/);
+  const before = ws.sent.length;
+  for (const ch of ['../x', 'a b', '', 5, null, {}]) say({ type: 'open', ch, kind: 'shell' });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(ws.sent.length, before);
+});
+
+test('tmux sessions are listed, created, ended and attached beside the shell', async (t) => {
+  let sessions = '$0|1|0|1798583000|0|bash|work\n';
+  answer = (command) => {
+    if (command.includes('attach-session')) return 'interactive';
+    if (command.includes('new-session')) { sessions += '$1|1|0|1798583100|0|bash|fresh\n'; return { code: 0, output: '$1\n' }; }
+    if (command.includes('kill-session')) { sessions = '$1|1|0|1798583100|0|bash|fresh\n'; return { code: 0 }; }
+    return { code: 0, output: sessions };
+  };
+  const { say, got, ws } = await openConsole(t);
+  const ask = async (msg: Record<string, unknown>) => {
+    say({ type: 'tmux', ...msg });
+    await until(() => ws.sent.some((m) => m.type === 'tmux' && m.id === msg.id), `tmux ${msg.action}`);
+    return ws.sent.find((m) => m.type === 'tmux' && m.id === msg.id) as any;
+  };
+  const names = (reply: any) => reply.sessions.map((s: any) => s.name);
+
+  assert.deepEqual(names(await ask({ id: 1, action: 'list' })), ['work']);
+  const created = await ask({ id: 2, action: 'create', name: 'fresh' });
+  assert.equal(created.created, '$1');
+  assert.deepEqual(names(created), ['fresh', 'work']);
+  assert.deepEqual(names(await ask({ id: 3, action: 'kill', session: '$0' })), ['fresh']);
+
+  say({ type: 'open', ch: 'x1', kind: 'tmux', session: '$1', cols: 120, rows: 40 });
+  await until(() => got('opened', 'x1').length, 'the session');
+  assert.match(guestCommands.at(-1)!, /mouse on.*attach-session/);
+  assert.equal(guestSizes.at(-1), 'pty 120x40');
+  // Detaching ends the client on the guest, which closes only that terminal.
+  guestTerminals.at(-1).exit(0); guestTerminals.at(-1).end();
+  await until(() => got('closed', 'x1').length, 'the session to detach');
+  assert.equal(ws.readyState, 1);
+});
+
+test('a guest without tmux, one without sessions, and malformed requests are told apart', async (t) => {
+  const { say, ws, got } = await openConsole(t);
+  let id = 0;
+  const ask = async (msg: Record<string, unknown>) => {
+    id += 1; const mine = id;
+    say({ type: 'tmux', id: mine, ...msg });
+    await until(() => ws.sent.some((m) => m.type === 'tmux' && m.id === mine), 'an answer');
+    return ws.sent.find((m) => m.type === 'tmux' && m.id === mine) as any;
+  };
+  answer = () => ({ code: 127 });
+  assert.deepEqual(await ask({ action: 'list' }), { type: 'tmux', id: 1, installed: false, sessions: [] });
+  answer = () => ({ code: 1 });
+  assert.deepEqual(await ask({ action: 'list' }), { type: 'tmux', id: 2, installed: true, sessions: [] });
+
+  guestCommands = [];
+  assert.match((await ask({ action: 'create', name: 'a; reboot' })).error, /letters/);
+  assert.match((await ask({ action: 'kill', session: '$1; reboot' })).error, /Unknown/);
+  assert.match((await ask({ action: 'reboot' })).error, /Unknown/);
+  say({ type: 'open', ch: 'x1', kind: 'tmux', session: '$1 $(reboot)' });
+  await until(() => got('closed', 'x1').length, 'the refusal');
+  assert.deepEqual(guestCommands, []);
 });
 
 test('a host key mismatch is reported without connecting', async () => {

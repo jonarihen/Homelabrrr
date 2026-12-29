@@ -78,6 +78,14 @@ export const users = pgTable(
   (t) => [index('idx_users_role').on(t.role_id)]
 );
 
+// Personal settings, one row per user once they change something. Each column is
+// cleaned by its own module (console: utils/consoleSettings.ts).
+export const userPreferences = pgTable('user_preferences', {
+  user_id: integer('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  console: jsonb('console').notNull().default({}),
+  updated_at: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
 // ─── Sessions (express-session store; not in db.ts — created at runtime) ─────
 
 export const sessions = pgTable(

@@ -190,6 +190,13 @@
       "when": 1798374817649,
       "tag": "0026_verify_forward_creators",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798583782495,
+      "tag": "0027_console_preferences",
+      "breakpoints": true
     }
   ]
 }

@@ -72,8 +72,13 @@ export const vmSshUserConfigs = pgTable(
     node: text('node').notNull(),
     vmid: integer('vmid').notNull(),
     username: text('username').default('root'),
+    // The key this user last signed in with, so the console can reconnect by itself.
+    key_id: integer('key_id').references(() => sshKeys.id, { onDelete: 'set null' }),
   },
-  (t) => [uniqueIndex('vm_ssh_user_configs_user_node_vmid_unique').on(t.user_id, t.node, t.vmid)]
+  (t) => [
+    uniqueIndex('vm_ssh_user_configs_user_node_vmid_unique').on(t.user_id, t.node, t.vmid),
+    index('idx_vm_ssh_user_configs_key').on(t.key_id),
+  ]
 );
 
 export const vmLeases = pgTable(

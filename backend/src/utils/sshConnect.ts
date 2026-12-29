@@ -4,6 +4,9 @@ import { assertSafePrivateKey } from './sshKeyGuard.ts';
 import { normalizeSshHostFingerprint, sshHostFingerprint } from './sshHostKey.ts';
 import { sshClientError } from './sshError.ts';
 import { log } from './logger.ts';
+import {
+  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseSessions,
+} from './tmux.ts';
 
 // Decrypting a passphrase-protected key runs a deliberately slow KDF on the
 // event loop, and every SFTP operation opens a new connection. Keep the parsed
@@ -46,9 +49,10 @@ export function keyAuthOptions(username: string, privateKey: string, passphrase?
  *
  * @param {{host:string, port:number, username:string, privateKey:string, passphrase?:string, hostFingerprint:string}} opts
  * @param {AbortSignal} [signal] ends the client if aborted before it is ready
+ * @param {object} [options] extra ssh2 connect options
  * @returns {Promise<import('ssh2').Client>}
  */
-export function createSshConnection({ host, port, username, privateKey, passphrase, hostFingerprint }, signal?: AbortSignal) {
+export function createSshConnection({ host, port, username, privateKey, passphrase, hostFingerprint }, signal?: AbortSignal, options = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error('SSH connection aborted'));
@@ -82,6 +86,7 @@ export function createSshConnection({ host, port, username, privateKey, passphra
         username,
         ...keyAuthOptions(username, privateKey, passphrase),
         readyTimeout: 10000,
+        ...options,
         hostVerifier: (key) => {
           const presented = sshHostFingerprint(key);
           if (presented !== expectedFingerprint) {
@@ -102,45 +107,194 @@ const SSH_HIGH_WATER = 1024 * 1024;
 const SSH_HARD_LIMIT = 16 * 1024 * 1024;
 const isTerminalSize = (value: unknown) => Number.isInteger(value) && (value as number) > 0 && (value as number) <= 1000;
 
+const MAIN = 'main';
+// sshd allows ten sessions per connection by default; leave room for the
+// short-lived commands behind the tmux menu.
+const MAX_CHANNELS = 8;
+const COMMAND_TIMEOUT_MS = 10_000;
+const COMMAND_MAX_OUTPUT = 64 * 1024;
+const isChannelId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9-]{1,32}$/.test(value);
+
+interface Size { rows: number; cols: number }
+interface Channel { size: Size; stream: any; closing: boolean }
+
+// Run one command on its own channel and collect its (bounded) output.
+function runCommand(conn, command: string): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve, reject) => {
+    conn.exec(command, (err, stream) => {
+      if (err) { reject(err); return; }
+      let output = '';
+      let code: number | null = null;
+      const timer = setTimeout(() => { stream.close(); reject(new Error('Command timed out')); }, COMMAND_TIMEOUT_MS);
+      stream.on('data', (chunk) => { if (output.length < COMMAND_MAX_OUTPUT) output += chunk.toString('utf8'); });
+      stream.stderr.on('data', () => { /* drained so the command cannot block on it */ });
+      stream.on('exit', (value) => { code = value ?? null; });
+      stream.on('close', () => { clearTimeout(timer); resolve({ code, output: output.slice(0, COMMAND_MAX_OUTPUT) }); });
+    });
+  });
+}
+
+// One request from the console's tmux menu. Every action answers with the
+// current sessions, so the menu never shows a stale list.
+async function runTmux(conn, msg) {
+  let created = '';
+  if (msg.action === 'create') {
+    if (!isTmuxSessionName(msg.name)) return { error: 'Use letters, digits, - and _ in the name (at most 50)' };
+    const result = await runCommand(conn, createCommand(msg.name));
+    if (result.code === 127) return { installed: false, sessions: [] };
+    if (result.code !== 0) return { error: 'tmux could not create the session. The name may already be in use.' };
+    created = result.output.trim();
+  } else if (msg.action === 'kill') {
+    if (!isTmuxSessionId(msg.session)) return { error: 'Unknown tmux session' };
+    await runCommand(conn, killCommand(msg.session));
+  } else if (msg.action !== 'list') {
+    return { error: 'Unknown tmux action' };
+  }
+  const { code, output } = await runCommand(conn, listCommand());
+  // Any other failure is tmux saying that no server, so no session, is running.
+  return { installed: code !== 127, sessions: code === 0 ? parseSessions(output) : [], ...(isTmuxSessionId(created) ? { created } : {}) };
+}
+
 /**
- * Bridge a browser WebSocket (the `/api/ssh` console) to an interactive shell
- * on the target. The client's close handler is registered before the
- * handshake, so a tab closed mid-connect still ends the SSH session.
+ * Bridge a browser WebSocket (the `/api/ssh` console) to interactive terminals
+ * on the target. One SSH connection carries several channels: the shell that
+ * opens with the console ("main"), further shells, and attached tmux sessions.
+ * Messages without a channel id mean "main".
+ *
+ * The client's handlers are registered before the handshake, so a tab closed
+ * mid-connect still ends the SSH session.
  */
 export async function proxySshShell(clientWs, sshSession) {
   const { requestId, node, vmid, port } = sshSession;
   let conn = null;
   let clientGone = false;
+  const channels = new Map<string, Channel>();
   // The browser reports its size as soon as the socket opens, long before there
   // is a shell to resize. Keep the latest one so the PTY starts at that size
   // instead of ssh2's 80x24 default.
-  let shell = null;
-  let size = { rows: 24, cols: 80 };
+  channels.set(MAIN, { size: { rows: 24, cols: 80 }, stream: null, closing: false });
+
+  const send = (payload) => { if (clientWs.readyState === 1) clientWs.send(JSON.stringify(payload)); };
+  const failConsole = (err) => {
+    if (clientWs.readyState !== 1) return;
+    send({ type: 'error', ...sshClientError(err) });
+    clientWs.close();
+  };
+
+  // A browser that stops reading must not make the portal buffer the guest's
+  // output without limit: pause the terminals while the socket is behind, and
+  // give up on one that never drains.
+  const paused = new Set<any>();
+  const forward = (id: string, stream) => (data) => {
+    if (clientWs.readyState !== 1) return;
+    clientWs.send(JSON.stringify({ type: 'data', ch: id, data: data.toString('base64') }), () => {
+      if (clientWs.bufferedAmount >= SSH_LOW_WATER) return;
+      for (const waiting of paused) waiting.resume?.();
+      paused.clear();
+    });
+    if (clientWs.bufferedAmount > SSH_HARD_LIMIT) {
+      clientWs.terminate();
+      conn.end();
+    } else if (clientWs.bufferedAmount > SSH_HIGH_WATER) {
+      stream.pause?.();
+      paused.add(stream);
+    }
+  };
+
+  const channelEnded = (id: string, error?: string) => {
+    if (!channels.delete(id)) return;
+    send({ type: 'closed', ch: id, ...(error ? { error } : {}) });
+    // The console lives as long as any of its terminals.
+    if (channels.size) return;
+    send({ type: 'status', status: 'disconnected' });
+    if (clientWs.readyState === 1) clientWs.close();
+    conn.end();
+  };
+
+  const startChannel = (id: string, command?: string) => {
+    const channel = channels.get(id)!;
+    const requested = channel.size;
+    const pty = { term: 'xterm-256color', ...requested };
+    const opened = (err, stream) => {
+      if (err) {
+        if (id === MAIN) { failConsole(err); conn.end(); }
+        else channelEnded(id, 'The server refused another terminal on this connection');
+        return;
+      }
+      channel.stream = stream;
+      // Resized, or closed again, while it was opening.
+      if (channel.size !== requested) stream.setWindow(channel.size.rows, channel.size.cols, 0, 0);
+      if (channel.closing) stream.close();
+      stream.on('data', forward(id, stream));
+      stream.stderr.on('data', forward(id, stream));
+      stream.on('close', () => { paused.delete(stream); channelEnded(id); });
+      send({ type: 'opened', ch: id });
+    };
+    if (command) conn.exec(command, { pty }, opened);
+    else conn.shell(pty, opened);
+  };
+
+  let tmuxBusy = false;
+  const handleTmux = async (msg) => {
+    const reply = (payload) => send({ type: 'tmux', id: msg.id, ...payload });
+    if (!conn || !channels.size) return reply({ error: 'Not connected yet' });
+    if (tmuxBusy) return reply({ error: 'tmux is still answering the previous request' });
+    tmuxBusy = true;
+    try { reply(await runTmux(conn, msg)); }
+    catch { reply({ error: 'The server did not answer the tmux request' }); }
+    finally { tmuxBusy = false; }
+  };
+
+  let ready = false;
   clientWs.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw);
-      if (msg.type !== 'resize' || !isTerminalSize(msg.cols) || !isTerminalSize(msg.rows)) return;
-      size = { rows: msg.rows, cols: msg.cols };
-      shell?.setWindow(size.rows, size.cols, 0, 0);
+      if (msg?.type === 'tmux') { if (Number.isInteger(msg.id)) void handleTmux(msg); return; }
+      const id = msg.ch === undefined ? MAIN : msg.ch;
+      if (!isChannelId(id)) return;
+      const channel = channels.get(id);
+      const size = isTerminalSize(msg.cols) && isTerminalSize(msg.rows) ? { rows: msg.rows, cols: msg.cols } : null;
+      if (msg.type === 'open') {
+        if (channel || !ready) return;
+        const attach = msg.kind === 'tmux';
+        if (channels.size >= MAX_CHANNELS || (attach && !isTmuxSessionId(msg.session))) {
+          send({ type: 'closed', ch: id, error: attach && channels.size < MAX_CHANNELS ? 'Unknown tmux session' : `At most ${MAX_CHANNELS} terminals per connection` });
+          return;
+        }
+        channels.set(id, { size: size ?? { rows: 24, cols: 80 }, stream: null, closing: false });
+        try { startChannel(id, attach ? attachCommand(msg.session, msg.mouse !== false) : undefined); }
+        catch { channelEnded(id, 'The connection to the server was lost'); }
+        return;
+      }
+      if (!channel) return;
+      // Only a string: Buffer.from treats any object with a "length" as an
+      // array of that size, so a tiny message could allocate gigabytes.
+      if (msg.type === 'data' && typeof msg.data === 'string') {
+        channel.stream?.write(Buffer.from(msg.data, 'base64'));
+      } else if (msg.type === 'resize' && size) {
+        channel.size = size;
+        channel.stream?.setWindow(size.rows, size.cols, 0, 0);
+      } else if (msg.type === 'close') {
+        channel.closing = true;
+        channel.stream?.close();
+      }
     } catch { /* ignore bad messages */ }
   });
   const handshake = new AbortController();
   clientWs.on('close', () => {
     clientGone = true;
     handshake.abort();
+    for (const { stream } of channels.values()) stream?.close();
     conn?.end();
   });
 
   try {
-    conn = await createSshConnection(sshSession, handshake.signal);
+    // Keepalives stop firewalls from dropping a terminal that sits idle.
+    conn = await createSshConnection(sshSession, handshake.signal, { keepaliveInterval: 30_000, keepaliveCountMax: 4 });
   } catch (err) {
     if (clientGone) return;
-    const clientError = sshClientError(err);
-    log('error', 'ssh_connection_failed', { requestId, node, vmid, code: clientError.code, errorName: err?.name || 'Error' });
-    if (clientWs.readyState === 1) {
-      clientWs.send(JSON.stringify({ type: 'error', ...clientError }));
-      clientWs.close();
-    }
+    log('error', 'ssh_connection_failed', { requestId, node, vmid, code: sshClientError(err).code, errorName: err?.name || 'Error' });
+    failConsole(err);
     return;
   }
 
@@ -150,82 +304,24 @@ export async function proxySshShell(clientWs, sshSession) {
   }
 
   log('info', 'ssh_connected', { requestId, node, vmid, port });
-  clientWs.send(JSON.stringify({ type: 'status', status: 'connected' }));
+  send({ type: 'status', status: 'connected' });
 
   // createSshConnection's own error listener only settles the handshake; a
   // transport failure after ready (e.g. ECONNRESET) is reported here.
   conn.on('error', (err) => {
-    const clientError = sshClientError(err);
-    log('error', 'ssh_connection_failed', { requestId, node, vmid, code: clientError.code, errorName: err?.name || 'Error' });
-    if (clientWs.readyState === 1) {
-      clientWs.send(JSON.stringify({ type: 'error', ...clientError }));
-      clientWs.close();
-    }
+    log('error', 'ssh_connection_failed', { requestId, node, vmid, code: sshClientError(err).code, errorName: err?.name || 'Error' });
+    failConsole(err);
   });
   conn.on('close', () => {
     if (clientWs.readyState === 1) clientWs.close();
   });
 
-  const failShell = (err) => {
-    if (clientWs.readyState === 1) {
-      clientWs.send(JSON.stringify({ type: 'error', ...sshClientError(err) }));
-      clientWs.close();
-    }
-    conn.end();
-  };
-
   // ssh2 throws "Not connected" synchronously if the transport dropped right after ready.
   try {
-    const requested = size;
-    conn.shell({ term: 'xterm-256color', ...requested }, (err, stream) => {
-      if (err) {
-        failShell(err);
-        return;
-      }
-
-      shell = stream;
-      // Resized while the shell was opening.
-      if (size !== requested) stream.setWindow(size.rows, size.cols, 0, 0);
-
-      // A browser that stops reading must not make the portal buffer the
-      // guest's output without limit: pause the shell while the socket is
-      // behind, and give up on one that never drains.
-      const forward = (data) => {
-        if (clientWs.readyState !== 1) return;
-        clientWs.send(JSON.stringify({ type: 'data', data: data.toString('base64') }), () => {
-          if (stream.isPaused?.() && clientWs.bufferedAmount < SSH_LOW_WATER) stream.resume();
-        });
-        if (clientWs.bufferedAmount > SSH_HARD_LIMIT) {
-          clientWs.terminate();
-          conn.end();
-        } else if (clientWs.bufferedAmount > SSH_HIGH_WATER) {
-          stream.pause?.();
-        }
-      };
-      stream.on('data', forward);
-      stream.stderr.on('data', forward);
-
-      stream.on('close', () => {
-        if (clientWs.readyState === 1) {
-          clientWs.send(JSON.stringify({ type: 'status', status: 'disconnected' }));
-          clientWs.close();
-        }
-      });
-
-      clientWs.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw);
-          // Only a string: Buffer.from treats any object with a "length" as an
-          // array of that size, so a tiny message could allocate gigabytes.
-          if (msg.type === 'data' && typeof msg.data === 'string') {
-            stream.write(Buffer.from(msg.data, 'base64'));
-          }
-        } catch { /* ignore bad messages */ }
-      });
-
-      clientWs.on('close', () => stream.close());
-    });
+    startChannel(MAIN);
+    ready = true;
   } catch (err) {
-    failShell(err);
+    failConsole(err);
+    conn.end();
   }
 }

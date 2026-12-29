@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { and, count, eq } from 'drizzle-orm';
 import rateLimit from 'express-rate-limit';
-import { assertSafePrivateKey } from '../utils/sshKeyGuard.ts';
+import { assertSafePrivateKey, isPassphraseProtected } from '../utils/sshKeyGuard.ts';
 import { db } from '../db/client.ts';
 import { sshKeys, vmSshConfigs, vmSshUserConfigs } from '../db/schema/index.ts';
 import { requireAuth } from '../middleware/auth.ts';
@@ -22,6 +22,7 @@ import { log } from '../utils/logger.ts';
 import { withVmPolicyWrite } from '../utils/vmMigrationLock.ts';
 import { getVMConfig } from '../proxmox.ts';
 import { getGlobalSshConfig, getUserSshConfig } from '../utils/sshConfigLookup.ts';
+import { getConsoleSettings } from './preferences.ts';
 import { validateHost } from '../utils/validation.ts';
 import { validateVmRouteParams } from './vms/shared.ts';
 
@@ -104,9 +105,7 @@ router.get('/keys', async (req, res) => {
   const result = [];
   for (const k of keys) {
     const privateKey = decryptSecret(k.private_key);
-    const encrypted = privateKey.includes('ENCRYPTED')
-      || privateKey.includes('aes256-cbc')
-      || privateKey.includes('Encryption: aes');
+    const encrypted = isPassphraseProtected(privateKey);
     // Backfill: keys stored before public-key derivation (or added without one)
     // can be recovered here for any unencrypted key, so they become usable for
     // cloud-init provisioning without the user re-adding them.
@@ -218,12 +217,19 @@ router.get('/config/:node/:vmid', async (req, res) => {
     getVMConfig(node, vmid).then((c) => String(c?.ciuser || ''), () => ''),
     new Promise<string>((resolve) => setTimeout(resolve, 2000, '')),
   ]) : '';
-  if (!global && !userRow && !ciuser) return res.json(null);
+  // Then the user's own default, if they set one.
+  const defaults = await getConsoleSettings(req.session.userId);
+  const username = userRow?.username || ciuser || defaults.defaultUsername;
+  if (!global && !username) return res.json(null);
   res.json({
     host: global?.host || null,
     port: global?.port || 22,
     hostFingerprint: global?.host_fingerprint || '',
-    username: userRow?.username || ciuser || 'root',
+    username: username || 'root',
+    // The key last used for this VM, and whether everything a sign-in needs is
+    // saved, so the console can connect without asking again.
+    keyId: userRow?.key_id ?? null,
+    complete: !!(global?.host && global?.host_fingerprint && userRow?.username),
   });
 });
 
@@ -319,7 +325,7 @@ router.post('/connect', async (req, res) => {
   }
 
   const [key] = await db
-    .select({ private_key: sshKeys.private_key })
+    .select({ id: sshKeys.id, private_key: sshKeys.private_key })
     .from(sshKeys)
     .where(and(eq(sshKeys.id, parseInt(keyId, 10)), eq(sshKeys.user_id, req.session.userId)))
     .limit(1);
@@ -368,6 +374,9 @@ router.post('/connect', async (req, res) => {
     expires: Date.now() + 120_000,
   });
 
+  if (userRow && userRow.key_id !== key.id) {
+    await db.update(vmSshUserConfigs).set({ key_id: key.id }).where(eq(vmSshUserConfigs.id, userRow.id));
+  }
   await logAudit(req, 'ssh_session_created', `${node}/${vmid}`, `port=${port}${target.adminOverride ? '; admin override' : ''}`);
   res.json({ token });
 });
