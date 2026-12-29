@@ -11,7 +11,7 @@ export default defineConfig({
     target: 'esnext',
   },
   optimizeDeps: {
-    include: ['@novnc/novnc'],
+    include: ['@novnc/novnc', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11'],
   },
   server: {
     fs: {

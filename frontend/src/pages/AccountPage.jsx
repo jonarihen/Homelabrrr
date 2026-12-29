@@ -1,17 +1,29 @@
 import { useState, useEffect } from 'react';
+import { NavLink, useParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import api from '../api.js';
 import AccountSecuritySection from '../components/account/AccountSecuritySection.jsx';
+import ConsoleSettingsForm from '../components/ssh/ConsoleSettingsForm.jsx';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
 
 const inputCls = 'w-full bg-gray-800 border border-gray-700/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-all';
+
+const SECTIONS = [
+  { path: '', label: 'Profile & security', about: 'Your name, password and how you sign in.' },
+  { path: 'console', label: 'SSH console', about: 'How the browser console looks and behaves for you, on every VM.' },
+  { path: 'notifications', label: 'Notifications', about: 'What the portal may send about your resources.' },
+  { path: 'api', label: 'API access', about: 'Tokens for scripts, and how the portal sees your connection.' },
+];
 
 export default function AccountPage() {
   useDocumentTitle('Account');
   const { user, setUser } = useAuth();
   const enrollmentOnly = user?.twoFactorSetupRequired || (user?.require2fa && !user?.twoFactorEnabled);
+  const { section = '' } = useParams();
+  // Until 2FA is set up there is only one thing to do here.
+  const current = (!enrollmentOnly && SECTIONS.find((item) => item.path === section)) || SECTIONS[0];
 
   return (
     <Layout>
@@ -19,8 +31,17 @@ export default function AccountPage() {
         {/* Header */}
         <div>
           <h1 className="aaris-display text-xl text-gray-100">Account Settings</h1>
-          <p className="text-sm text-gray-500 mt-1">Manage your profile, password, and security</p>
+          <p className="text-sm text-gray-500 mt-1">{current.about}</p>
         </div>
+        {!enrollmentOnly && (
+          <nav aria-label="Account sections" className="flex flex-wrap gap-x-5 border-b border-gray-800">
+            {SECTIONS.map((item) => (
+              <NavLink key={item.path} to={item.path ? `/account/${item.path}` : '/account'} end className={({ isActive }) => `-mb-px border-b-2 py-2 text-sm transition-colors ${isActive ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
 
         {/* 2FA enforcement banner */}
         {user?.require2fa && !user?.twoFactorEnabled && (
@@ -35,22 +56,28 @@ export default function AccountPage() {
           </div>
         )}
 
-        {enrollmentOnly ? (
+        {enrollmentOnly && (
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5">
             <p className="text-sm text-white font-medium">Finish 2FA setup first</p>
             <p className="text-xs text-gray-500 mt-1.5">Username and password changes are locked until this account has a working second factor.</p>
           </div>
-        ) : (
+        )}
+        {current.path === '' && (
           <>
-            <UsernameSection user={user} setUser={setUser} />
-            <PasswordSection />
+            {!enrollmentOnly && <UsernameSection user={user} setUser={setUser} />}
+            {!enrollmentOnly && <PasswordSection />}
+            <TwoFactorSection user={user} setUser={setUser} />
+            {!enrollmentOnly && <AccountSecuritySection />}
           </>
         )}
-        <TwoFactorSection user={user} setUser={setUser} />
-        {!enrollmentOnly && <AccountSecuritySection />}
-        {!enrollmentOnly && <NotificationsSection />}
-        {!enrollmentOnly && <ConnectionSection />}
-        {!enrollmentOnly && <ApiTokensSection />}
+        {current.path === 'console' && <ConsoleSettingsForm />}
+        {current.path === 'notifications' && <NotificationsSection />}
+        {current.path === 'api' && (
+          <>
+            <ApiTokensSection />
+            <ConnectionSection />
+          </>
+        )}
       </div>
     </Layout>
   );

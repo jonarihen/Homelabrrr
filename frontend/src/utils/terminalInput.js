@@ -1,0 +1,62 @@
+// What the mouse wheel and the copy/paste keys do in the terminal (pure).
+
+// Mice report 100-120 px or 3 lines per notch, trackpads a stream of small
+// pixel steps. Everything becomes "notches"; the leftover is carried so slow
+// trackpad scrolling adds up instead of being rounded away.
+const PIXELS_PER_NOTCH = 100;
+const LINES_PER_NOTCH = 3;
+
+export function wheelLines({ deltaY, deltaMode }, linesPerNotch, carried = 0) {
+  const notches = deltaMode === 1 ? deltaY / LINES_PER_NOTCH : deltaMode === 2 ? Math.sign(deltaY) * 3 : deltaY / PIXELS_PER_NOTCH;
+  // Turning around drops what was left of the other direction.
+  const total = notches * linesPerNotch + (Math.sign(carried) === Math.sign(deltaY) ? carried : 0);
+  const lines = Math.trunc(total) || 0; // never -0
+  return { lines, carried: total - lines };
+}
+
+// nano draws its name in the first row. It is worth recognising because its
+// arrow keys only move the cursor; Alt+Up/Down scroll the text itself.
+export const isNanoTitle = (firstRow) => /^\s*(GNU )?nano \d/.test(firstRow || '');
+
+/**
+ * Keys to send for a wheel movement while a full-screen program is open that
+ * did not ask for the mouse. (Programs that did, get the wheel itself.)
+ * Positive `lines` is down.
+ */
+export function wheelKeys(lines, { mode = 'lines', nano = false, applicationCursor = false } = {}) {
+  if (!lines || mode === 'off') return '';
+  const down = lines > 0;
+  if (mode === 'pages') return down ? '\x1b[6~' : '\x1b[5~';
+  const key = nano ? `\x1b[1;3${down ? 'B' : 'A'}` : `\x1b${applicationCursor ? 'O' : '['}${down ? 'B' : 'A'}`;
+  return key.repeat(Math.min(Math.abs(lines), 50));
+}
+
+/**
+ * 'copy', 'paste' or null for a key press. Ctrl+C only copies while text is
+ * selected, so it still interrupts a program otherwise.
+ */
+export function clipboardShortcut(event, { enabled, mac, hasSelection }) {
+  if (event.type !== 'keydown' || event.altKey) return null;
+  const key = event.key.toLowerCase();
+  // The browser already handles Cmd+C and Cmd+V.
+  if (mac) return null;
+  if (event.key === 'Insert') {
+    if (event.shiftKey && !event.ctrlKey) return 'paste';
+    return event.ctrlKey && !event.shiftKey && hasSelection ? 'copy' : null;
+  }
+  if (!event.ctrlKey || event.metaKey || (key !== 'c' && key !== 'v')) return null;
+  if (event.shiftKey) return key === 'c' ? 'copy' : 'paste';
+  if (!enabled) return null;
+  if (key === 'v') return 'paste';
+  return hasSelection ? 'copy' : null;
+}
+
+/** Text from an OSC 52 "set clipboard" request, or null. Reading is never answered. */
+export function clipboardFromOsc52(payload) {
+  const at = payload.indexOf(';');
+  const data = payload.slice(at + 1);
+  if (at < 0 || !data || data === '?' || data.length > 1_400_000) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+  } catch { return null; }
+}

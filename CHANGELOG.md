@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-30 — A better SSH console
+
+- The console signs in by itself when the VM's details are saved and your key has no passphrase. Otherwise a small form asks only for what is missing. For a new VM it finds the address and server key itself.
+- The mouse wheel now scrolls nano, less, vim and other full-screen programs. It used to press the arrow keys one line at a time.
+- Links are clickable everywhere, also inside programs that use the mouse, such as Codex, Claude Code and tmux. They open in your browser instead of on the VM.
+- If tmux is installed on the VM, a **tmux** button lists your sessions. Open one in its own tab, create new ones, or end them. Sessions keep running when you close the console.
+- Open several shells on one connection with **+**. If the connection drops, press Enter to get all tabs back.
+- Set the theme, font, scrolling, copy and paste and more under **Account** → **SSH console**, or with the gear in the console. The settings follow your account.
+- Also new: search the output with Ctrl+Shift+F, copy and paste with Ctrl+C and Ctrl+V, and programs can copy text to your clipboard.
+
+![SSH console with a shell and a tmux session, and the tmux menu open](docs/screenshots/changelog/2026-12-30-ssh-console.png)
+![Compact SSH sign-in form](docs/screenshots/changelog/2026-12-30-ssh-sign-in.png)
+![Personal SSH console settings](docs/screenshots/changelog/2026-12-30-ssh-settings.png)
+
 ## 2026-12-29 — QEMU guest agent in the portal
 
 - Turn the QEMU guest agent on or off and change its settings from a VM's page, under **Manage** → **Guest agent**. If a change needs a restart, the page says so and offers one.
