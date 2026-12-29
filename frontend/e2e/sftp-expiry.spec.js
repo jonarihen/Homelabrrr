@@ -86,7 +86,8 @@ for (const operation of ['ls', 'download', 'upload', 'mkdir', 'delete', 'rename'
     await expect(page.getByText('x.txt', { exact: true })).toBeVisible();
     expect(connectBodies).toHaveLength(2);
     expect(connectBodies[1]).toEqual(connectBodies[0]);
-    expect(listings.at(-1)).toEqual({ token: 'sftp-token-2', path: '/home/operator' });
+    // The old listing stays on screen until the new one arrives.
+    await expect.poll(() => listings.at(-1)).toEqual({ token: 'sftp-token-2', path: '/home/operator' });
     expect(await page.evaluate(() => window.sftpPageMarker)).toBe('still-mounted');
     await page.getByRole('tab', { name: 'Shell', exact: true }).click();
     await expect(page.getByText('Connected', { exact: true })).toBeVisible();
