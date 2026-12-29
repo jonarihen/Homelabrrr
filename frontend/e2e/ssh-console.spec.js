@@ -138,9 +138,9 @@ test('links open here, even while a program has the mouse, and it never sees the
   const seen = await setup(page);
   await connected(page);
   const [{ print }] = seen.sockets;
-  print('\x1b[?1049h\x1b[?1000;1002;1003;1006hFailed to open browser for https://example.com/issues/589: none found\r\n\x1b]8;;https://example.com/marked\x1b\\click me\x1b]8;;\x1b\\');
-  await printed(page, 'click me');
-  for (const [target, url] of [['issues', 'https://example.com/issues/589'], ['click me', 'https://example.com/marked']]) {
+  print('\x1b[?1049h\x1b[?1000;1002;1003;1006hFailed to open browser for https://example.com/issues/589: none found\r\n\x1b]8;;https://example.com/marked\x1b\\manual\x1b]8;;\x1b\\');
+  await printed(page, 'manual');
+  for (const [target, url] of [['issues', 'https://example.com/issues/589'], ['manual', 'https://example.com/marked']]) {
     await overText(page, target);
     await expect(page.getByRole('paragraph').filter({ hasText: url })).toBeVisible();
     const from = seen.sent.length;
