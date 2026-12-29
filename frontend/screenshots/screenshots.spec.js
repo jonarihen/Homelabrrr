@@ -78,6 +78,15 @@ const exposure = {
   publicIps: [],
 };
 const sshConfig = { host: '10.10.0.21', port: 22, username: 'operator', hostFingerprint: 'SHA256:q8o2bYd0mJ3x1PvT5rWk7uZc9aLhNf4sEiGgXyQvB6M', keyId: 1, complete: true };
+const nightAt = (days) => { const at = new Date(); at.setDate(at.getDate() + days); at.setHours(4, 0, 0, 0); return at.toISOString(); };
+const toSunday = 7 - new Date().getDay();
+const reboots = {
+  canEdit: true,
+  reboots: [
+    { id: 1, repeats: false, nextRunAt: nightAt(2), force: false, lastRunAt: null, lastResult: '', lastError: '' },
+    { id: 2, repeats: true, time: '04:00', days: 1, timezone: 'Europe/Copenhagen', nextRunAt: nightAt(toSunday), force: true, lastRunAt: nightAt(toSunday - 7), lastResult: 'ok', lastError: '' },
+  ],
+};
 const snapshots = [
   { name: 'before-upgrade', description: 'Before the 26.04 upgrade', snaptime: Math.floor(Date.now() / 1000) - 6 * 86400 },
   { name: 'clean-install', description: '', snaptime: Math.floor(Date.now() / 1000) - 40 * 86400 },
@@ -116,9 +125,10 @@ function respond(url, method) {
   if (p.endsWith('/exposure')) return exposure;
   if (p.startsWith('/ssh/config/')) return sshConfig;
   if (p.endsWith('/snapshots')) return snapshots;
+  if (p.endsWith('/reboots')) return reboots;
   if (p.endsWith('/cloudinit')) return { cloudInit: true, canReset: true, ciuser: 'operator' };
   if (p.endsWith('/detected-ips')) return { candidates: [{ ip: '10.10.0.21', source: 'guest_agent' }] };
-  if (p.endsWith('/config')) return { scsi0: 'local-lvm:vm-101-disk-0,size=32G', net0: 'virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=10' };
+  if (p.endsWith('/config')) return { onboot: 1, scsi0: 'local-lvm:vm-101-disk-0,size=32G', net0: 'virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=10' };
   if (p.endsWith('/schedule')) return { schedule: null };
   if (p === '/admin/firewalls') return [fw];
   if (p === '/admin/vlans') return vlans;

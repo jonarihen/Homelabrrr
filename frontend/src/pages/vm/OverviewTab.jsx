@@ -54,7 +54,7 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
           <Panel title="Lease and schedule">
             <dl>
               <Fact label="Lease">{lease ? <LeaseBadge lease={lease} /> : 'None, it does not expire'}</Fact>
-              <Fact label="Power schedule"><Link to={`${base}/power`} className="hover:text-orange-400">{schedule?.enabled ? `${sleepLabel(schedule)}, ${describeDays(schedule.days).toLowerCase()}` : 'Not set'}</Link></Fact>
+              <Fact label="Off hours"><Link to={`${base}/power`} className="hover:text-orange-400">{schedule?.enabled ? `${sleepLabel(schedule)}, ${describeDays(schedule.days).toLowerCase()}` : 'Not set'}</Link></Fact>
             </dl>
             {lease && !lease.exempt && <Button onClick={onRenewLease} disabled={busy} className="mt-3">Renew lease</Button>}
           </Panel>

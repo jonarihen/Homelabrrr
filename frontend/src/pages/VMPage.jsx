@@ -107,7 +107,7 @@ export default function VMPage() {
   useEffect(() => { if (found) tabsRef.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [tab, found]);
 
   const loadConfig = useCallback(() => {
-    api.get(`/vms/${node}/${vmid}/config`).then((r) => setConfig(r.data)).catch(() => {});
+    return api.get(`/vms/${node}/${vmid}/config`).then((r) => setConfig(r.data)).catch(() => {});
   }, [node, vmid]);
   useEffect(() => { setConfig(null); loadConfig(); }, [loadConfig]);
 
@@ -332,7 +332,12 @@ export default function VMPage() {
           />
           {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
           {tab === 'backups' && <div className="space-y-8"><SnapshotsSection node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
-          {tab === 'power' && <PowerTab running={isRunning} pending={pendingAction} busy={busy} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)} />}
+          {tab === 'power' && (
+            <PowerTab
+              vm={vm} node={node} vmid={vmid} autostart={config ? Number(config.onboot) === 1 : null} onAutostartChanged={loadConfig}
+              running={isRunning} pending={pendingAction} busy={busy} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
+            />
+          )}
           {tab === 'settings' && (
             <SettingsTab
               vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onAgent={() => setAgentModal(true)}

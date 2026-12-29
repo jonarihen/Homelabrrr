@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
 import { vmSchedules } from '../db/schema/index.ts';
-import { serializeSchedule, scheduleBadge, ALL_DAYS } from './schedule.ts';
+import { serializeSchedule, scheduleBadge, ALL_DAYS, nextRun } from './schedule.ts';
 
 const row = (overrides = {}) => ({
   id: 1,
@@ -120,4 +120,23 @@ test('a schedule round-tripped through PostgreSQL serializes as enabled', async 
   } finally {
     await t.drop();
   }
+});
+
+test('nextRun finds the next active day in the schedule\'s own timezone', () => {
+  const run = (from: string, time: string, days: number, timezone = 'Europe/Copenhagen') => new Date(nextRun(Date.parse(from), { time, days, timezone })).toISOString();
+  // 2026-12-30 is a Wednesday; 03:00 in Copenhagen is 02:00 UTC in winter.
+  assert.equal(run('2026-12-30T01:59:00Z', '03:00', 127), '2026-12-30T02:00:00.000Z');
+  assert.equal(run('2026-12-30T02:00:00Z', '03:00', 127), '2026-12-31T02:00:00.000Z');
+  assert.equal(run('2026-12-30T12:00:00Z', '03:00', 1 << 0), '2027-01-03T02:00:00.000Z');
+  assert.equal(run('2026-12-30T12:00:00Z', '03:00', 1 << 3), '2027-01-06T02:00:00.000Z');
+  // Already tomorrow there, still today in UTC.
+  assert.equal(run('2026-12-30T23:30:00Z', '00:45', 1 << 4), '2026-12-30T23:45:00.000Z');
+  assert.equal(run('2026-12-30T12:00:00Z', '23:15', 127, 'America/Los_Angeles'), '2026-12-31T07:15:00.000Z');
+  // The clock changes on 28 March and 31 October 2027: same wall time, other offset.
+  assert.equal(run('2027-03-27T12:00:00Z', '05:00', 127), '2027-03-28T03:00:00.000Z');
+  assert.equal(run('2027-10-30T12:00:00Z', '05:00', 127), '2027-10-31T04:00:00.000Z');
+  // 02:30 does not exist that night; it still runs, close by and once.
+  const skipped = run('2027-03-27T12:00:00Z', '02:30', 127);
+  assert.ok(['2027-03-28T00:30:00.000Z', '2027-03-28T01:30:00.000Z'].includes(skipped), skipped);
+  assert.equal(run(skipped, '02:30', 127), '2027-03-29T00:30:00.000Z');
 });
