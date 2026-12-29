@@ -126,7 +126,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `My VMs` — assigned VM/LXC inventory with search, filter, sort, selection, and bulk actions
 - `New VM` — deploy directly from a cloud image (no template needed), template-driven cloning for permitted users, and build-from-scratch (from an available ISO) for admins and users with the **Create VMs** permission, each with a live deployment progress stepper
 - `Websites` — publish a domain through the homelab reverse proxy: DNS check → route pushed to Caddy → Let's Encrypt cert → cert attached to FortiGate SSL inspection, shown as a live step-progress flow; users see and manage only their own sites
-- `VM Detail` — status, power actions, performance graphs, browser VNC/SSH, SSH config, IP management, snapshots, backups, and file-level restore; backups are grouped per storage location and show encryption, verification, and protection status for PBS-backed stores. Cloud-init VMs you own also get a **Reset credentials** action to set a new password / SSH key (with an inline reboot to apply)
+- `VM Detail` — status, power actions, performance graphs, browser VNC/SSH, SSH config, IP management, snapshots, backups, and file-level restore; backups are grouped per storage location and show encryption, verification, and protection status for PBS-backed stores. The QEMU guest agent can be switched on and configured here, and its data (OS, disk space, addresses, logged-in users) is shown when it runs. Cloud-init VMs you own also get a **Reset credentials** action to set a new password / SSH key (with an inline reboot to apply)
 - `Power Schedule` — from a VM's detail page, set an automatic stop/start window (stop time, start time, active days, timezone) so idle VMs sleep overnight; manually starting inside the off-window keeps the VM up until the next scheduled stop, and a "skip tonight" button skips just the next shutdown
 - `Console Dock` — multiple VNC/SSH sessions that can be minimized, restored, tiled, or popped out to standalone tabs; VNC consoles have a Paste button that types the clipboard into the guest (SSH terminals take native browser paste)
 - `SSH Keys` — uploaded keys used by browser SSH and SFTP sessions
@@ -144,7 +144,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `Assignments` — VM and VLAN-to-user mapping, grouped per user with unassigned VMs listed first; unassigned VMs can be claimed for your own account (per VM, or all at once — handy for fleets that predate the portal); owner + VLAN are stamped as Proxmox tags on each VM so ownership is visible in the PVE UI too. A **PVE Tag Auto-Sync** card runs the fleet-wide tag sync automatically in the background (default every 6h) and lets an admin pause/resume it, change the interval, and force an on-demand sync with live progress and last-run / failure visibility
 - `Users` — accounts, role assignment (or per-user permissions when no role is set), resource quotas (max cores/memory/storage) with live usage, VM/VLAN assignments, personal API token oversight (list/revoke), lockout unlocks, and enforced 2FA
 - `Invites` — generate one-time self-registration links (choose role/permissions, quotas, VLAN access, expiry, and optional required-2FA); copy the single-use URL, track open/used/expired/revoked invites, and revoke unused ones. Tokens are stored hashed and every generate/consume/revoke is audit-logged
-- `Websites` — register the external Caddy server (admin API URL, optional auth, TLS verify), set the homelab WAN IP (manual or auto-read from the linked FortiGate), pick the SSL/SSH inspection profile, and see every published site with its owner (with reassignment)
+- `All Websites` — register the external Caddy server (admin API URL, optional auth, TLS verify), set the homelab WAN IP (manual or auto-read from the linked FortiGate), pick the SSL/SSH inspection profile, and see every published site with its owner (with reassignment)
 - `Roles` — named permission sets (built-in Administrator/User plus custom roles); editing a role updates every user holding it
 - `VM Leases` — set the default lease duration + grace period, review every VM's lease with owner and live status, renew/adjust/extend any lease, exempt infra VMs, run the expiry sweep on demand, and backfill leases onto VMs that predate the feature; expired-past-grace VMs are highlighted as reclaimable
 - `Notifications` — add Discord webhooks, choose which event types each one receives, and send a test message; webhook URLs are encrypted at rest and all changes are audit-logged
@@ -235,7 +235,7 @@ Homelabrrr can drive an **external [Caddy](https://caddyserver.com/) reverse pro
 
 ### How it works
 
-1. An admin registers the Caddy server once on **Admin → Websites** (admin API URL, optional auth, TLS-verify), links a FortiGate, and sets the **homelab WAN IP** (typed manually or auto-read from the linked FortiGate's WAN interface / stored external IP). Optionally the admin picks the FortiGate **SSL/SSH inspection profile** to wire certs into.
+1. An admin registers the Caddy server once on **Admin → All Websites** (admin API URL, optional auth, TLS-verify), links a FortiGate, and sets the **homelab WAN IP** (typed manually or auto-read from the linked FortiGate's WAN interface / stored external IP). Optionally the admin picks the FortiGate **SSL/SSH inspection profile** to wire certs into.
 2. A user opens **Websites**, enters a domain, and picks an upstream target (address + port).
 3. Homelabrrr resolves the domain's **A record** (following CNAMEs) and checks it matches the homelab WAN IP. On a mismatch it says exactly what to point where.
 4. It builds the reverse-proxy route **JSON server-side** from the validated fields and pushes it to Caddy as an `@id`-tagged route (`homelabrrr-<site-id>`), so each site is created/updated/deleted individually and Homelabrrr **never touches a route it did not create**.
@@ -264,7 +264,7 @@ rebuilds the whole config from the Caddyfile on both `systemctl restart caddy` *
 
 Two things mitigate this, and it is worth knowing which one you are relying on:
 
-- **Reconcile loop (API mode, automatic).** Every `WEBSITE_RECONCILE_INTERVAL_MS` (default 5 min) Homelabrrr re-pushes any managed route missing from the live config, and the re-push is conflict-checked exactly like a publish. **Admin → Websites** shows a drift banner, and **Sync** runs it on demand. This means published sites come back by themselves — but there is a window between the reload and the next tick during which they are down.
+- **Reconcile loop (API mode, automatic).** Every `WEBSITE_RECONCILE_INTERVAL_MS` (default 5 min) Homelabrrr re-pushes any managed route missing from the live config, and the re-push is conflict-checked exactly like a publish. **Admin → All Websites** shows a drift banner, and **Sync** runs it on demand. This means published sites come back by themselves — but there is a window between the reload and the next tick during which they are down.
 - **Caddyfile snippet sync (SSH, durable).** Configure an SSH target on the Caddy server and Homelabrrr instead maintains `/etc/caddy/homelabrrr.caddy` on the Caddy host — imported once from the main Caddyfile with `import /etc/caddy/homelabrrr.caddy` — regenerating it on every publish/update/delete, running `caddy validate` (rolling back on failure), then `caddy reload`. The routes then live in a real file and survive restarts outright, so the reconcile loop skips these servers. This is the recommended mode for anything you care about.
 
 Caddy's `--resume` flag is deliberately *not* used: it makes `autosave.json` the source of truth and causes legitimate Caddyfile edits to be silently ignored on restart, which trades one silent failure for another.
@@ -317,7 +317,7 @@ deploy script, removes the dependency on that setting.
 ### Prerequisites
 
 - Docker Engine with the Docker Compose plugin
-- A Proxmox VE API token and network reachability from the backend container
+- A Proxmox VE API token and network reachability from the backend container. Guest agent data needs `VM.GuestAgent.Audit` on that token (`VM.Monitor` on Proxmox VE 8), and changing the agent's settings needs `VM.Config.Options`
 - A DNS name and TLS-terminating reverse proxy for normal production use
 - FortiGate, Caddy, Discord, and Proxmox host SSH access only when using the features that depend on them
 

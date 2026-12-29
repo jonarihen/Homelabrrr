@@ -16,8 +16,15 @@ import { displayNode, routeNode } from '../utils/nodeRef.js';
 import { sleepLabel, describeDays } from '../utils/schedule.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
 import { bootDiskKeys } from '../utils/diskLabel.js';
-import { fmt, fmtRate, fmtUptime } from './vm/format.js';
-import { MiniChart, ProgressBar, StatCard, MiniStat, SectionLabel, Divider, ActionBtn, InputField } from './vm/widgets.jsx';
+import { AGENT_STATES, primaryIp } from '../utils/guestAgentView.js';
+import useGuestAgent from '../hooks/useGuestAgent.js';
+import ActionMenu from '../components/ActionMenu.jsx';
+import { fmt, fmtUptime } from './vm/format.js';
+import { MANAGE_ICONS } from './vm/icons.js';
+import { StatCard, SectionLabel, Divider, ActionBtn, NewTabBtn, InputField } from './vm/widgets.jsx';
+import PerformanceSection from './vm/PerformanceSection.jsx';
+import GuestAgentSection from './vm/GuestAgentSection.jsx';
+import GuestAgentModal from './vm/GuestAgentModal.jsx';
 import CloudInitCredentialsModal from './vm/CloudInitCredentialsModal.jsx';
 import DeleteVMModal from './vm/DeleteVMModal.jsx';
 import SnapshotsSection from './vm/SnapshotsSection.jsx';
@@ -37,9 +44,6 @@ export default function VMPage() {
   const [actionError, setActionError] = useState('');
   const confirm = useConfirm();
 
-  const [rrd, setRrd] = useState(null);
-  const [rrdLoading, setRrdLoading] = useState(true);
-  const [timeframe, setTimeframe] = useState('hour');
   const { openSshSession, openVncSession } = useConsoleSessions();
 
   const { sshCfg, setSshCfg, sshSaved, sshSavingError, scanningFingerprint, saveSshConfig, scanSshFingerprint } = useSSHConfig(node, vmid);
@@ -51,6 +55,7 @@ export default function VMPage() {
   const [schedule, setSchedule] = useState(null);
   const [deleteModal, setDeleteModal] = useState(false);
   const [credModal, setCredModal] = useState(false);
+  const [agentModal, setAgentModal] = useState(false);
   const [cloudInit, setCloudInit] = useState({ canReset: false, ciuser: '' });
   const [detectedIp, setDetectedIp] = useState('');
   const [ipCopied, setIpCopied] = useState(false);
@@ -118,6 +123,10 @@ export default function VMPage() {
   useEffect(() => { loadCloudInit(); }, [loadCloudInit]);
 
   const vmStatus = vm?.status;
+  // Containers have no agent; the section and its menu entry stay hidden for them.
+  const { agent, error: agentError, reload: reloadAgent } = useGuestAgent(node, vmid, vm?.type === 'lxc' ? undefined : vmStatus);
+  // The agent can answer long after address discovery has stopped trying.
+  const shownIp = detectedIp || primaryIp(agent?.guest);
   useEffect(() => {
     setDetectedIp('');
     if (!vmStatus) return undefined;
@@ -148,21 +157,11 @@ export default function VMPage() {
 
   const copyIp = async () => {
     try {
-      await navigator.clipboard.writeText(detectedIp);
+      await navigator.clipboard.writeText(shownIp);
       setIpCopied(true);
       setTimeout(() => setIpCopied(false), 1500);
     } catch { /* clipboard blocked (insecure context) — the IP is still selectable */ }
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    setRrdLoading(true);
-    api.get(`/vms/${node}/${vmid}/rrddata?timeframe=${timeframe}`)
-      .then(r => { if (!cancelled) setRrd(r.data); })
-      .catch(() => { if (!cancelled) setRrd([]); })
-      .finally(() => { if (!cancelled) setRrdLoading(false); });
-    return () => { cancelled = true; };
-  }, [node, vmid, timeframe]);
 
   const action = async (act) => {
     if (act === 'stop' && !await confirm({
@@ -198,6 +197,7 @@ export default function VMPage() {
   const sections = [
     { id: 'vm-overview', label: 'Overview' },
     isRunning && { id: 'vm-performance', label: 'Performance' },
+    (AGENT_STATES[agent?.state] || agentError) && { id: 'vm-guest', label: 'Guest' },
     { id: 'vm-snapshots', label: 'Snapshots' },
     { id: 'vm-backups', label: 'Backups' },
     { id: 'vm-ip', label: 'IP' },
@@ -216,12 +216,24 @@ export default function VMPage() {
     // Keep the fragment so the section can be copied/reloaded; replace so Back isn't flooded.
     window.history.replaceState(window.history.state, '', `#${id}`);
   };
-  const cpuData = rrd?.map(d => d.cpu != null ? d.cpu * 100 : null) || [];
-  const memData = rrd?.map(d => d.mem != null && d.maxmem ? (d.mem / d.maxmem) * 100 : null) || [];
-  const netInData = rrd?.map(d => d.netin ?? null) || [];
-  const netOutData = rrd?.map(d => d.netout ?? null) || [];
-  const diskReadData = rrd?.map(d => d.diskread ?? null) || [];
-  const diskWriteData = rrd?.map(d => d.diskwrite ?? null) || [];
+
+  const openConsoleTab = (kind) => window.open(`/${kind}/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`, '_blank', 'noopener');
+
+  // The running agent is still the old one, so give the guest a moment before asking again.
+  const rebootForAgent = async () => {
+    await action('reboot');
+    setTimeout(reloadAgent, 5000);
+  };
+
+  const manageItems = [
+    { label: 'Hardware', icon: MANAGE_ICONS.hardware, onSelect: () => setHardwareModal(true), disabled: !canEditHw, hint: canEditHw ? 'CPU, memory and disks' : 'Requires the "edit VM hardware" permission. Ask an admin.' },
+    { label: 'VLAN', icon: MANAGE_ICONS.network, onSelect: () => setVlanModal(true) },
+    agent?.canConfigure && { label: 'Guest agent', icon: MANAGE_ICONS.agent, onSelect: () => setAgentModal(true), hint: AGENT_STATES[agent.state]?.label },
+    { label: 'Power schedule', icon: MANAGE_ICONS.schedule, onSelect: () => setScheduleModal(true), hint: schedule?.enabled ? sleepLabel(schedule) : undefined },
+    cloudInit.canReset && { label: 'Reset credentials', icon: MANAGE_ICONS.credentials, onSelect: () => setCredModal(true) },
+    vm?.canDelete !== false && null,
+    vm?.canDelete !== false && { label: 'Delete VM', icon: MANAGE_ICONS.delete, onSelect: () => setDeleteModal(true), danger: true },
+  ].filter((item) => item === null || !!item);
 
   // ── Loading state ──
   if (loading) {
@@ -272,14 +284,14 @@ export default function VMPage() {
                 VMID {vm.vmid} / {displayNode(vm.node)}
                 {vm.hostName && <span className="text-gray-400"> · host </span>}
                 {vm.hostName && <span className="text-blue-400/80">{vm.hostName}</span>}
-                {detectedIp && (
+                {shownIp && (
                   <>
                     <span className="text-gray-600"> · ip </span>
-                    <span className="text-gray-300 normal-case select-all">{detectedIp}</span>
+                    <span className="text-gray-300 normal-case select-all">{shownIp}</span>
                     <button
                       type="button"
                       onClick={copyIp}
-                      aria-label={ipCopied ? `Copied IP address ${detectedIp}` : `Copy IP address ${detectedIp}`}
+                      aria-label={ipCopied ? `Copied IP address ${shownIp}` : `Copy IP address ${shownIp}`}
                       className="ml-1.5 align-middle text-gray-500 hover:text-orange-400 transition-colors"
                     >
                       {ipCopied ? 'copied' : 'copy'}
@@ -354,45 +366,22 @@ export default function VMPage() {
             } text="Connect" />
             {isRunning ? (
               <>
-                <ActionBtn color="blue" onClick={() => openVncSession(vm)} icon={
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" strokeLinecap="round" /></svg>
-                }>VNC</ActionBtn>
-                <ActionBtn color="blue" onClick={() => window.open(`/vnc/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`, '_blank', 'noopener')} icon={
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
-                }>VNC Tab</ActionBtn>
-                <ActionBtn color="blue" onClick={() => openSshSession(vm)} icon={
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
-                }>SSH</ActionBtn>
-                <ActionBtn color="blue" onClick={() => window.open(`/ssh/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`, '_blank', 'noopener')} icon={
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" /></svg>
-                }>SSH Tab</ActionBtn>
+                <span className="inline-flex">
+                  <ActionBtn color="blue" onClick={() => openVncSession(vm)} icon={
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" strokeLinecap="round" /></svg>
+                  }>VNC</ActionBtn>
+                  <NewTabBtn label="Open VNC in a new tab" onClick={() => openConsoleTab('vnc')} />
+                </span>
+                <span className="inline-flex">
+                  <ActionBtn color="blue" onClick={() => openSshSession(vm)} icon={
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
+                  }>SSH</ActionBtn>
+                  <NewTabBtn label="Open SSH in a new tab" onClick={() => openConsoleTab('ssh')} />
+                </span>
               </>
             ) : (
               <span className="text-xs text-gray-400 italic">Start VM to connect</span>
             )}
-
-            <Divider />
-
-            {/* Network */}
-            <ActionBtn color="gray" onClick={() => setVlanModal(true)} icon={
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" /></svg>
-            }>VLAN</ActionBtn>
-
-            <ActionBtn color={schedule?.enabled ? 'blue' : 'gray'} onClick={() => setScheduleModal(true)} icon={
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-            }>Schedule</ActionBtn>
-            {cloudInit.canReset && (
-              <ActionBtn color="gray" onClick={() => setCredModal(true)} icon={
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" /></svg>
-              }>Credentials</ActionBtn>
-            )}
-
-            <>
-                <Divider />
-                <ActionBtn color="gray" onClick={() => setHardwareModal(true)} disabled={!canEditHw} title={canEditHw ? undefined : 'Requires the "edit VM hardware" permission — ask an admin'} icon={
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 002.25-2.25V6.75a2.25 2.25 0 00-2.25-2.25H6.75A2.25 2.25 0 004.5 6.75v10.5a2.25 2.25 0 002.25 2.25z" /></svg>
-                }>Hardware</ActionBtn>
-            </>
 
             {vm.lease?.hasLease && !vm.lease.exempt && (
               <>
@@ -406,13 +395,13 @@ export default function VMPage() {
               </>
             )}
 
-            {vm.canDelete !== false && <>
-            <Divider />
-
-            <ActionBtn color="red" onClick={() => setDeleteModal(true)} icon={
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
-            }>Delete</ActionBtn>
-            </>}
+            <div className="ml-auto">
+              <ActionMenu
+                label="Manage"
+                items={manageItems}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium ring-1 ring-gray-500/20 bg-gray-600/15 text-gray-200 hover:bg-gray-600/25 transition-colors"
+              />
+            </div>
           </div>
           {actionError && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5 mt-3">{actionError}</p>}
         </div>
@@ -430,53 +419,26 @@ export default function VMPage() {
             accent="cyan"
           />
           <StatCard
+            label="Memory" value={isRunning && vm.mem != null && vm.maxmem ? `${(vm.mem / vm.maxmem * 100).toFixed(1)}%` : '—'}
+            hint={vm.maxmem ? (isRunning ? `${fmt(vm.mem)} of ${fmt(vm.maxmem)}` : `${fmt(vm.maxmem)} assigned`) : ''}
+            icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 7h16v10H4zM8 7v4m4-4v4m4-4v4M7 17v3m5-3v3m5-3v3" /></svg>}
+            accent="cyan"
+          />
+          <StatCard
             label="Uptime" value={fmtUptime(vm.uptime)}
             icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>}
             accent="green"
           />
-          <StatCard
-            label="Status" value={vm.status}
-            icon={<svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304 0a3.75 3.75 0 010 5.303m-7.425 2.122a6.75 6.75 0 010-9.546m9.546 0a6.75 6.75 0 010 9.546M5.106 18.894c-3.808-3.808-3.808-9.98 0-13.789m13.788 0c3.808 3.808 3.808 9.981 0 13.79M12 12h.008v.007H12V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>}
-            accent={isRunning ? 'green' : 'red'}
-          />
         </div>
 
-        {/* ── Memory + Disks ── */}
-        {isRunning && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <ProgressBar label="Memory" value={vm.mem} max={vm.maxmem} color="purple" icon={
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 3h12l3 6-3 6H6L3 9l3-6z" /></svg>
-            } />
-            {disks.length > 0 && (
-              <div className="bg-gray-800/50 border border-gray-700/30 rounded-xl p-4">
-                <span className="flex items-center gap-2 text-xs text-gray-400 font-medium mb-3">
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
-                  Disks
-                </span>
-                <div className="space-y-2">
-                  {disks.map(d => (
-                    <div key={d.name} className="flex items-center justify-between bg-gray-900/50 rounded-lg px-3 py-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-xs font-mono text-blue-400 font-semibold shrink-0">{d.name}</span>
-                        <span className="text-xs text-gray-500 truncate" title={d.storage}>{d.storage}</span>
-                      </div>
-                      <span className="text-xs font-mono text-white font-semibold shrink-0 ml-3">{d.size}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ── Disks (when stopped) ── */}
-        {!isRunning && disks.length > 0 && (
+        {/* ── Disks ── */}
+        {disks.length > 0 && (
           <div className="bg-gray-800/50 border border-gray-700/30 rounded-xl p-4">
             <span className="flex items-center gap-2 text-xs text-gray-400 font-medium mb-3">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
               Disks
             </span>
-            <div className="space-y-2">
+            <div className={`grid gap-2 ${disks.length > 1 ? 'md:grid-cols-2' : ''}`}>
               {disks.map(d => (
                 <div key={d.name} className="flex items-center justify-between bg-gray-900/50 rounded-lg px-3 py-2">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -490,58 +452,16 @@ export default function VMPage() {
           </div>
         )}
 
-        {/* ── I/O Stats ── */}
-        {isRunning && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <MiniStat label="Net In" value={fmt(vm.netin)} icon="↓" color="text-green-400" />
-            <MiniStat label="Net Out" value={fmt(vm.netout)} icon="↑" color="text-orange-400" />
-            <MiniStat label="Disk Read" value={fmt(vm.diskread)} icon="↓" color="text-cyan-400" />
-            <MiniStat label="Disk Write" value={fmt(vm.diskwrite)} icon="↑" color="text-yellow-400" />
-          </div>
-        )}
+        {isRunning && <PerformanceSection node={node} vmid={vmid} vm={vm} />}
 
-        {/* ── Performance Charts ── */}
-        {isRunning && (
-          <div id="vm-performance" tabIndex={-1} className="space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950">
-            <div className="flex items-center justify-between">
-              <h2 className="aaris-display text-sm text-gray-100">Performance</h2>
-              <div className="flex gap-1 bg-gray-800/50 rounded-lg p-0.5">
-                {[
-                  { key: 'hour', label: '1h' },
-                  { key: 'day', label: '24h' },
-                  { key: 'week', label: '7d' },
-                ].map(tf => (
-                  <button
-                    key={tf.key}
-                    onClick={() => setTimeframe(tf.key)}
-                    className={`text-xs px-3 py-1.5 rounded-md transition-all ${
-                      timeframe === tf.key
-                        ? 'bg-blue-600 text-gray-950 shadow-sm'
-                        : 'text-gray-400 hover:text-white'
-                    }`}
-                  >
-                    {tf.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {rrdLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {[1,2,3,4].map(i => <div key={i} className="bg-gray-800/50 rounded-xl h-28 animate-pulse" />)}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <MiniChart data={cpuData}       token="--accent"       label="CPU"         formatValue={v => v != null ? `${v.toFixed(1)}%` : '—'} />
-                <MiniChart data={memData}        token="--accent-hover" label="Memory"      formatValue={v => v != null ? `${v.toFixed(1)}%` : '—'} />
-                <MiniChart data={netInData}      token="--ok"           label="Network In"  formatValue={fmtRate} />
-                <MiniChart data={netOutData}     token="--warning"      label="Network Out" formatValue={fmtRate} />
-                <MiniChart data={diskReadData}   token="--muted"        label="Disk Read"   formatValue={fmtRate} />
-                <MiniChart data={diskWriteData}  token="--ink"          label="Disk Write"  formatValue={fmtRate} />
-              </div>
-            )}
-          </div>
-        )}
+        <GuestAgentSection
+          agent={agent}
+          error={agentError}
+          onReload={reloadAgent}
+          onConfigure={() => setAgentModal(true)}
+          onReboot={rebootForAgent}
+          rebooting={actionLoading || !!pendingAction}
+        />
 
         {/* ── Snapshots ── */}
         <div id="vm-snapshots" tabIndex={-1} className="focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950">
@@ -620,6 +540,9 @@ export default function VMPage() {
       {hardwareModal && <VMHardwareModal vm={vm} disks={disks} onClose={() => setHardwareModal(false)} onSaved={() => { loadVm(); loadDisks(); }} />}
       {scheduleModal && <VMScheduleModal vm={vm} node={node} vmid={vmid} onClose={() => setScheduleModal(false)} onSaved={(s) => setSchedule(s)} />}
       {deleteModal && <DeleteVMModal vm={vm} node={node} onClose={() => setDeleteModal(false)} />}
+      {agentModal && agent?.settings && (
+        <GuestAgentModal vm={vm} node={node} vmid={vmid} agent={agent} onClose={() => setAgentModal(false)} onSaved={reloadAgent} onReboot={rebootForAgent} />
+      )}
       {credModal && (
         <CloudInitCredentialsModal
           vm={vm}

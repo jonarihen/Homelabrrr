@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-29 — QEMU guest agent in the portal
+
+- Turn the QEMU guest agent on or off and change its settings from a VM's page, under **Manage** → **Guest agent**. If a change needs a restart, the page says so and offers one.
+- When the agent runs, the page shows the guest's operating system, disk space per filesystem, IP addresses, time zone and logged-in users.
+- If the agent is on but not answering, the page explains why that can make Shutdown and Reboot time out, and how to install it.
+- Administrators: reading agent data needs `VM.GuestAgent.Audit` on the portal's Proxmox token (`VM.Monitor` on Proxmox VE 8).
+
+![Guest agent section with operating system, disk space and addresses](docs/screenshots/changelog/2026-12-29-guest-agent.png)
+
+## 2026-12-29 — VM graphs you can read
+
+- The performance graphs now have a value scale and a time scale, plus the latest, average and peak value.
+- Point at a graph, or use the arrow keys, to read the exact value at any moment. All four graphs show the same moment.
+- Network in and out share a graph, and so do disk read and write. Time when the VM was off shows as a gap instead of zero.
+- There are two new ranges, 30 days and 1 year, and the values can be shown as a table.
+
+![VM graphs with a reading at one moment across CPU, memory, network and disk](docs/screenshots/changelog/2026-12-29-vm-graphs.png)
+
+## 2026-12-29 — Tidier menus
+
+- Admin pages in the sidebar are folded into four groups: VMs & Hosts, Networking, Access and Portal. Click a group to open it. Everyday pages stay visible.
+- Some pages moved: Firewalls and Workflows are under Networking, Assignments under VMs & Hosts. The admin page for published sites is now called All Websites.
+- On a VM's page, Hardware, VLAN, Power schedule, Reset credentials and Delete are in one **Manage** menu. The small button beside VNC and SSH opens the console in a new tab.
+
+![Sidebar with the Networking group open](docs/screenshots/changelog/2026-12-29-sidebar-groups.png)
+
 ## 2026-12-29 — Full-screen programs fill the SSH console
 
 - Programs that take over the whole terminal, such as vim, nano, Codex and Claude, now fill the SSH console. They used to draw in the top-left corner until you resized the window.
