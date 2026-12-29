@@ -481,7 +481,7 @@ Vite proxies `/api` and websocket traffic to `http://localhost:3000`.
 
 ## Tests and Build Checks
 
-The repository has package-level lint/test/type-check/build scripts, Playwright coverage for route authorization, and a GitHub Actions workflow. The backend test suite (~620 tests via `node --test`) talks to a real PostgreSQL: set `TEST_DATABASE_URL` (default `postgres://postgres:postgres@127.0.0.1:5432/postgres`) and have a reachable server — the throwaway `docker run … postgres:17-alpine` from [Local Development](#local-development) is enough.
+The repository has package-level lint/test/type-check/build scripts, Playwright coverage for route authorization, and a GitHub Actions workflow. The backend test suite (about 1,800 tests via `node --test`) talks to a real PostgreSQL: set `TEST_DATABASE_URL` (default `postgres://postgres:postgres@127.0.0.1:5432/postgres`) and have a reachable server — the throwaway `docker run … postgres:17-alpine` from [Local Development](#local-development) is enough.
 
 ```bash
 cd backend
