@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import api from '../../api.js';
+import StatusBadge from '../../components/StatusBadge.jsx';
+import VMIPManagementPanel from '../../components/VMIPManagementPanel.jsx';
+import useSSHConfig from '../../hooks/useSSHConfig.js';
+import { isInternalNic } from '../../utils/guestAgentView.js';
+import { Button, Panel, Rows, Row, Section } from './sections.jsx';
+import { InputField } from './widgets.jsx';
+
+const NOTHING = { portForwards: [], websites: [], publicIps: [] };
+
+function Reachable({ node, vmid, canForward }) {
+  const [state, setState] = useState({ data: null, failed: false });
+  useEffect(() => {
+    let current = true;
+    api.get(`/vms/${node}/${vmid}/exposure`)
+      .then((r) => { if (current) setState({ data: { ...NOTHING, ...r.data }, failed: false }); })
+      .catch(() => { if (current) setState({ data: NOTHING, failed: true }); });
+    return () => { current = false; };
+  }, [node, vmid]);
+  const { data, failed } = state;
+  const { portForwards = [], websites = [], publicIps = [] } = data || {};
+  const empty = data && !portForwards.length && !websites.length && !publicIps.length;
+
+  return (
+    <Section
+      title="Reachable from outside"
+      about="Port forwards, websites and public addresses of yours that lead to this VM."
+      actions={<>
+        {canForward && <Link to="/admin/port-forwarding" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Port forwarding</Link>}
+        <Link to="/websites" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Websites</Link>
+      </>}
+    >
+      {!data ? <div className="h-16 animate-pulse bg-gray-800/50" /> : empty ? (
+        <Panel><p className="text-sm text-gray-400">{failed ? 'Could not load this. Reload the page to try again.' : 'Nothing. The VM can only be reached from its own network.'}</p></Panel>
+      ) : (
+        <Rows>
+          {publicIps.map((item) => <Row key={`ip-${item.id}`} title={<span className="font-mono">{item.address}</span>} about={`Public address, leads to ${item.privateIp}`}><StatusBadge status={item.status === 'active' ? 'running' : item.status} /></Row>)}
+          {portForwards.map((item) => (
+            <Row key={`fw-${item.name}`} title={item.name} about="Port forward"><span className="font-mono text-xs text-gray-200">{item.externalIp || 'WAN'}:{item.externalPort}/{item.protocol} → {item.targetIp}:{item.targetPort}</span></Row>
+          ))}
+          {websites.map((item) => (
+            <Row key={`site-${item.id}`} title={<a href={`https://${item.domain}`} target="_blank" rel="noreferrer" className="hover:text-orange-400">{item.domain}</a>} about={`Website, ${item.status}`}><span className="font-mono text-xs text-gray-200">→ {item.targetIp}:{item.targetPort}</span></Row>
+          ))}
+        </Rows>
+      )}
+    </Section>
+  );
+}
+
+export default function NetworkingTab({ node, vmid, agent, canForward, onChangeVlan, reloadKey }) {
+  const { sshCfg, setSshCfg, sshSaved, sshSavingError, scanningFingerprint, saveSshConfig, scanSshFingerprint } = useSSHConfig(node, vmid);
+  const reported = (agent?.guest?.interfaces || []).filter((nic) => !isInternalNic(nic.name));
+  const set = (key) => (value) => setSshCfg((current) => ({ ...current, [key]: value }));
+
+  return (
+    <div className="space-y-8">
+      <VMIPManagementPanel
+        key={reloadKey}
+        node={node}
+        vmid={vmid}
+        currentSshHost={sshCfg.host}
+        onSshHostUpdate={set('host')}
+        onChangeVlan={onChangeVlan}
+      />
+
+      {reported.length > 0 && (
+        <Section title="Addresses in the guest" about="What the operating system reports through the guest agent.">
+          <Rows>
+            {reported.map((nic) => (
+              <Row key={nic.name} title={nic.name} about={<span className="font-mono">{nic.mac}</span>}>
+                <span className="text-right font-mono text-xs text-gray-200">{nic.addresses.map(({ ip, prefix }) => <span key={ip} className="block select-all break-all">{ip}{prefix === null ? '' : `/${prefix}`}</span>)}</span>
+              </Row>
+            ))}
+          </Rows>
+        </Section>
+      )}
+
+      <Reachable node={node} vmid={vmid} canForward={canForward} />
+
+      <Section title="SSH connection" about="Where the console connects. Port forwarding and website publishing use the same address.">
+        <Panel>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <InputField label="Address" value={sshCfg.host} onChange={set('host')} placeholder="192.168.1.100" />
+            <InputField label="Port" type="number" value={sshCfg.port} onChange={(value) => set('port')(Number.parseInt(value, 10) || 22)} />
+            <InputField label="User name" value={sshCfg.username} onChange={set('username')} />
+          </div>
+          <div className="mt-4">
+            <InputField label="Server key fingerprint" value={sshCfg.hostFingerprint} onChange={set('hostFingerprint')} placeholder="SHA256:…" />
+            <p className="mt-1.5 text-xs text-gray-400">The console only connects to a server with this key.</p>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button kind="primary" onClick={saveSshConfig} disabled={!sshCfg.host || !sshCfg.hostFingerprint}>Save</Button>
+            <Button onClick={scanSshFingerprint} disabled={scanningFingerprint || !sshCfg.host}>{scanningFingerprint ? 'Reading…' : 'Read key from server'}</Button>
+            <span role="status" className="text-xs text-green-400">{sshSaved ? 'Saved' : ''}</span>
+          </div>
+          {sshSavingError && <p role="alert" className="mt-3 border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{sshSavingError}</p>}
+        </Panel>
+      </Section>
+    </div>
+  );
+}

@@ -2,8 +2,7 @@ import { useState } from 'react';
 import ErrorCallout from '../../components/ErrorCallout.jsx';
 import { AGENT_STATES, INSTALL_STEPS, isInternalNic, timezoneText, usedPercent } from '../../utils/guestAgentView.js';
 import { fmt } from './format.js';
-
-const smallButton = 'border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white disabled:opacity-40 disabled:hover:border-gray-700';
+import { Button, Fact, Panel, Section } from './sections.jsx';
 
 // How to install the agent inside the guest, per system.
 export function AgentInstallHelp() {
@@ -39,25 +38,6 @@ export function AgentInstallHelp() {
   );
 }
 
-function Fact({ label, children }) {
-  if (!children) return null;
-  return (
-    <div className="flex justify-between gap-4 border-t border-gray-800 py-1.5 first:border-t-0">
-      <dt className="shrink-0 text-gray-400">{label}</dt>
-      <dd className="min-w-0 break-words text-right text-gray-100">{children}</dd>
-    </div>
-  );
-}
-
-function Panel({ title, children }) {
-  return (
-    <div className="border border-gray-800 bg-gray-900 p-4">
-      <h3 className="mb-2 text-sm font-medium text-gray-100">{title}</h3>
-      {children}
-    </div>
-  );
-}
-
 function Filesystem({ fs }) {
   const pct = usedPercent(fs);
   const bar = pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-yellow-500' : 'bg-orange-600';
@@ -83,7 +63,7 @@ function GuestData({ guest }) {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <Panel title="System">
-        <dl className="text-xs">
+        <dl>
           <Fact label="OS">{guest.os?.name}</Fact>
           <Fact label="Kernel">{[guest.os?.kernel, guest.os?.arch].filter(Boolean).join(' ')}</Fact>
           <Fact label="Host name">{guest.hostname}</Fact>
@@ -122,22 +102,18 @@ export default function GuestAgentSection({ agent, error, onReload, onConfigure,
   if (!state && !error) return null;
   const canConfigure = !!agent?.canConfigure;
   const rebootButton = canConfigure && (
-    <button type="button" onClick={onReboot} disabled={rebooting} className={smallButton}>{rebooting ? 'Rebooting…' : 'Reboot now'}</button>
+    <Button onClick={onReboot} disabled={rebooting}>{rebooting ? 'Rebooting…' : 'Reboot now'}</Button>
   );
 
   return (
-    <div id="vm-guest" tabIndex={-1} className="space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h2 className="aaris-display text-sm text-gray-100">Guest agent</h2>
-          {state && <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-gray-300"><span className={`aaris-led aaris-led--${state.led}`} />{state.label}</span>}
-        </div>
-        <div className="flex gap-2">
-          {(error || !['disabled', 'stopped'].includes(agent.state)) && <button type="button" onClick={onReload} className={smallButton}>Refresh</button>}
-          {canConfigure && <button type="button" onClick={onConfigure} className={smallButton}>{agent.state === 'disabled' ? 'Turn on' : 'Settings'}</button>}
-        </div>
-      </div>
-
+    <Section
+      id="vm-guest"
+      title={<span className="flex flex-wrap items-center gap-3">Guest agent{state && <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-normal normal-case text-gray-300"><span className={`aaris-led aaris-led--${state.led}`} />{state.label}</span>}</span>}
+      actions={<>
+        {(error || !['disabled', 'stopped'].includes(agent.state)) && <Button onClick={onReload}>Refresh</Button>}
+        {canConfigure && <Button onClick={onConfigure}>{agent.state === 'disabled' ? 'Turn on' : 'Settings'}</Button>}
+      </>}
+    >
       {error && <ErrorCallout error={error} fallback="Could not read the guest agent's status." />}
 
       {agent?.state === 'running' && <>
@@ -169,6 +145,6 @@ export default function GuestAgentSection({ agent, error, onReload, onConfigure,
           {agent.state === 'forbidden' && <p>The portal's Proxmox API token may not read guest agent data. An administrator can grant it <code className="font-mono text-gray-100">VM.GuestAgent.Audit</code> (<code className="font-mono text-gray-100">VM.Monitor</code> on Proxmox VE 8) under Datacenter → Permissions.</p>}
         </div>
       )}
-    </div>
+    </Section>
   );
 }

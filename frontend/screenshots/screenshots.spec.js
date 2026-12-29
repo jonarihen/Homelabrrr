@@ -62,6 +62,27 @@ const guestAgent = {
   },
 };
 
+const networking = {
+  interfaces: [{
+    name: 'net0', model: 'virtio', bridge: 'vmbr0', mac: 'BC:24:11:00:00:01', vlanTag: 10, status: 'managed', vlan: { id: 1, name: 'servers', tag: 10 },
+    dhcpScopes: [{
+      firewallId: 1, firewallName: 'edge-fw', interfaceName: 'vlan10', subnet: '10.10.0.0/24', gateway: '10.10.0.1', rangeStart: '10.10.0.20', rangeEnd: '10.10.0.200',
+      reservation: { id: 4, ip: '10.10.0.21', description: 'web-01' }, currentLease: { ip: '10.10.0.21', hostname: 'web-01', status: 'leased', reserved: true }, effectiveIp: '10.10.0.21',
+    }],
+  }],
+};
+const exposure = {
+  addresses: ['10.10.0.21'],
+  portForwards: [{ name: 'web-01 HTTPS', protocol: 'tcp', externalIp: '203.0.113.10', externalPort: 8443, targetIp: '10.10.0.21', targetPort: 443 }],
+  websites: [{ id: 3, domain: 'app.example.com', status: 'live', targetIp: '10.10.0.21', targetPort: 8080 }],
+  publicIps: [],
+};
+const sshConfig = { host: '10.10.0.21', port: 22, username: 'operator', hostFingerprint: 'SHA256:q8o2bYd0mJ3x1PvT5rWk7uZc9aLhNf4sEiGgXyQvB6M', keyId: 1, complete: true };
+const snapshots = [
+  { name: 'before-upgrade', description: 'Before the 26.04 upgrade', snaptime: Math.floor(Date.now() / 1000) - 6 * 86400 },
+  { name: 'clean-install', description: '', snaptime: Math.floor(Date.now() / 1000) - 40 * 86400 },
+];
+
 const fw = { id: 1, name: 'edge-fw', host: '192.0.2.1', external_ip: '203.0.113.10', root_wan_zone: 'underlay' };
 const vlans = [
   { id: 1, tag: 10, name: 'servers', description: 'Production workloads', mode: 'managed', subnet: { network: '10.10.0.0/24' }, firewallSync: [{ firewallName: 'edge-fw', subnet: '10.10.0.0/24' }] },
@@ -91,6 +112,11 @@ function respond(url, method) {
   if (/^\/vms\/[^/]+\/\d+\/status$/.test(p)) return { ...vms[0], uptime: 1234567, cpus: 4, netin: 9e9, netout: 3e9, diskread: 2e10, diskwrite: 5e10 };
   if (p.endsWith('/rrddata')) return rrd(url.searchParams.get('timeframe'));
   if (p.endsWith('/guest-agent')) return guestAgent;
+  if (p.endsWith('/ip-management')) return networking;
+  if (p.endsWith('/exposure')) return exposure;
+  if (p.startsWith('/ssh/config/')) return sshConfig;
+  if (p.endsWith('/snapshots')) return snapshots;
+  if (p.endsWith('/cloudinit')) return { cloudInit: true, canReset: true, ciuser: 'operator' };
   if (p.endsWith('/detected-ips')) return { candidates: [{ ip: '10.10.0.21', source: 'guest_agent' }] };
   if (p.endsWith('/config')) return { scsi0: 'local-lvm:vm-101-disk-0,size=32G', net0: 'virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=10' };
   if (p.endsWith('/schedule')) return { schedule: null };

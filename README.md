@@ -47,7 +47,7 @@ Captured from the real UI against a mocked API with generic demo data (see [Rege
 
 | My VMs | VM detail |
 | --- | --- |
-| ![My VMs dashboard](docs/screenshots/dashboard.png) | ![VM detail with performance graphs](docs/screenshots/vm-detail.png) |
+| ![My VMs dashboard](docs/screenshots/dashboard.png) | ![Overview tab of a VM](docs/screenshots/vm-detail.png) |
 | **Deploy from a cloud image** | **VLANs (admin)** |
 | ![Deploy a VM from a cloud image](docs/screenshots/deploy.png) | ![VLAN management](docs/screenshots/vlans.png) |
 
@@ -126,7 +126,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `My VMs` — assigned VM/LXC inventory with search, filter, sort, selection, and bulk actions
 - `New VM` — deploy directly from a cloud image (no template needed), template-driven cloning for permitted users, and build-from-scratch (from an available ISO) for admins and users with the **Create VMs** permission, each with a live deployment progress stepper
 - `Websites` — publish a domain through the homelab reverse proxy: DNS check → route pushed to Caddy → Let's Encrypt cert → cert attached to FortiGate SSL inspection, shown as a live step-progress flow; users see and manage only their own sites
-- `VM Detail` — status, power actions, performance graphs, browser VNC/SSH, SSH config, IP management, snapshots, backups, and file-level restore; backups are grouped per storage location and show encryption, verification, and protection status for PBS-backed stores. The QEMU guest agent can be switched on and configured here, and its data (OS, disk space, addresses, logged-in users) is shown when it runs. Cloud-init VMs you own also get a **Reset credentials** action to set a new password / SSH key (with an inline reboot to apply)
+- `VM Detail` — tabs for overview (usage, lease, guest agent), graphs, console (VNC and SSH), networking (VLAN, address reservation, guest addresses, port forwards and websites that lead to the VM, SSH connection), snapshots and backups, power, and settings (hardware, guest agent, credentials, delete); backups are grouped per storage location and show encryption, verification, and protection status for PBS-backed stores. The QEMU guest agent can be switched on and configured here, and its data (OS, disk space, addresses, logged-in users) is shown when it runs. Cloud-init VMs you own also get a **Reset credentials** action to set a new password / SSH key (with an inline reboot to apply)
 - `Power Schedule` — from a VM's detail page, set an automatic stop/start window (stop time, start time, active days, timezone) so idle VMs sleep overnight; manually starting inside the off-window keeps the VM up until the next scheduled stop, and a "skip tonight" button skips just the next shutdown
 - `Console Dock` — multiple VNC/SSH sessions that can be minimized, restored, tiled, or popped out to standalone tabs; VNC consoles have a Paste button that types the clipboard into the guest (SSH terminals take native browser paste)
 - `SSH console` — signs in by itself with saved details, several shells per connection, clickable links, and a browser for the VM's tmux sessions (only tmux itself is needed on the VM). Theme, font, scrolling and clipboard behaviour are personal settings under Account → SSH console

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../api.js';
+import { Button, Fact, Panel, Section } from '../pages/vm/sections.jsx';
 
-export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', onSshHostUpdate }) {
+export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', onSshHostUpdate, onChangeVlan }) {
   const [interfaces, setInterfaces] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -24,50 +25,31 @@ export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', o
   }, [load]);
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-white">IP Management</h2>
-        <button
-          type="button"
-          onClick={load}
-          className="text-xs text-gray-500 hover:text-white transition-colors"
-        >
-          Refresh
-        </button>
-      </div>
+    <Section title="Interfaces" about="The VM's network cards, their VLAN, and the address the firewall gives them." actions={<Button onClick={load}>Refresh</Button>}>
 
       {loading ? (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {[1, 2].map((item) => (
-            <div key={item} className="h-52 rounded-2xl bg-gray-900 border border-gray-800 animate-pulse" />
-          ))}
-        </div>
+        <div className="h-44 animate-pulse border border-gray-800 bg-gray-900" />
       ) : error ? (
-        <div className="bg-red-900/20 border border-red-800/40 rounded-2xl p-4 text-sm text-red-300">{error}</div>
+        <p role="alert" className="border border-red-800/40 bg-red-900/20 p-4 text-sm text-red-300">{error}</p>
       ) : interfaces.length === 0 ? (
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5 text-sm text-gray-500">
-          No network interfaces were detected on this VM.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {interfaces.map((network) => (
-            <IPInterfaceCard
-              key={network.name}
-              network={network}
-              node={node}
-              vmid={vmid}
-              currentSshHost={currentSshHost}
-              onReload={load}
-              onSshHostUpdate={onSshHostUpdate}
-            />
-          ))}
-        </div>
-      )}
-    </div>
+        <Panel><p className="text-sm text-gray-400">This VM has no network card.</p></Panel>
+      ) : interfaces.map((network) => (
+        <IPInterfaceCard
+          key={network.name}
+          network={network}
+          node={node}
+          vmid={vmid}
+          currentSshHost={currentSshHost}
+          onReload={load}
+          onSshHostUpdate={onSshHostUpdate}
+          onChangeVlan={onChangeVlan}
+        />
+      ))}
+    </Section>
   );
 }
 
-function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshHostUpdate }) {
+function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshHostUpdate, onChangeVlan }) {
   const scopes = useMemo(() => network.dhcpScopes || [], [network.dhcpScopes]);
   const defaultScopeId = useMemo(() => {
     const preferred = scopes.find((scope) => !scope.error);
@@ -153,164 +135,66 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
       : '';
   const sshMismatch = currentSshHost && currentIp && currentSshHost !== currentIp;
 
-  return (
-    <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h3 className="text-white font-semibold">{network.name}</h3>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge>{network.model || network.guestName || 'nic'}</Badge>
-            {network.vlanTag ? <Badge accent="blue">VLAN {network.vlanTag}</Badge> : <Badge accent="gray">Untagged</Badge>}
-            {network.vlan?.name && <Badge accent="emerald">{network.vlan.name}</Badge>}
-          </div>
-        </div>
+  const vlan = network.vlanTag ? `${network.vlan?.name ? `${network.vlan.name}, ` : ''}tag ${network.vlanTag}` : 'Untagged';
+  const managed = network.status === 'managed' && selectedScope && !selectedScope.error;
 
-        <div className="text-right text-xs text-gray-500 font-mono">
-          <p>{network.mac || 'No MAC'}</p>
-          {network.bridge && <p className="mt-1">{network.bridge}</p>}
-        </div>
+  return (
+    <Panel>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-mono text-sm text-gray-100">{network.name}</h3>
+        {onChangeVlan && <Button onClick={() => onChangeVlan(network.name)}>Change VLAN</Button>}
       </div>
+      <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
+        <dl>
+          <Fact label="VLAN">{vlan}</Fact>
+          {managed && <Fact label="Address">{currentIp ? <><span className="select-all font-mono">{currentIp}</span>{currentIpLabel && <span className="text-gray-400"> ({currentIpLabel.toLowerCase()})</span>}</> : 'None from the firewall yet'}</Fact>}
+          {managed && <Fact label="Subnet"><span className="font-mono">{selectedScope.subnet}</span></Fact>}
+          {managed && <Fact label="Gateway">{selectedScope.gateway && <span className="font-mono">{selectedScope.gateway}</span>}</Fact>}
+          {managed && <Fact label="DHCP range">{selectedScope.rangeStart && selectedScope.rangeEnd && <span className="font-mono">{selectedScope.rangeStart} – {selectedScope.rangeEnd}</span>}</Fact>}
+          {managed && <Fact label="Name in DHCP">{selectedScope.currentLease?.hostname}</Fact>}
+          <Fact label="MAC address"><span className="select-all font-mono">{network.mac || 'None'}</span></Fact>
+          <Fact label="Bridge and model">{[network.bridge, network.model || network.guestName].filter(Boolean).join(', ')}</Fact>
+        </dl>
 
-      {network.status !== 'managed' ? (
-        <p className="text-sm text-gray-400 bg-gray-950/70 border border-gray-800 rounded-xl px-4 py-3">
-          {network.message}
-        </p>
-      ) : (
-        <>
-          {scopes.length > 1 && (
-            <div>
-              <label className="block text-xs text-gray-500 mb-1.5">Firewall DHCP Scope</label>
-              <select
-                value={selectedFirewallId}
-                onChange={(e) => setSelectedFirewallId(e.target.value)}
-                className={inputCls}
-              >
-                {scopes.map((scope) => (
-                  <option key={scope.firewallId} value={scope.firewallId}>
-                    {scope.firewallName} ({scope.interfaceName})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {selectedScope?.error ? (
-            <p className="text-sm text-red-300 bg-red-900/20 border border-red-800/30 rounded-xl px-4 py-3">
-              {selectedScope.error}
-            </p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <InfoCard
-                  label="Current IP"
-                  value={currentIp || 'No DHCP match'}
-                  note={currentIpLabel || 'No current lease or reservation'}
-                  accent={currentIp ? 'emerald' : 'gray'}
-                />
-                <InfoCard
-                  label="DHCP Scope"
-                  value={selectedScope?.subnet || 'Unknown subnet'}
-                  note={selectedScope?.rangeStart && selectedScope?.rangeEnd
-                    ? `${selectedScope.rangeStart} - ${selectedScope.rangeEnd}`
-                    : `${selectedScope?.firewallName} / ${selectedScope?.interfaceName}`}
-                  accent="blue"
-                />
-              </div>
-
-              {selectedScope?.currentLease?.hostname && (
-                <p className="text-xs text-gray-500">
-                  DHCP hostname: <span className="text-gray-300">{selectedScope.currentLease.hostname}</span>
-                </p>
-              )}
-
-              {sshMismatch && (
-                <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
-                  SSH is currently pointed at {currentSshHost}. Saving a reservation here will move the SSH target to the reserved IP.
-                </p>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1.5">Reserved IP</label>
-                  <input
-                    type="text"
-                    value={reservationIp}
-                    onChange={(e) => setReservationIp(e.target.value)}
-                    placeholder={selectedScope?.currentLease?.ip || '10.10.x.x'}
-                    className={inputCls}
-                  />
+        {network.status !== 'managed' ? (
+          <p className="text-xs text-gray-400">{network.message}</p>
+        ) : (
+          <div className="space-y-3">
+            {scopes.length > 1 && (
+              <label className="block text-xs text-gray-400">
+                Firewall
+                <select value={selectedFirewallId} onChange={(e) => setSelectedFirewallId(e.target.value)} className="input mt-1.5">
+                  {scopes.map((scope) => <option key={scope.firewallId} value={scope.firewallId}>{scope.firewallName} ({scope.interfaceName})</option>)}
+                </select>
+              </label>
+            )}
+            {!managed ? (
+              <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{selectedScope?.error || 'No DHCP scope was found.'}</p>
+            ) : (
+              <>
+                <p className="text-xs text-gray-400">Reserve an address, so the VM always gets the same one.</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-xs text-gray-400">
+                    Reserved address
+                    <input type="text" value={reservationIp} onChange={(e) => setReservationIp(e.target.value)} placeholder={selectedScope.currentLease?.ip || '10.10.x.x'} className="input mt-1.5" />
+                  </label>
+                  <label className="block text-xs text-gray-400">
+                    Description
+                    <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" className="input mt-1.5" />
+                  </label>
                 </div>
-
-                <div>
-                  <label className="block text-xs text-gray-500 mb-1.5">Description</label>
-                  <input
-                    type="text"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder={network.vlan?.name ? `${network.vlan.name} reservation` : 'Optional note'}
-                    className={inputCls}
-                  />
+                {sshMismatch && <p className="border border-yellow-600/40 bg-yellow-900/10 p-2.5 text-xs text-yellow-300">The SSH connection points at {currentSshHost}. Saving moves it to the reserved address.</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button kind="primary" onClick={saveReservation} disabled={saving || !reservationIp.trim()}>{saving ? 'Saving…' : selectedScope.reservation ? 'Update reservation' : 'Reserve address'}</Button>
+                  {selectedScope.reservation && <Button onClick={removeReservation} disabled={saving}>Remove reservation</Button>}
+                  <span role="status" className="text-xs text-green-400">{success}</span>
                 </div>
-              </div>
-
-              {error && <p className="text-xs text-red-300 bg-red-900/20 border border-red-800/30 rounded-lg px-3 py-2">{error}</p>}
-              {success && <p className="text-xs text-green-300 bg-green-900/20 border border-green-800/30 rounded-lg px-3 py-2">{success}</p>}
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={saveReservation}
-                  disabled={saving || !reservationIp.trim()}
-                  className="text-xs px-4 py-2 rounded-lg btn-primary disabled:opacity-40 font-medium"
-                >
-                  {saving ? 'Saving...' : selectedScope?.reservation ? 'Update Reservation' : 'Reserve IP'}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={removeReservation}
-                  disabled={saving || !selectedScope?.reservation}
-                  className="text-xs px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-gray-200 transition-colors"
-                >
-                  Remove Reservation
-                </button>
-              </div>
-            </>
-          )}
-        </>
-      )}
-    </div>
+                {error && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{error}</p>}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
-
-function Badge({ children, accent = 'gray' }) {
-  const styles = {
-    gray: 'bg-gray-800 text-gray-300 border-gray-700',
-    blue: 'bg-blue-500/10 text-blue-300 border-blue-500/20',
-    emerald: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20',
-  };
-
-  return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ${styles[accent] || styles.gray}`}>
-      {children}
-    </span>
-  );
-}
-
-function InfoCard({ label, value, note, accent = 'gray' }) {
-  const accents = {
-    gray: 'text-gray-300',
-    blue: 'text-blue-300',
-    emerald: 'text-emerald-300',
-  };
-
-  return (
-    <div className="rounded-xl border border-gray-800 bg-gray-950/60 px-4 py-3">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-gray-400">{label}</p>
-      <p className={`mt-2 font-mono text-sm ${accents[accent] || accents.gray}`}>{value}</p>
-      <p className="mt-1 text-xs text-gray-500">{note}</p>
-    </div>
-  );
-}
-
-const inputCls = 'w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors';

@@ -50,15 +50,15 @@ test('what the agent reports is shown on the VM page', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Copy IP address 10.0.0.5' })).toBeVisible();
 });
 
-test('the agent is switched on from the Manage menu, then the VM rebooted', async ({ page }) => {
+test('the agent is switched on from the settings, then the VM rebooted', async ({ page }) => {
   const seen = await openVm(page, {
     agent: ({ puts }) => (puts.length
       ? { state: 'restart_required', canConfigure: true, restartRequired: true, settings: puts.at(-1) }
       : { state: 'disabled', canConfigure: true, restartRequired: false, settings: { ...settings, enabled: false } }),
   });
   await expect(page.locator('#vm-guest').getByText('Off', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Manage', exact: true }).click();
-  await page.getByRole('menuitem', { name: /Guest agent/ }).click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Guest agent' });
   await expect(dialog.getByLabel('Use the QEMU guest agent')).toBeChecked();
@@ -71,6 +71,7 @@ test('the agent is switched on from the Manage menu, then the VM rebooted', asyn
   await dialog.getByRole('button', { name: 'Reboot now' }).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => seen.actions).toEqual(['reboot']);
+  await page.getByRole('link', { name: 'Overview', exact: true }).last().click();
   await expect(page.locator('#vm-guest').getByText('Restart needed')).toBeVisible();
 });
 
@@ -86,13 +87,13 @@ test('viewers cannot configure, and containers have no agent section', async ({ 
   await openVm(page, { agent: () => ({ ...running, canConfigure: false }) });
   await expect(page.locator('#vm-guest').getByText('Ubuntu 26.04 LTS')).toBeVisible();
   await expect(page.locator('#vm-guest').getByRole('button', { name: 'Settings' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Manage', exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: 'VLAN' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: /Guest agent/ })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(page.getByText('Guest agent', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   const seen = await openVm(page, { agent: () => running, type: 'lxc' });
-  await expect(page.getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Details' })).toBeVisible();
   await expect(page.locator('#vm-guest')).toHaveCount(0);
   expect(seen.gets).toBe(0);
 });
@@ -108,32 +109,4 @@ test('an unreadable status can be retried', async ({ page }) => {
   await section.getByRole('button', { name: 'Refresh' }).click();
   await expect(section.getByText('Ubuntu 26.04 LTS')).toBeVisible();
   await expect(section.getByRole('alert')).toHaveCount(0);
-});
-
-test('the Manage menu stays on screen at phone width', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 740 });
-  await openVm(page, { agent: () => running });
-  await page.getByRole('button', { name: 'Manage', exact: true }).click();
-  const box = await page.getByRole('menu').boundingBox();
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(375);
-  expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(375);
-});
-
-test('the Manage menu works by keyboard and explains a missing permission', async ({ page }) => {
-  await openVm(page, { agent: () => running });
-  const manage = page.getByRole('button', { name: 'Manage', exact: true });
-  await manage.focus();
-  await page.keyboard.press('ArrowDown');
-  const hardware = page.getByRole('menuitem', { name: /Hardware/ });
-  await expect(hardware).toBeFocused();
-  await expect(hardware).toHaveAttribute('aria-disabled', 'true');
-  await expect(hardware).toContainText('Ask an admin');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'VLAN' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toHaveCount(0);
-  await expect(manage).toBeFocused();
 });

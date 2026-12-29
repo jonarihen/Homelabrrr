@@ -21,7 +21,7 @@ async function openVm(page, rrd) {
     if (url.pathname.endsWith('/ip-management')) return route.fulfill({ json: { interfaces: [] } });
     return route.fulfill({ json: [] });
   });
-  await page.goto('/vm/2~pve/101');
+  await page.goto('/vm/2~pve/101/graphs');
   return asked;
 }
 const graph = (page, name) => page.getByRole('group', { name: new RegExp(`^${name} graph`) });

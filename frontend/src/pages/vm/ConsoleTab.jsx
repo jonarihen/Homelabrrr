@@ -1,0 +1,50 @@
+import { useEffect, useState } from 'react';
+import SSHSessionPanel from '../../components/SSHSessionPanel.jsx';
+import VNCSessionPanel from '../../components/VNCSessionPanel.jsx';
+import { Button, Panel } from './sections.jsx';
+
+const KINDS = [
+  { key: 'vnc', label: 'VNC', about: 'The VM\'s own screen and keyboard. Works without a network.' },
+  { key: 'ssh', label: 'SSH', about: 'A shell over the network' },
+];
+
+// The console inside the page. A session stays open while you look at other
+// tabs; `visible` only says whether it is on screen.
+export default function ConsoleTab({ vm, visible, running, onStart, busy, onWindow, onNewTab }) {
+  const [kind, setKind] = useState('vnc');
+  // Nothing connects before it is looked at for the first time.
+  const [opened, setOpened] = useState({});
+  useEffect(() => { if (visible && running) setOpened((current) => (current[kind] ? current : { ...current, [kind]: true })); }, [visible, running, kind]);
+  useEffect(() => { if (!running) setOpened({}); }, [running]);
+
+  if (!running) {
+    return (
+      <Panel className={visible ? '' : 'hidden'}>
+        <p className="text-sm text-gray-300">The VM is not running, so there is nothing to connect to.</p>
+        <Button kind="primary" onClick={onStart} disabled={busy} className="mt-3">Start VM</Button>
+      </Panel>
+    );
+  }
+  return (
+    <div className={`h-[calc(100dvh-13rem)] min-h-96 flex-col border border-gray-800 ${visible ? 'flex' : 'hidden'}`}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-800 bg-gray-900 px-3 py-1.5">
+        <div role="group" aria-label="Kind of console" className="flex bg-gray-800/50 p-0.5">
+          {KINDS.map((item) => (
+            <button key={item.key} type="button" aria-pressed={kind === item.key} title={item.about} onClick={() => setKind(item.key)} className={`px-3 py-1 text-xs transition-colors ${kind === item.key ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>{item.label}</button>
+          ))}
+        </div>
+        <span className="hidden text-xs text-gray-400 md:inline">{KINDS.find((item) => item.key === kind).about}</span>
+        <div className="flex-1" />
+        <button type="button" onClick={() => onWindow(kind)} title="Keeps it open while you use the rest of the portal" className="text-xs text-gray-400 hover:text-white">Open as window</button>
+        <button type="button" onClick={() => onNewTab(kind)} className="text-xs text-gray-400 hover:text-white">Open in new tab</button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {KINDS.map((item) => opened[item.key] && (
+          <div key={item.key} className={`absolute inset-0 ${kind === item.key ? '' : 'invisible'}`}>
+            {item.key === 'ssh' ? <SSHSessionPanel vm={vm} visible={visible && kind === 'ssh'} /> : <VNCSessionPanel vm={vm} visible={visible && kind === 'vnc'} />}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

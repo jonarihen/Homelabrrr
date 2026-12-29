@@ -50,7 +50,7 @@ export default function PerformanceSection({ node, vmid, vm }) {
   const shared = { points, step, cursor, onCursor: setCursor };
 
   return (
-    <div id="vm-performance" tabIndex={-1} className="space-y-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-950">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="aaris-display text-sm text-gray-100">Performance</h2>
