@@ -26,6 +26,37 @@ export const attachCommand = (id: string, mouse: boolean) => inShell(
   `${mouse ? `tmux set-option -t ${quote(id)} mouse on >/dev/null 2>&1; ` : ''}exec tmux -u attach-session -t ${quote(id)}`,
 );
 
+// Where the panes of the open window are, so a selection that leaves one by the
+// mouse can be continued by the console.
+export const layoutCommand = (id: string) => inShell(
+  `tmux display-message -p -t ${quote(id)} ${quote('#{status}|#{status-position}')} && tmux list-panes -t ${quote(id)} -F ${quote('#{pane_left}|#{pane_top}|#{pane_right}|#{pane_bottom}')}`,
+);
+
+// The history of the active pane. -J joins lines that were only wrapped.
+export const HISTORY_LINES = 10_000;
+export const captureCommand = (id: string) => inShell(
+  `tmux display-message -p -t ${quote(id)} ${quote('#{alternate_on}')} && tmux capture-pane -p -J -S -${HISTORY_LINES} -t ${quote(id)}`,
+);
+
+export interface TmuxPane { left: number; top: number; right: number; bottom: number }
+
+/** Panes in rows and columns of the terminal, counted from 0. */
+export function parseLayout(output: string): TmuxPane[] {
+  const [first = '', ...rest] = output.trim().split('\n');
+  const [status, position] = first.split('|');
+  // "on" is one line, a number that many; it only moves the panes when on top.
+  const above = position !== 'top' || status === 'off' ? 0 : Number(status) || 1;
+  return rest.slice(0, 100).map((line) => line.split('|').map(Number))
+    .filter((cells) => cells.length === 4 && cells.every((cell) => Number.isInteger(cell) && cell >= 0 && cell <= 1000))
+    .map(([left, top, right, bottom]) => ({ left: left!, top: top! + above, right: right!, bottom: bottom! + above }));
+}
+
+/** `fullScreen`: a program such as an editor covers the history. */
+export function parseCapture(output: string) {
+  const end = output.indexOf('\n');
+  return { fullScreen: output.slice(0, end).trim() === '1', text: output.slice(end + 1).split('\n').map((line) => line.trimEnd()).join('\n').trimEnd() };
+}
+
 export interface TmuxSession { id: string; name: string; windows: number; attached: number; activeAt: number; command: string; mouse: boolean }
 
 export function parseSessions(output: string): TmuxSession[] {

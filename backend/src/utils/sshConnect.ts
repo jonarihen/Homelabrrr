@@ -5,7 +5,8 @@ import { normalizeSshHostFingerprint, sshHostFingerprint } from './sshHostKey.ts
 import { sshClientError } from './sshError.ts';
 import { log } from './logger.ts';
 import {
-  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseSessions,
+  attachCommand, captureCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand, listCommand,
+  parseCapture, parseLayout, parseSessions,
 } from './tmux.ts';
 
 // Decrypting a passphrase-protected key runs a deliberately slow KDF on the
@@ -113,31 +114,40 @@ const MAIN = 'main';
 const MAX_CHANNELS = 8;
 const COMMAND_TIMEOUT_MS = 10_000;
 const COMMAND_MAX_OUTPUT = 64 * 1024;
+const HISTORY_MAX_OUTPUT = 4 * 1024 * 1024;
 const isChannelId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9-]{1,32}$/.test(value);
 
 interface Size { rows: number; cols: number }
 interface Channel { size: Size; stream: any; closing: boolean }
 
 // Run one command on its own channel and collect its (bounded) output.
-function runCommand(conn, command: string): Promise<{ code: number | null; output: string }> {
+function runCommand(conn, command: string, maxOutput = COMMAND_MAX_OUTPUT): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     conn.exec(command, (err, stream) => {
       if (err) { reject(err); return; }
-      let output = '';
+      const chunks: Buffer[] = [];
+      let length = 0;
       let code: number | null = null;
       const timer = setTimeout(() => { stream.close(); reject(new Error('Command timed out')); }, COMMAND_TIMEOUT_MS);
-      stream.on('data', (chunk) => { if (output.length < COMMAND_MAX_OUTPUT) output += chunk.toString('utf8'); });
+      stream.on('data', (chunk) => { if (length < maxOutput) { chunks.push(chunk); length += chunk.length; } });
       stream.stderr.on('data', () => { /* drained so the command cannot block on it */ });
       stream.on('exit', (value) => { code = value ?? null; });
-      stream.on('close', () => { clearTimeout(timer); resolve({ code, output: output.slice(0, COMMAND_MAX_OUTPUT) }); });
+      stream.on('close', () => { clearTimeout(timer); resolve({ code, output: Buffer.concat(chunks).subarray(0, maxOutput).toString('utf8') }); });
     });
   });
 }
 
-// One request from the console's tmux menu. Every action answers with the
-// current sessions, so the menu never shows a stale list.
+// One tmux request from the console. The actions of the menu answer with the
+// current sessions, so it never shows a stale list.
 async function runTmux(conn, msg) {
   let created = '';
+  if (msg.action === 'layout' || msg.action === 'capture') {
+    if (!isTmuxSessionId(msg.session)) return { error: 'Unknown tmux session' };
+    const layout = msg.action === 'layout';
+    const { code, output } = await runCommand(conn, layout ? layoutCommand(msg.session) : captureCommand(msg.session), layout ? undefined : HISTORY_MAX_OUTPUT);
+    if (code !== 0) return { error: 'tmux did not answer. The session may have ended.' };
+    return layout ? { panes: parseLayout(output) } : parseCapture(output);
+  }
   if (msg.action === 'create') {
     if (!isTmuxSessionName(msg.name)) return { error: 'Use letters, digits, - and _ in the name (at most 50)' };
     const result = await runCommand(conn, createCommand(msg.name));
