@@ -115,7 +115,7 @@ export default function SnapshotsSection({ node, vmid }) {
             <thead>
               <tr className="bg-gray-800/50 text-xs text-gray-400">
                 <th className="text-left px-4 py-3 font-medium">Name</th>
-                <th className="text-left px-4 py-3 font-medium">Description</th>
+                <th className="text-left px-4 py-3 font-medium max-sm:hidden">Description</th>
                 <th className="text-left px-4 py-3 font-medium">Date</th>
                 <th className="text-right px-4 py-3 font-medium">Actions</th>
               </tr>
@@ -124,7 +124,7 @@ export default function SnapshotsSection({ node, vmid }) {
               {snapshots.map(snap => (
                 <tr key={snap.name} className="border-t border-gray-800/50 hover:bg-gray-800/30">
                   <td className="px-4 py-3 text-sm text-white font-medium">{snap.name}</td>
-                  <td className="px-4 py-3 text-sm text-gray-400">{snap.description || '—'}</td>
+                  <td className="px-4 py-3 text-sm text-gray-400 max-sm:hidden">{snap.description || '—'}</td>
                   <td className="px-4 py-3 text-xs text-gray-500 font-mono">
                     {snap.snaptime ? new Date(snap.snaptime * 1000).toLocaleString() : '—'}
                   </td>

@@ -1,14 +1,22 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
-import { terminalOptions, THEMES } from '../../utils/consoleSettings.js';
+import { terminalOptions, THEMES, TOUCH_FONT_SIZE } from '../../utils/consoleSettings.js';
 import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, paneAt, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
 import { lastCommand } from '../../utils/terminalCommands.js';
 import { findLinks, safeUrl } from '../../utils/terminalLinks.js';
+import { isTouch, keyboardOpen } from '../../utils/touchDevice.js';
+import { keySequence, modifyText } from '../../utils/touchKeys.js';
+import { attachTouchGestures, attachTouchTyping } from './touchTerminal.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const FONT_WAIT_MS = 1500;
 const EDGE_SCROLL_MS = 80;
 const MAX_PROMPTS = 20;
+// Rows of finger movement per turn of the wheel, for programs that get the
+// wheel. tmux moves on by five lines each time.
+const ROWS_PER_WHEEL = { tmux: 5, other: 3 };
+const ROWS_PER_PAGE = 12;
+const GRIP_PX = 24;
 
 // Undo what a program that lost its connection left switched on: the second
 // screen, mouse reporting, bracketed paste, a hidden cursor, colours.
@@ -43,15 +51,20 @@ function readLines(buffer) {
   return lines;
 }
 
+const pickButton = 'min-h-11 border-r border-gray-800 px-4 last:border-r-0 active:bg-gray-800';
 const count = (text) => { const lines = text.split('\n').length; return `${lines.toLocaleString('en')} ${lines === 1 ? 'line' : 'lines'}`; };
 const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
 
 /**
  * One terminal, bound to one channel of a console connection. It outlives the
  * connection: after a reconnect the earlier output is still there. `session` is
- * the id of the tmux session it shows, if it was opened as one.
+ * the id of the tmux session it shows, if it was opened as one. `away` means that
+ * the connection broke off, but the shell is still there to come back to.
+ *
+ * On a touch screen it takes `takeModifiers`: Ctrl and Alt from the key bar, for
+ * the next key. The key bar calls `press`, `paste` and `toggleKeyboard`.
  */
-export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, onReconnect, onTitle, onActivity }) {
+export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, away, onReconnect, onTitle, onActivity, takeModifiers, onFontSize, onWrite }) {
   const boxRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -62,6 +75,11 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const [chip, setChip] = useState(null); // { text, copy? }
   const [flash, setFlash] = useState(false);
   const chipTimer = useRef(null);
+  const [touch] = useState(isTouch);
+  const [picking, setPicking] = useState(''); // '' or where its buttons go: 'top' | 'bottom'
+  const handles = useRef({});
+  const typing = useRef(null);
+  const gestures = useRef(null);
 
   // The terminal is created once, so its handlers read the current values here.
   const live = useRef({});
@@ -92,7 +110,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const copyPart = async (what) => {
     const term = termRef.current;
     if (!term) return;
-    term.focus();
+    focusTerminal();
     const sorry = (text) => showChip({ text }, 4000);
     let lines;
     if (session) {
@@ -121,17 +139,62 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const copyPartRef = useRef(copyPart);
   copyPartRef.current = copyPart;
 
-  live.current = { connection, channel, session, settings, ended, onReconnect, onTitle, copyText, active, onActivity };
+  // On a phone, focus brings up the keyboard. Only move it along when it is
+  // already there; to open it takes a tap.
+  function focusTerminal() {
+    if (!touch || keyboardOpen()) termRef.current?.focus();
+  }
+  const openKeyboard = () => {
+    // Closing it with the Back button keeps the focus, and focusing again would
+    // then do nothing.
+    termRef.current?.blur();
+    termRef.current?.focus();
+  };
+  const paste = async () => {
+    const target = connection;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && live.current.active && live.current.connection === target) termRef.current?.paste(text);
+      endPicking();
+      typing.current?.refill();
+    } catch { showChip({ text: 'The browser did not allow pasting.', write: true }, 8000); }
+  };
+  const endPicking = () => {
+    setPicking('');
+    termRef.current?.clearSelection();
+  };
+  const press = (key, held = takeModifiers?.()) => {
+    const term = termRef.current;
+    if (!term) return;
+    const { ctrl, alt, shift } = held || {};
+    const text = key.length === 1 ? modifyText(key, { ctrl, alt }) : keySequence(key, { ctrl, alt, shift }, term.modes.applicationCursorKeysMode);
+    if (text) term.input(text, true);
+    typing.current?.refill();
+  };
+
+  live.current = { touch, connection, channel, session, settings, ended, away, onReconnect, onTitle, copyText, active, onActivity, takeModifiers, onFontSize, showChip, openKeyboard, press, paste };
 
   useImperativeHandle(ref, () => ({
-    focus: () => { if (live.current.active) termRef.current?.focus(); },
+    focus: () => { if (live.current.active) focusTerminal(); },
     copyPart: (what) => copyPartRef.current(what),
+    press: (key, held) => live.current.press(key, held),
+    paste: () => live.current.paste(),
+    write: (text, enter) => {
+      if (text) termRef.current?.paste(text);
+      if (enter) termRef.current?.input('\r', true);
+    },
+    toggleKeyboard: () => {
+      if (keyboardOpen() && boxRef.current?.contains(document.activeElement)) termRef.current?.blur();
+      else live.current.openKeyboard();
+    },
     find: (query, backwards) => {
       const options = { decorations: { matchBackground: '#5c400a', matchOverviewRuler: '#ffb224', activeMatchBackground: '#ff5a1f', activeMatchColorOverviewRuler: '#ff5a1f' } };
       if (!query) { searchRef.current?.clearDecorations(); return false; }
       return backwards ? searchRef.current?.findPrevious(query, options) : searchRef.current?.findNext(query, options);
     },
-    endFind: () => { searchRef.current?.clearDecorations(); termRef.current?.focus(); },
+    endFind: () => { searchRef.current?.clearDecorations(); focusTerminal(); },
+    // Everything called here is either stable or read from `live`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
   useEffect(() => {
@@ -290,18 +353,21 @@ export default function TerminalView({ ref, connection, channel, session, settin
           return false;
         });
       }
+      const scrollProgram = (lines) => {
+        const { settings: current, connection: target, channel: id } = live.current;
+        const firstRow = term.buffer.active.getLine(term.buffer.active.viewportY)?.translateToString(true);
+        const keys = translateWheel && wheelKeys(lines, {
+          mode: current.wheelInApps, nano: isNanoTitle(firstRow), applicationCursor: term.modes.applicationCursorKeysMode,
+        });
+        if (keys) target?.input(id, keys);
+      };
       let carried = 0;
       term.attachCustomWheelEventHandler((event) => {
         if (term.buffer.active.type !== 'alternate' || mouseReported() || event.ctrlKey) return true;
         event.preventDefault();
-        const { settings: current, connection: target, channel: id } = live.current;
-        const step = wheelLines(event, current.wheelInApps === 'pages' ? 1 : current.scrollSpeed, carried);
+        const step = wheelLines(event, live.current.settings.wheelInApps === 'pages' ? 1 : live.current.settings.scrollSpeed, carried);
         carried = step.carried;
-        const firstRow = term.buffer.active.getLine(term.buffer.active.viewportY)?.translateToString(true);
-        const keys = translateWheel && wheelKeys(step.lines, {
-          mode: current.wheelInApps, nano: isNanoTitle(firstRow), applicationCursor: term.modes.applicationCursorKeysMode,
-        });
-        if (keys) target?.input(id, keys);
+        scrollProgram(step.lines);
         return false;
       });
 
@@ -363,11 +429,84 @@ export default function TerminalView({ ref, connection, channel, session, settin
       };
       term.onData((data) => {
         notePrompt(data);
-        const { ended: over, onReconnect: again, connection: target, channel: id } = live.current;
-        if (over) { if (data === '\r') again?.(); return; }
+        const { ended: over, away: gone, onReconnect: again, connection: target, channel: id } = live.current;
+        if (over || gone) { if (data === '\r') again?.(); return; }
         target?.input(id, data);
       });
       term.onResize(({ cols, rows }) => live.current.connection?.resize(live.current.channel, cols, rows));
+
+      if (live.current.touch) {
+        typing.current = attachTouchTyping(term, on, {
+          type: (keys) => {
+            if (!live.current.active) return false;
+            setPicking('');
+            const held = live.current.takeModifiers?.() || {};
+            term.input(modifyText(keys, held), true);
+            return !!(held.ctrl || held.alt);
+          },
+          pasted: (text) => { if (live.current.active) term.paste(text); },
+        });
+        // Whatever a finger does not mean for us goes on as a mouse event.
+        const mouse = (type, at, more) => term.element.dispatchEvent(new MouseEvent(type, { clientX: at.x, clientY: at.y, bubbles: true, cancelable: true, ...more }));
+        let wheel = 0;
+        gestures.current = attachTouchGestures(term, box, on, {
+          readRow: (y) => readRow(term.buffer.active, y),
+          fontSize: {
+            ...TOUCH_FONT_SIZE,
+            get: () => term.options.fontSize,
+            set: (size) => { live.current.onFontSize?.(size); live.current.showChip({ text: `${size} px` }); },
+          },
+          scroll: (rows, at) => {
+            if (!mouseReported()) {
+              if (term.buffer.active.type === 'normal') { term.scrollLines(rows); return; }
+              if (live.current.settings.wheelInApps !== 'pages') { scrollProgram(rows); return; }
+            }
+            const each = mouseReported() ? ROWS_PER_WHEEL[live.current.session ? 'tmux' : 'other'] : ROWS_PER_PAGE;
+            wheel = Math.sign(wheel) === -Math.sign(rows) ? rows : wheel + rows;
+            for (; Math.abs(wheel) >= each; wheel -= Math.sign(wheel) * each) {
+              if (mouseReported()) term.element.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(wheel), deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
+              else scrollProgram(Math.sign(wheel));
+            }
+          },
+          tap: (at) => {
+            setPicking('');
+            if (term.hasSelection()) { term.clearSelection(); return; }
+            // Moving there first tells whether it is on a link.
+            mouse('mousemove', at);
+            const uri = link;
+            mouse('mouseleave', at, { bubbles: false });
+            if (uri) { leave(); openLink(uri); return; }
+            if (mouseReported()) { mouse('mousedown', at, { buttons: 1 }); mouse('mouseup', at); }
+            live.current.openKeyboard();
+          },
+          selected: ({ y }) => {
+            const { top, bottom } = box.getBoundingClientRect();
+            setPicking(y < (top + bottom) / 2 ? 'bottom' : 'top');
+          },
+        });
+        // The two ends of a selection, to drag it to size.
+        const place = () => {
+          const range = term.getSelectionPosition();
+          const { cellWidth, cellHeight, left, top } = grid();
+          const parent = box.getBoundingClientRect();
+          for (const end of ['start', 'end']) {
+            const handle = handles.current[end];
+            if (!handle) continue;
+            const row = range ? range[end].y - term.buffer.active.viewportY : -1;
+            handle.style.visibility = range && row >= 0 && row < term.rows ? 'visible' : 'hidden';
+            if (!range) continue;
+            // Kept on screen at the first and last column.
+            const x = left - parent.left + range[end].x * cellWidth;
+            handle.style.left = `${end === 'start' ? Math.max(x, GRIP_PX) : Math.min(x, parent.width - GRIP_PX)}px`;
+            handle.style.top = `${top - parent.top + (row + 1) * cellHeight}px`;
+          }
+        };
+        handles.current.place = place;
+        // Typing and new output can take the selection away; its buttons go too.
+        term.onSelectionChange(() => { if (term.hasSelection()) place(); else setPicking(''); });
+        term.onScroll(place);
+        term.onRender(place);
+      }
 
       const refit = () => { if (box.clientWidth && box.clientHeight) fit.fit(); };
       refit();
@@ -380,6 +519,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
     return () => {
       disposed = true;
       cancelDrag.current = null;
+      gestures.current?.stop();
       clearTimeout(chipTimer.current);
       for (const undo of cleanups.reverse()) undo();
       termRef.current = null;
@@ -392,10 +532,13 @@ export default function TerminalView({ ref, connection, channel, session, settin
   useEffect(() => {
     const term = termRef.current;
     if (!ready || !connection || !term) return undefined;
-    if (seen.current && seen.current !== connection) term.write(`${LEAVE_PROGRAM}\r\n\x1b[2m── reconnected ──\x1b[0m\r\n`);
+    // The same shell again needs no word about it: its output just goes on.
+    const forget = seen.current && seen.current !== connection
+      ? connection.onConnected(channel, (same) => { if (!same) term.write(`${LEAVE_PROGRAM}\r\n\x1b[2m── reconnected ──\x1b[0m\r\n`); })
+      : undefined;
     seen.current = connection;
     connection.resize(channel, term.cols, term.rows);
-    return connection.listen(channel, (bytes) => {
+    const mute = connection.listen(channel, (bytes) => {
       term.write(bytes);
       // Notify once per hidden interval without putting output into React state.
       if (!live.current.active && !notified.current && bytes.length && live.current.onActivity) {
@@ -403,12 +546,13 @@ export default function TerminalView({ ref, connection, channel, session, settin
         live.current.onActivity(channel);
       }
     });
+    return () => { forget?.(); mute(); };
   }, [ready, connection, channel]);
 
   useEffect(() => {
     if (!ready || !ended) return;
-    termRef.current?.write(`${LEAVE_PROGRAM}\r\n\x1b[33m${ended} Press Enter to reconnect.\x1b[0m\r\n`);
-  }, [ready, ended]);
+    termRef.current?.write(`${LEAVE_PROGRAM}\r\n\x1b[33m${ended}${touch ? '' : ' Press Enter to reconnect.'}\x1b[0m\r\n`);
+  }, [ready, ended, touch]);
 
   useEffect(() => {
     const term = termRef.current;
@@ -418,7 +562,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   }, [ready, settings]);
 
   useLayoutEffect(() => {
-    if (!active) cancelDrag.current?.();
+    if (!active) { cancelDrag.current?.(); gestures.current?.stop(); }
     // In split view the old terminal can remain visible. Release its keyboard
     // input immediately, even when the new pane has no ready terminal.
     if ((!focused || !active) && boxRef.current?.contains(document.activeElement)) {
@@ -432,20 +576,35 @@ export default function TerminalView({ ref, connection, channel, session, settin
     // After the layout with this terminal visible has settled.
     const frame = requestAnimationFrame(() => {
       if (boxRef.current?.clientWidth) fitRef.current?.fit();
-      if (!live.current.active || !focused || document.querySelector('[role="dialog"]')) return;
+      if (!live.current.active || !focused || document.querySelector('[role="dialog"]') || (touch && !keyboardOpen())) return;
       const pane = boxRef.current?.closest('[data-workspace-pane]');
       const field = document.activeElement;
       if (pane?.contains(field) && field.matches('input, select, [contenteditable=true], textarea:not(.xterm-helper-textarea)')) return;
       termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, active, focused]);
+  }, [ready, active, focused, touch]);
 
+  useEffect(() => { if (picking) handles.current.place?.(); }, [picking]);
   const { background } = (THEMES[settings.theme] || THEMES.homelabrrr).colors;
   return (
     <div className={`absolute inset-0 ${active ? '' : 'invisible'}`} style={{ background }}>
       {/* The margin is padding of the terminal, so a selection can start in it. */}
       <div ref={boxRef} className="absolute inset-0 overflow-hidden [&>.xterm]:h-full [&>.xterm]:p-1 [&_.xterm-viewport]:!bg-transparent" />
+{picking && ['start', 'end'].map((end) => (
+        <span key={end} ref={(element) => { handles.current[end] = element; }} aria-hidden="true" data-grip={end}
+          className={`invisible absolute z-10 h-11 w-11 touch-none ${end === 'start' ? '-translate-x-full pl-5' : 'pr-5'}`}>
+          <span className={`block h-5 w-5 bg-orange-600 ${end === 'start' ? 'ml-1 rounded-b-full rounded-tl-full' : 'rounded-b-full rounded-tr-full'}`} />
+        </span>
+      ))}
+      {picking && (
+        <div role="toolbar" aria-label="Selection" onMouseDown={(event) => event.preventDefault()} className={`absolute inset-x-0 z-10 mx-auto flex w-max border border-gray-700 bg-gray-950 text-sm text-gray-100 ${picking === 'top' ? 'top-2' : 'bottom-2'}`}>
+          <button type="button" className={pickButton} onClick={() => { const text = termRef.current.getSelection(); if (text) copyText(text); endPicking(); }}>Copy</button>
+          <button type="button" className={pickButton} onClick={paste}>Paste</button>
+          <button type="button" className={pickButton} onClick={() => termRef.current.selectAll()}>All</button>
+          <button type="button" className={pickButton} onClick={endPicking} aria-label="Cancel selection">×</button>
+        </div>
+      )}
       {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-2 border-yellow-500" />}
       {hovered && (
         <p className="pointer-events-none absolute bottom-0 left-0 max-w-full truncate border border-gray-700 bg-gray-950 px-2 py-1 font-mono text-[11px] text-gray-300">
@@ -456,6 +615,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
         <div role="status" className="absolute bottom-2 right-3 flex items-center gap-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-200">
           {chip.text}
           {chip.copy && <button type="button" onClick={() => copyText(chip.copy)} className="text-orange-400 hover:text-orange-300">Copy</button>}
+          {chip.write && onWrite && <button type="button" onClick={() => { setChip(null); onWrite(); }} className="text-orange-400 hover:text-orange-300">Paste by hand</button>}
           {chip.copy && <button type="button" onClick={() => setChip(null)} className="text-gray-400 hover:text-white">Dismiss</button>}
         </div>
       )}

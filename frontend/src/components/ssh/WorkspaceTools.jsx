@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { savedTabs } from '../../utils/workspaceTerminals.js';
 import { displayNode } from '../../utils/nodeRef.js';
+import { isTouch } from '../../utils/touchDevice.js';
 import Modal from '../Modal.jsx';
 
 const colors = ['#fb923c', '#f87171', '#fbbf24', '#34d399', '#38bdf8', '#818cf8', '#c084fc', '#f472b6'];
@@ -44,6 +45,37 @@ export function EditServer({ server, name, onSave, onClose }) {
   );
 }
 
+/** The servers of the workspace on a phone, in place of the sidebar. */
+export function ServerSheet({ servers, name, describe, dot, unread, current, waiting, onPick, onConnectAll, onAdd, onClose }) {
+  return (
+    <Modal title={name} onClose={onClose}>
+      <ul aria-label="Open servers">
+        {servers.map((server) => {
+          const { title, status, available } = describe(server);
+          return (
+            <li key={server.id}>
+              <button type="button" aria-current={server.id === current || undefined} aria-label={title + ', ' + status} aria-description={unread(server.id) ? 'New output' : undefined} onClick={() => onPick(server.id)}
+                style={available && server.color ? { borderColor: server.color } : undefined}
+                className={'flex min-h-14 w-full items-center gap-3 border-l-2 px-5 text-left active:bg-gray-800 ' + (server.id === current ? 'border-orange-600 bg-orange-500/10' : 'border-transparent')}>
+                {dot(server.id)}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono text-sm text-gray-100">{title}</span>
+                  <span className="block truncate text-xs text-gray-400">{available && server.label ? server.label + ' · ' : ''}{status}</span>
+                </span>
+                {unread(server.id) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex gap-3 border-t border-gray-800 p-4 text-sm">
+        <button type="button" onClick={onAdd} className="btn-primary min-h-11 flex-1 px-4 font-medium">Add a server</button>
+        {waiting > 0 && <button type="button" onClick={onConnectAll} className="min-h-11 flex-1 border border-gray-700 px-4 text-gray-200">Connect all</button>}
+      </div>
+    </Modal>
+  );
+}
+
 function choices(vms, servers, beside) {
   const byId = new Map(vms.filter((vm) => vm.id).map((vm) => [vm.id, vm]));
   const open = new Set(servers.map((s) => s.id));
@@ -83,7 +115,7 @@ export function SwitchServer({ directory, servers, beside, onPick, onClose }) {
   return (
     <Modal title={beside ? 'Choose a second server' : 'Quick switch'} onClose={onClose}>
       <div className="p-4">
-        <input autoFocus type="text" role="combobox" aria-expanded="true" aria-controls="ssh-results" aria-label="Find a server or terminal"
+        <input autoFocus={!isTouch()} type="text" role="combobox" aria-expanded="true" aria-controls="ssh-results" aria-label="Find a server or terminal"
           aria-activedescendant={matches.length ? 'choice-' + current : undefined} autoComplete="off" className="input"
           placeholder={beside ? 'Search assigned servers' : 'Search server, environment or terminal'}
           value={query} onChange={(e) => { setQuery(e.target.value); setSelected(0); }} onKeyDown={keyDown} />
@@ -108,7 +140,7 @@ export function SwitchServer({ directory, servers, beside, onPick, onClose }) {
           ))}
         </div>
         {!matches.length && <p className="p-4 text-center text-sm text-gray-400">{beside && !query ? 'You need another assigned server with SSH configured.' : 'No matching servers or terminals.'}</p>}
-        <p className="mt-3 text-xs text-gray-400">↑ ↓ to navigate · Enter to open · Esc to cancel</p>
+        <p className="mt-3 text-xs text-gray-400 pointer-coarse:hidden">↑ ↓ to navigate · Enter to open · Esc to cancel</p>
       </div>
     </Modal>
   );

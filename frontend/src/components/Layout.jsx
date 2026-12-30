@@ -5,10 +5,13 @@ import { MinimizedWorkspace } from '../contexts/MinimizedWorkspace.js';
 import useSupportStatus from '../hooks/useSupportStatus.js';
 import { makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
 import ChangelogPanel from './ChangelogPanel.jsx';
+import InstallApp from './InstallApp.jsx';
 import { activateModal } from '../utils/modalFocus.js';
 
-const navItem = 'group flex items-center gap-2.5 pr-3 border-l-2 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
+// Rows big enough for a thumb on touch screens.
+const navItem = 'group flex items-center gap-2.5 pr-3 pointer-coarse:min-h-11 border-l-2 font-mono text-[11px] pointer-coarse:text-xs uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
 const ICONS = {
+  install: 'M12 3v11m0 0l-4-4m4 4l4-4M4 17v4h16v-4',
   terminal: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5',
   home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   chip: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z',
@@ -104,9 +107,9 @@ export default function Layout({ children }) {
   return (
     // No bg on the shell — body paints the page color and the AARIS grid sits
     // behind it; an opaque wrapper here would blank the grid on every page.
-    <div className="flex flex-col lg:flex-row h-screen overflow-hidden">
+    <div className="flex flex-col lg:flex-row h-dvh overflow-hidden">
       {/* Top bar — below lg only; opens the sidebar as an off-canvas drawer */}
-      <header className="lg:hidden shrink-0 flex items-center gap-3 px-4 py-2.5 bg-gray-900 border-b border-gray-800">
+      <header className="lg:hidden shrink-0 flex items-center gap-3 px-4 py-2.5 pointer-coarse:py-1.5 bg-gray-900 border-b border-gray-800">
         <button
           ref={menuButtonRef}
           type="button"
@@ -114,7 +117,7 @@ export default function Layout({ children }) {
           aria-expanded={drawerOpen}
           aria-controls="app-sidebar"
           aria-label="Open navigation"
-          className="w-9 h-9 border border-gray-700 text-gray-300 hover:text-gray-100 hover:border-orange-600 flex items-center justify-center transition-colors"
+          className="w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 border border-gray-700 text-gray-300 hover:text-gray-100 hover:border-orange-600 flex items-center justify-center transition-colors"
         >
           <Icon d="M4 6h16M4 12h16M4 18h16" />
         </button>
@@ -135,7 +138,7 @@ export default function Layout({ children }) {
         aria-modal={drawerOpen || undefined}
         aria-label={drawerOpen ? 'Navigation' : undefined}
         tabIndex={drawerOpen ? -1 : undefined}
-        className={`w-56 shrink-0 bg-gray-900 border-r border-gray-800 flex flex-col max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-[48] max-lg:motion-safe:duration-200 ${drawerOpen ? 'max-lg:motion-safe:transition-[translate]' : 'max-lg:motion-safe:transition-[translate,visibility] max-lg:-translate-x-full max-lg:invisible'}`}
+        className={`w-56 max-lg:w-72 max-lg:max-w-[85vw] [@media(max-height:30rem)]:overflow-y-auto shrink-0 bg-gray-900 border-r border-gray-800 flex flex-col max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-[48] max-lg:motion-safe:duration-200 ${drawerOpen ? 'max-lg:motion-safe:transition-[translate]' : 'max-lg:motion-safe:transition-[translate,visibility] max-lg:-translate-x-full max-lg:invisible'}`}
       >
         <div className="px-4 py-4 border-b border-gray-800">
           <div className="flex items-center gap-2.5">
@@ -154,7 +157,7 @@ export default function Layout({ children }) {
           </div>
         </div>
 
-        <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 py-3 space-y-0.5 overflow-y-auto">
+        <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 [@media(max-height:30rem)]:flex-none py-3 space-y-0.5 overflow-y-auto">
           {mainLinks.map((link) => link.workspace
             ? <RestoreWorkspace key={link.to} workspace={link.workspace} />
             : <NavItem key={link.to} link={link} />)}
@@ -181,6 +184,7 @@ export default function Layout({ children }) {
         </nav>
 
         <div className="py-2 border-t border-gray-800">
+          <InstallApp className={`${navItem} w-full pl-3 py-1.5 text-left ${inactiveNav}`} icon={<Icon d={ICONS.install} />} />
           <a
             href="https://discord.gg/KMj63SbyfH"
             target="_blank"
@@ -196,7 +200,7 @@ export default function Layout({ children }) {
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 border-l-2 border-transparent font-mono text-[11px] uppercase tracking-[0.08em] text-gray-500 hover:text-red-400 hover:border-l-red-500 hover:bg-red-500/5 transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-1.5 pointer-coarse:min-h-11 border-l-2 border-transparent font-mono text-[11px] pointer-coarse:text-xs uppercase tracking-[0.08em] text-gray-500 hover:text-red-400 hover:border-l-red-500 hover:bg-red-500/5 transition-colors"
           >
             <Icon d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
             Logout
@@ -219,7 +223,7 @@ function RestoreWorkspace({ workspace, compact }) {
     <button type="button" onClick={restore}
       aria-label={label} aria-description={notice || undefined} title={notice ? label + ' · ' + notice : label}
       className={'flex min-w-0 items-center gap-2 border-orange-500/50 bg-orange-500/10 text-left text-orange-300 hover:bg-orange-500/20 hover:text-white ' +
-        (compact ? 'ml-auto h-9 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
+        (compact ? 'ml-auto h-9 pointer-coarse:h-11 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
       <Icon d={ICONS.terminal} />
       <span className="min-w-0 flex-1">
         {!compact && <span className="block font-mono text-[11px] uppercase tracking-[0.08em]">Restore SSH</span>}

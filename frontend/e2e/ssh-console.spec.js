@@ -240,12 +240,55 @@ test('settings apply to the open terminal and are saved for next time', async ({
   await expect(page.getByLabel('Scroll speed')).toBeVisible();
 });
 
+test('a dropped connection comes back by itself, and waits for Enter once the shells are gone', async ({ page }) => {
+  const seen = await setup(page, { settings: {} });
+  await connected(page);
+  // A portal that keeps the shells says so with an id to come back with.
+  seen.sockets[0].say({ type: 'status', status: 'connected', resume: 'console-1' });
+  seen.sockets[0].print('$ make'); await printed(page, '$ make');
+  let status = 503;
+  await page.route('**/api/ssh/connect', (route) => {
+    seen.connects.push(route.request().postDataJSON());
+    return route.fulfill({ status, json: { error: 'x' } });
+  });
+  seen.sockets[0].socket.close({ code: 1012 });
+  await expect(page.getByText(/keeps your shells for ten minutes/)).toBeVisible();
+  // The portal being out of reach is no reason to give up, or to write anything.
+  await expect.poll(() => seen.connects.length).toBeGreaterThan(2);
+  expect(seen.connects.slice(1).every((c) => c.resume === 'console-1')).toBe(true);
+  await expect(page.locator('.xterm-rows')).not.toContainText('ended');
+  status = 410;
+  await printed(page, 'The shells ended while the connection was gone. Press Enter to reconnect.');
+  const tries = seen.connects.length;
+  await page.waitForTimeout(1500);
+  expect(seen.connects).toHaveLength(tries);
+});
+
+test('a shell closed while the connection was gone is closed on the server as well', async ({ page }) => {
+  const seen = await setup(page);
+  await connected(page);
+  seen.sockets[0].say({ type: 'status', status: 'connected', resume: 'console-1' });
+  await page.getByRole('button', { name: 'New shell on this connection' }).click();
+  await page.getByRole('tab', { name: 'Shell 2' }).click();
+  let down = true;
+  await page.route('**/api/ssh/connect', (route) => (down ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { token: 'again' } })));
+  seen.sockets[0].socket.close({ code: 1012 });
+  await expect(page.getByText(/keeps your shells for ten minutes/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close Shell 2' }).click();
+  down = false;
+  await expect.poll(() => seen.sockets.length, { timeout: 10_000 }).toBe(2);
+  seen.sockets[1].say({ type: 'status', status: 'connected', resume: 'console-1', resumed: ['main', 't1'] });
+  await expect.poll(() => seen.sent.filter((m) => m.type === 'close').map((m) => m.ch)).toEqual(['t1']);
+  await expect(page.getByRole('tab', { name: 'Shell', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('the console fits a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await setup(page, { tmux: () => ({ installed: true, sessions: [] }) });
   await expect(page.getByRole('tab', { name: 'Shell' })).toBeVisible();
-  await page.getByRole('button', { name: /^tmux/ }).click();
-  const box = await page.getByRole('group', { name: 'tmux sessions' }).boundingBox();
+  await page.getByRole('button', { name: 'New shell or tmux session' }).click();
+  await expect(page.getByLabel('New session name')).toBeVisible();
+  const box = await page.getByRole('dialog', { name: 'New terminal' }).boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

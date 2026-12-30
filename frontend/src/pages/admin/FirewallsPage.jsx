@@ -138,7 +138,7 @@ export default function FirewallsPage() {
               <div key={fw.id} className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
                 <div className={`h-0.5 ${s.online ? 'bg-green-500' : s.loading ? 'bg-gray-700 animate-pulse' : 'bg-red-500'}`} />
                 <div className="p-5">
-                  <div className="flex items-start justify-between mb-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                     <div className="flex items-center gap-3">
                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${s.online ? 'bg-orange-500/10' : 'bg-gray-800'}`}>
                         <svg className={`w-5 h-5 ${s.online ? 'text-orange-400' : 'text-gray-500'}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">

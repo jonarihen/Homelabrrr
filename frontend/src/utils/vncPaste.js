@@ -16,6 +16,31 @@ function unicodeKeysym(codepoint) {
   return codepoint <= 0xff ? codepoint : (0x01000000 | codepoint);
 }
 
+// Named keys and held modifiers of the key bar for phones (KeyBar.jsx).
+const NAMED = {
+  escape: 0xff1b, tab: XK_Tab, enter: XK_Return, backspace: 0xff08, insert: 0xff63, delete: 0xffff,
+  home: 0xff50, left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54, pageup: 0xff55, pagedown: 0xff56, end: 0xff57,
+};
+const HELD = { ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1 };
+
+/** The keysym of a named key ("up", "f5") or a character, or null. */
+export function keysymOf(key) {
+  if (key in NAMED) return NAMED[key];
+  const number = /^f(\d+)$/.exec(key)?.[1];
+  if (number) return 0xffbd + Number(number);
+  return [...key].length === 1 ? unicodeKeysym(key.codePointAt(0)) : null;
+}
+
+/** Press one key with the modifiers in `held` ({ ctrl, alt, shift }) down. */
+export function pressInVnc(rfb, key, held = {}) {
+  const keysym = keysymOf(key);
+  if (!rfb || keysym === null) return;
+  const down = Object.keys(HELD).filter((name) => held[name]);
+  for (const name of down) rfb.sendKey(HELD[name], null, true);
+  rfb.sendKey(keysym, null);
+  for (const name of down.reverse()) rfb.sendKey(HELD[name], null, false);
+}
+
 export async function readClipboardText() {
   if (navigator.clipboard?.readText) {
     try {

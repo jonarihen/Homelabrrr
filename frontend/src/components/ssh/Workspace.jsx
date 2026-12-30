@@ -10,13 +10,16 @@ import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import useUnsavedChangesGuard, { useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
-import { EditServer, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
+import { EditServer, ServerSheet, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
+import { MoreMenu } from '../ActionMenu.jsx';
+import { usePhone, useUncovered } from '../../utils/touchDevice.js';
 
 const control = 'inline-flex min-h-8 items-center justify-center gap-2 px-2 text-xs text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-40';
 const disconnect = 'Plain shells will close. Your layout is saved and tmux sessions keep running on their servers.';
+const CLOSE = { title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' };
 const desktop = '(min-width: 64rem)';
 
-function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest }) {
+function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest, leading, menu }) {
   const { id } = server;
   const status = useCallback((value, target) => report(id, { status: value, target }), [id, report]);
   const activity = useCallback((unread) => report(id, { unread }), [id, report]);
@@ -31,7 +34,7 @@ function LiveServer({ vm, server, workspaceId, visible, focused, update, report,
 
   return (
     <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} focused={focused}
-      onLayout={snapshot} onStatus={status} onActivity={activity} tabRequest={tabRequest} />
+      onLayout={snapshot} onStatus={status} onActivity={activity} tabRequest={tabRequest} leading={leading} menu={menu} />
   );
 }
 
@@ -42,13 +45,16 @@ function StatusDot({ value }) {
 
 // React Router supports a single blocker. Leave it to the foreground page
 // while the workspace is minimized, even if a save is still running.
-function SaveGuard({ dirty, keepAlive }) {
-  useUnsavedChangesGuard(dirty, 'The layout has not finished saving. Leave and lose unsaved changes?',
-    (next) => keepAlive.current && !matchPath(workspacePath, next.pathname));
+function SaveGuard({ dirty, keepAlive, live }) {
+  // A phone's Back is too easy to hit to let it end a session without a word.
+  // To another page it minimizes the workspace instead (WorkspaceRoutes).
+  const leaving = live && !dirty;
+  useUnsavedChangesGuard(dirty || leaving, leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
+    (next, action) => ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
   return null;
 }
 
-export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice }) {
+export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice, onLive }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -72,7 +78,10 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   const [dialog, setDialog] = useState(null);
   const [tabRequest, setTabRequest] = useState(null);
   const byId = new Map(directory.vms.filter((vm) => vm.id).map((vm) => [vm.id, vm]));
-  const panes = wide && split ? split : [active];
+  const phone = usePhone();
+  // A tablet counts as a phone while its keyboard takes half the screen.
+  const panes = wide && split && !phone ? split : [active];
+  const uncovered = useUncovered();
   const edit = servers.find((s) => s.id === dialog?.edit);
   const report = useCallback((id, change) => {
     setStates((all) => ({ ...all, [id]: { ...all[id], ...change } }));
@@ -81,6 +90,12 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     : servers.some(({ id }) => byId.has(id) && canReconnect(states[id]?.status)) ? 'Check connection'
     : servers.some(({ id }) => byId.has(id) && states[id]?.unread) ? 'New output' : '';
   useEffect(() => { onNotice(minimized ? notice : ''); }, [minimized, notice, onNotice]);
+  const backMinimizes = phone && launched.size > 0;
+  useEffect(() => {
+    if (!backMinimizes) return undefined;
+    onLive({ id: project.id, name: project.name });
+    return () => onLive(null);
+  }, [backMinimizes, project.id, project.name, onLive]);
 
   useEffect(() => {
     const media = window.matchMedia(desktop);
@@ -153,7 +168,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   }, [hidden]);
 
   const leave = async () => {
-    if (launched.size && !failure && !await confirm({ title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' })) return;
+    if (launched.size && !failure && !await confirm(CLOSE)) return;
     navigate('/ssh');
   };
 
@@ -163,10 +178,48 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
 
   const waiting = servers.filter((s) => !launched.has(s.id) && byId.has(s.id) && byId.get(s.id).status !== 'stopped');
   const connectAll = () => setLaunched(new Set([...launched, ...waiting.map((s) => s.id)]));
+  const describe = (server) => {
+    const vm = byId.get(server.id);
+    return {
+      title: vm?.name || 'Unavailable #' + server.id,
+      status: vm ? states[server.id]?.status || (vm.status === 'stopped' ? 'Stopped' : 'On demand') : 'Unavailable',
+      available: !!vm,
+    };
+  };
+  const unread = (id) => byId.has(id) && states[id]?.unread > 0;
+  const dot = (id) => <StatusDot value={byId.has(id) && states[id]?.status} />;
+
+  // On a phone this and a menu are all there is above the terminal.
+  const activeServer = servers.find((s) => s.id === active);
+  const chip = phone && (
+    <button type="button" onClick={() => setDialog({ servers: true })} aria-label={'Servers, ' + (browsing || !activeServer ? 'My servers' : describe(activeServer).title)} aria-haspopup="dialog"
+      className="flex h-11 max-w-[45vw] shrink-0 items-center gap-2 border-r border-gray-800 px-3 font-mono text-xs text-gray-100 active:bg-gray-800">
+      {browsing || !activeServer ? <ServerIcon /> : dot(active)}
+      <span className="truncate">{browsing || !activeServer ? 'My servers' : describe(activeServer).title}</span>
+      {servers.some(({ id }) => (browsing || id !== active) && unread(id)) && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />}
+      <svg aria-hidden="true" className="h-3 w-3 shrink-0 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" /></svg>
+    </button>
+  );
+  const phoneMenu = !phone ? undefined : [
+    { label: 'Minimize workspace', hint: 'Terminals stay connected', icon: 'M4 17h16', onSelect: minimize },
+    ...(!browsing && activeServer ? [
+      ...(byId.has(active) ? [{ label: 'Edit server appearance', icon: 'M4 20l5-1 12-12-4-4L5 15zM14 6l4 4', onSelect: () => setDialog({ edit: active }) }] : []),
+      { label: byId.has(active) ? 'Close server' : 'Remove server', icon: 'M6 6l12 12M18 6L6 18', onSelect: () => close(active) },
+    ] : []),
+    { label: project.preset ? 'Update preset' : 'Save preset', icon: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', disabled: saving || !!failure || !servers.length, onSelect: preset },
+    { label: 'Close workspace', icon: 'M15 12H4m0 0l4-4m-4 4l4 4M11 5h8v14h-8', danger: true, onSelect: leave },
+  ];
+  const phoneBar = phone && (
+    <div className="flex h-11 shrink-0 items-center border-b border-gray-800 bg-gray-900">
+      {chip}
+      <div className="flex-1" />
+      <MoreMenu items={phoneMenu} />
+    </div>
+  );
   return (
-    <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} inert={minimized}>
-      {!minimized && <SaveGuard dirty={dirty} keepAlive={keepAlive} />}
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
+    <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} style={uncovered} inert={minimized}>
+      {!minimized && <SaveGuard dirty={dirty} keepAlive={keepAlive} live={backMinimizes} />}
+      {!phone && <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
         <button type="button" className={control} disabled={saving} onClick={leave} aria-label="Close workspace" title="Close workspace">
           <span aria-hidden="true" className="text-base">←</span> Workspaces
         </button>
@@ -191,7 +244,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 17h16" /></svg>
           Minimize
         </button>
-      </header>
+      </header>}
       {failure && (
         <div role="alert" className="flex flex-wrap items-center gap-4 border-b border-red-900 bg-red-950/40 px-4 py-2 text-xs text-red-200">
           {failure.message}
@@ -207,7 +260,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
         </div>
       )}
       <div className={hidden ? 'hidden' : 'flex min-h-0 flex-1 flex-col md:flex-row'} inert={hidden}>
-        <aside className={'flex shrink-0 border-gray-800 bg-gray-900 max-md:max-h-[30dvh] max-md:flex-col max-md:border-b md:flex-col md:border-r ' + (collapsed ? 'md:w-12' : 'md:w-56')}>
+        {!phone && <aside className={'flex shrink-0 border-gray-800 bg-gray-900 max-md:max-h-[30dvh] max-md:flex-col max-md:border-b md:flex-col md:border-r ' + (collapsed ? 'md:w-12' : 'md:w-56')}>
           <div className="flex shrink-0 items-center border-b border-gray-800">
             <button type="button" onClick={() => setBrowsing(true)} aria-pressed={browsing} className={control + ' h-11 flex-1 !justify-start !px-4 ' + (browsing ? 'bg-gray-800 text-white' : '')} title="My servers">
               <ServerIcon /><span className={collapsed ? 'md:sr-only' : ''}>My servers</span>
@@ -221,8 +274,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           <nav aria-label="Open servers" className="flex min-h-0 overflow-auto md:flex-1 md:flex-col">
             {servers.map((server, index) => {
               const vm = byId.get(server.id);
-              const name = vm?.name || 'Unavailable #' + server.id;
-              const status = vm ? states[server.id]?.status || (vm.status === 'stopped' ? 'Stopped' : 'On demand') : 'Unavailable';
+              const { title: name, status } = describe(server);
               const current = !browsing && server.id === active;
               return (
                 <button type="button" key={server.id} {...reorder(server.id, index)}
@@ -244,8 +296,9 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           <button type="button" className={control + ' h-10 border-t border-gray-800 max-md:hidden'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}>
             {collapsed ? '»' : '« Collapse sidebar'}
           </button>
-        </aside>
+        </aside>}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {browsing && phoneBar}
           {browsing && (
             <div className="flex-1 overflow-y-auto p-4 md:p-6">
               <ServerDirectory {...directory} servers={servers} open={open} />
@@ -263,7 +316,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
                 <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: panes.indexOf(id) }}
                   onPointerDownCapture={focus} onFocusCapture={focus}
                   className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-gray-950' : 'hidden'}>
-                  <div className={'flex min-h-11 shrink-0 items-center gap-2 border-b px-3 ' + (focused ? 'border-orange-500 bg-gray-900' : 'border-gray-700 bg-gray-900/80')}>
+                  {!phone && <div className={'flex min-h-11 shrink-0 items-center gap-2 border-b px-3 ' + (focused ? 'border-orange-500 bg-gray-900' : 'border-gray-700 bg-gray-900/80')}>
                     {vm && color && <span className="h-4 w-1 shrink-0" style={{ backgroundColor: color }} />}
                     <button type="button" data-pane-heading className="min-w-0 flex-1 truncate text-left font-mono text-sm" onClick={focus} title={vm?.name}>
                       {vm?.name || 'Unavailable server'}
@@ -275,7 +328,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-4 w-4"><path d="M4 20l5-1 12-12-4-4L5 15zM14 6l4 4" /></svg>
                     </button>}
                     <button type="button" className={control} onClick={() => close(id)}>{vm ? 'Close server' : 'Remove server'} ×</button>
-                  </div>
+                  </div>}
+                  {phone && (!vm || vm.status === 'stopped') && phoneBar}
                   {!vm || vm.status === 'stopped' ? (
                     <div className="m-auto p-5 text-center text-sm text-gray-400">
                       <p>{vm ? 'This server is stopped.' : 'Server unavailable. Check your access and SSH configuration.'}</p>
@@ -284,7 +338,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
                   ) : (
                     <div className="min-h-0 flex-1">
                       <LiveServer key={vm.nodeRef} vm={vm} server={server} workspaceId={project.id} update={update} report={report}
-                        visible={visible} focused={focused} tabRequest={tabRequest?.id === id ? tabRequest : null} />
+                        visible={visible} focused={focused} tabRequest={tabRequest?.id === id ? tabRequest : null}
+                        leading={chip} menu={phoneMenu} />
                     </div>
                   )}
                 </section>
@@ -293,6 +348,11 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           </div>
         </main>
       </div>
+      {!hidden && phone && dialog?.servers && (
+        <ServerSheet name={project.name} servers={servers} describe={describe} dot={dot} unread={unread} current={browsing ? null : active} waiting={waiting.length}
+          onPick={(id) => { setDialog(null); open(id); }} onAdd={() => { setDialog(null); setBrowsing(true); }}
+          onConnectAll={() => { setDialog(null); connectAll(); }} onClose={() => setDialog(null)} />
+      )}
       {!hidden && dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onClose={() => setDialog(null)} />}
       {!minimized && dialog?.help && <WorkspaceHelp onClose={() => setDialog(null)} />}
       {!hidden && edit && byId.has(edit.id) && <EditServer server={edit} name={byId.get(edit.id).name} onClose={() => setDialog(null)}

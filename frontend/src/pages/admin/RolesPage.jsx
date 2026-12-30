@@ -199,7 +199,7 @@ export default function RolesPage() {
                       </button>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1 flex-wrap">
+                      <div className="flex items-center justify-end gap-1 flex-wrap max-sm:flex-nowrap">
                         {isAdmin && (
                           <button onClick={() => setManageRole(role)} className={`${btnCls} text-blue-400 hover:text-blue-300`}>
                             Manage

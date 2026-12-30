@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { useConsoleSettings } from '../../contexts/ConsoleSettingsContext.jsx';
-import { CONSOLE_DEFAULTS, FONTS, FONT_SIZE, THEMES, fontStack } from '../../utils/consoleSettings.js';
+import { CONSOLE_DEFAULTS, FONTS, FONT_SIZE, THEMES, TOUCH_FONT_SIZE, fontStack } from '../../utils/consoleSettings.js';
+import { useTouch } from '../../utils/touchDevice.js';
 
 function Row({ label, help, children }) {
   const id = useId();
@@ -47,6 +48,7 @@ function Preview({ settings }) {
 export default function ConsoleSettingsForm() {
   const { settings, loaded, saveState, update } = useConsoleSettings();
   const [keys, setKeys] = useState([]);
+  const touch = useTouch();
   useEffect(() => { api.get('/ssh/keys').then((r) => setKeys(Array.isArray(r.data) ? r.data : [])).catch(() => {}); }, []);
 
   if (!loaded) return <p className="p-4 text-sm text-gray-400">Loading…</p>;
@@ -63,7 +65,8 @@ export default function ConsoleSettingsForm() {
       <output htmlFor={id} className="w-14 text-right font-mono text-xs tabular-nums text-gray-300">{settings[key]}{unit}</output>
     </span>
   );
-  const changed = Object.keys(CONSOLE_DEFAULTS).some((key) => settings[key] !== CONSOLE_DEFAULTS[key]);
+  const defaults = touch ? { ...CONSOLE_DEFAULTS, fontSize: TOUCH_FONT_SIZE.fallback } : CONSOLE_DEFAULTS;
+  const changed = Object.keys(defaults).some((key) => settings[key] !== defaults[key]);
 
   return (
     <div className="space-y-4">
@@ -71,14 +74,14 @@ export default function ConsoleSettingsForm() {
         <p role="status" className={`text-xs ${saveState === 'error' ? 'text-red-400' : 'text-gray-400'}`}>
           {{ saving: 'Saving…', saved: 'Saved', error: 'Could not save. Your change is kept until you reload.' }[saveState] || 'Changes save themselves and apply to open terminals.'}
         </p>
-        <button type="button" disabled={!changed} onClick={() => update(CONSOLE_DEFAULTS)} className="text-xs text-gray-400 hover:text-white disabled:opacity-40">Reset to defaults</button>
+        <button type="button" disabled={!changed} onClick={() => update(defaults)} className="text-xs text-gray-400 hover:text-white disabled:opacity-40">Reset to defaults</button>
       </div>
 
       <Group title="Appearance">
         <div className="py-2"><Preview settings={settings} /></div>
         <Row label="Theme">{select('theme', Object.entries(THEMES).map(([key, { label }]) => [key, label]))}</Row>
         <Row label="Font" help={FONTS[settings.fontFamily]?.local ? 'Used if it is installed on your computer.' : undefined}>{select('fontFamily', Object.entries(FONTS).map(([key, { label }]) => [key, label]))}</Row>
-        <Row label="Font size">{slider('fontSize', { ...FONT_SIZE, step: 1, unit: ' px' })}</Row>
+        <Row label="Font size" help={touch ? 'Only on this device. You can also pinch the terminal.' : undefined}>{slider('fontSize', { ...(touch ? TOUCH_FONT_SIZE : FONT_SIZE), step: 1, unit: ' px' })}</Row>
         <Row label="Line height">{slider('lineHeight', { min: 1, max: 1.8, step: 0.05 })}</Row>
         <Row label="Cursor">{select('cursorStyle', [['block', 'Block'], ['bar', 'Bar'], ['underline', 'Underline']])}</Row>
         <Row label="Blinking cursor">{flag('cursorBlink')}</Row>

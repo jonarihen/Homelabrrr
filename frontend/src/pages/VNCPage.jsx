@@ -6,6 +6,9 @@ import api from '../api.js';
 import { displayNode } from '../utils/nodeRef.js';
 import { readClipboardText, typeIntoVnc } from '../utils/vncPaste.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import { MoreMenu } from '../components/ActionMenu.jsx';
+import VncKeys from '../components/VncKeys.jsx';
+import { isTouch, usePhone, useTouch, useUncovered } from '../utils/touchDevice.js';
 import {
   CONNECTING, CONNECTED, DISCONNECTED, CONNECTION_LOST,
   canReconnect, isConnected,
@@ -40,6 +43,9 @@ export default function VNCPage() {
   const [attempt, setAttempt] = useState(0);
   const reconnect = () => setAttempt((n) => n + 1);
   const showReconnect = canReconnect(status);
+  const phone = usePhone();
+  const touch = useTouch();
+  const uncovered = useUncovered();
 
   const pasteClipboard = async () => {
     const rfb = rfbRef.current;
@@ -78,7 +84,10 @@ export default function VNCPage() {
         });
 
         rfb.scaleViewport  = true;
-        rfb.resizeSession  = true;
+        // A phone would shrink the VM's desktop to its own size, again each time
+        // the keyboard opens, and a tap on the picture would close the keyboard.
+        rfb.resizeSession  = !isTouch();
+        rfb.focusOnClick   = !isTouch();
 
         rfb.addEventListener('connect', () => {
           setStatus(CONNECTED);
@@ -106,9 +115,28 @@ export default function VNCPage() {
     };
   }, [node, vmid, attempt]);
 
+  const fullscreen = () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+    else document.exitFullscreen();
+  };
+  const actions = [
+    { label: 'Ctrl+Alt+Del', icon: 'M4 7h16v10H4zM8 11h8', disabled: !isConnected(status), onSelect: () => rfbRef.current?.sendCtrlAltDel() },
+    { label: 'Refresh the picture', icon: 'M4 12a8 8 0 0114-5l2 2M20 5v4h-4M20 12a8 8 0 01-14 5l-2-2M4 19v-4h4', onSelect: () => forceFullRefresh(rfbRef.current) },
+    ...(document.fullscreenEnabled ? [{ label: 'Fullscreen', icon: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', onSelect: fullscreen }] : []),
+  ];
+
   return (
-    <div className="flex flex-col h-screen bg-black">
-      {/* Toolbar */}
+    <div className="flex flex-col h-dvh bg-black" style={uncovered}>
+      {phone ? (
+        <div className="flex h-11 shrink-0 items-center border-b border-gray-800 bg-gray-900">
+          <button type="button" onClick={() => navigate(-1)} aria-label="Back" className="grid h-11 w-10 shrink-0 place-items-center text-gray-400">
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+          </button>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-gray-200">{vmName}</span>
+          <span role="status" className={`px-2 text-xs ${isConnected(status) ? 'text-green-300' : 'text-gray-400'}`}>{status}</span>
+          <MoreMenu items={actions} />
+        </div>
+      ) : (
       <div className="flex items-center gap-3 px-4 py-2 bg-gray-900 border-b border-gray-800 shrink-0">
         <button
           onClick={() => navigate(-1)}
@@ -165,19 +193,16 @@ export default function VNCPage() {
         </button>
 
         <button
-          onClick={() => {
-            const el = document.documentElement;
-            if (!document.fullscreenElement) el.requestFullscreen();
-            else document.exitFullscreen();
-          }}
+          onClick={fullscreen}
           className="text-xs px-3 py-1 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 hover:text-white transition-colors"
         >
           Fullscreen
         </button>
       </div>
+      )}
 
       {/* VNC canvas */}
-      <div className="flex-1 relative">
+      <div className="flex-1 min-h-0 relative">
         {/* Always mounted: a reconnect attaches the new RFB to this element, so
             it must not be swapped out for the error state. */}
         <div ref={containerRef} className="w-full h-full" />
@@ -196,6 +221,7 @@ export default function VNCPage() {
           </div>
         )}
       </div>
+      {touch && <VncKeys rfb={rfbRef} onPaste={pasteClipboard} />}
     </div>
   );
 }

@@ -12,7 +12,7 @@ import { isValidVmRoute } from '../utils/apiPath.js';
 
 const base = '/ssh/workspaces';
 
-export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, onNotice }) {
+export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, onNotice, onLive }) {
   const navigate = useNavigate();
   const [projects, setProjects] = useState(null);
   const [vms, setVms] = useState(null);
@@ -109,7 +109,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   if (!projects || !vms || (!current && !verified)) return <div role="status" className="p-6 text-sm text-gray-400">Loading SSH workspaces…</div>;
   const directory = { vms, refresh: () => refresh(!verified), refreshing, verified };
   if (current) return <Workspace key={current.id} project={current} onSaved={saved} directory={directory}
-    minimized={minimized} onMinimize={() => onMinimize(current)} onNotice={onNotice} />;
+    minimized={minimized} onMinimize={() => onMinimize(current)} onNotice={onNotice} onLive={onLive} />;
 
   return (
     <Layout>
@@ -131,7 +131,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
                   {p.layout.servers.map((s) => vms.find((vm) => vm.id === s.id)?.name || 'Unavailable').join(' · ') || 'No open servers'}
                 </p>
                 <div className="flex flex-wrap items-center gap-4 border-t border-gray-800 pt-3 text-xs">
-                  <Link className="font-medium text-orange-400 hover:text-orange-300" to={'/ssh/' + p.id}>Resume →</Link>
+                  <Link className="font-medium text-orange-400 hover:text-orange-300 pointer-coarse:flex pointer-coarse:min-h-10 pointer-coarse:items-center pointer-coarse:pr-4 pointer-coarse:text-sm" to={'/ssh/' + p.id}>Resume →</Link>
                   {p.preset && <button type="button" className="text-gray-300 hover:text-white" disabled={busy} onClick={() => resume(p, p.preset)}>From preset</button>}
                   <button type="button" className="ml-auto text-gray-400 hover:text-red-400" disabled={busy} onClick={() => remove(p)}>Delete</button>
                 </div>
