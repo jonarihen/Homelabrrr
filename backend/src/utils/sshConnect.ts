@@ -263,7 +263,9 @@ export async function proxySshShell(firstWs, sshSession) {
 
   let tmuxBusy = false;
   const handleTmux = async (msg) => {
-    const reply = (payload) => send({ type: 'tmux', id: msg.id, ...payload });
+    // Ids start over on the next socket, so an answer must not end up there.
+    const asker = clientWs;
+    const reply = (payload) => { if (clientWs === asker) send({ type: 'tmux', id: msg.id, ...payload }); };
     if (!conn || !channels.size) return reply({ error: 'Not connected yet' });
     if (tmuxBusy) return reply({ error: 'tmux is still answering the previous request' });
     tmuxBusy = true;
@@ -278,7 +280,9 @@ export async function proxySshShell(firstWs, sshSession) {
     resuming = false;
     for (const [id, { history, stream }] of channels) {
       const missed = history.since(received?.[id]);
-      if (missed.length) send({ type: 'data', ch: id, data: missed.toString('base64') });
+      // With the position after it: if more got lost than is kept, the browser
+      // cannot count its way there, and would ask for the same output again.
+      if (missed.length) send({ type: 'data', ch: id, data: missed.toString('base64'), total: history.total });
       stream?.resume?.();
     }
   };
@@ -364,6 +368,7 @@ export async function proxySshShell(firstWs, sshSession) {
     attach(ws) {
       const old = clientWs;
       resuming = true;
+      tmuxBusy = false; // whoever asked is gone
       listen(ws);
       if (old.readyState === 1) old.terminate();
       for (const { stream } of channels.values()) stream?.pause?.();

@@ -458,6 +458,47 @@ test('a console whose browser vanished is picked up again, with the output it mi
   await waitForConnectionsToClose();
 });
 
+test('after more lost output than is kept, the browser is told where it is', async (t) => {
+  const { ws, back } = await openHeld(t);
+  const sent = 400 * 1024;
+  guestTerminals[0].write('x'.repeat(sent));
+  await until(() => heardFrom(ws).length === sent, 'the output');
+  vanish(ws); // and the phone received none of it
+  const next = await back();
+  next.emit('message', JSON.stringify({ type: 'resume', received: { main: 0 } }));
+  await until(() => heardFrom(next).length, 'what is left of it');
+  const [replay] = next.sent.filter((m) => m.type === 'data');
+  assert.ok(heardFrom(next).length < sent);
+  assert.equal(replay.total, sent);
+
+  // With that position nothing is repeated the next time.
+  vanish(next);
+  const again = await back();
+  again.emit('message', JSON.stringify({ type: 'resume', received: { main: replay.total } }));
+  guestTerminals[0].write('new');
+  await until(() => heardFrom(again).includes('new'), 'new output');
+  assert.equal(heardFrom(again), 'new');
+});
+
+test('an answer from tmux never reaches a socket that did not ask', async (t) => {
+  const { ws, back } = await openHeld(t);
+  answer = () => 'interactive'; // it hangs
+  t.after(() => { answer = () => ({ code: 0 }); });
+  ws.emit('message', JSON.stringify({ type: 'tmux', id: 1, action: 'list' }));
+  await until(() => guestTerminals.length === 2, 'the command');
+  vanish(ws);
+  const next = await back();
+  next.emit('message', JSON.stringify({ type: 'resume', received: {} }));
+  answer = () => ({ code: 127 });
+  next.emit('message', JSON.stringify({ type: 'tmux', id: 1, action: 'list' }));
+  const answers = () => next.sent.filter((m) => m.type === 'tmux');
+  await until(() => answers().length, 'the answer');
+  assert.deepEqual(answers(), [{ type: 'tmux', id: 1, installed: false, sessions: [] }]);
+  guestTerminals[1].exit(0); guestTerminals[1].end(); // the old one, at last
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(answers().length, 1);
+});
+
 test('a browser that comes back before its old socket is missed takes the console over', async (t) => {
   const { ws, back } = await openHeld(t);
   let dropped = false;

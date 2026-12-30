@@ -4,7 +4,6 @@ import { useConsoleSettings } from '../contexts/ConsoleSettingsContext.jsx';
 import { routeNode } from '../utils/nodeRef.js';
 import { CONNECTED, CONNECTING, CONNECTION_LOST, DISCONNECTED, canReconnect, isConnected } from '../utils/consoleStatus.js';
 import { isTouch, useKeyboardOpen, usePhone, useTouch } from '../utils/touchDevice.js';
-import { heldModifiers, nextModifier, releaseOnce } from '../utils/touchKeys.js';
 import ActionMenu, { MoreMenu } from './ActionMenu.jsx';
 import Modal from './Modal.jsx';
 import SFTPBrowser from './SFTPBrowser.jsx';
@@ -18,10 +17,10 @@ import { openConsoleConnection } from './ssh/consoleConnection.js';
 import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
 import { cycle, moveItem } from '../utils/workspaceLayout.js';
 import useConsoleRecovery from '../hooks/useConsoleRecovery.js';
+import useKeyModifiers from '../hooks/useKeyModifiers.js';
 import useWorkspaceReorder from '../hooks/useWorkspaceReorder.js';
 
 const MAX_TERMINALS = 8;
-const NO_MODIFIERS = { ctrl: 'off', alt: 'off' };
 const SHELLS_ENDED = 'The shells ended while the connection was gone.';
 // The portal refused, as opposed to not being reachable or having a bad moment.
 const refused = (err) => !err.isAxiosError || (err.response && err.response.status < 500 && err.response.status !== 429);
@@ -37,16 +36,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const touch = useTouch();
   const phone = usePhone();
   const keyboard = useKeyboardOpen();
-  const [modifiers, setModifiers] = useState(NO_MODIFIERS);
-  const modifiersRef = useRef(modifiers);
-  modifiersRef.current = modifiers;
-  const takeModifiers = useCallback(() => {
-    const held = heldModifiers(modifiersRef.current);
-    // Two keys can arrive before the next render; the first one uses it up.
-    modifiersRef.current = releaseOnce(modifiersRef.current);
-    setModifiers(releaseOnce);
-    return held;
-  }, []);
+  const { modifiers, take: takeModifiers, toggle: toggleModifier } = useKeyModifiers();
   const [writing, setWriting] = useState(false);
   const [adding, setAdding] = useState(false); // the phone's sheet for shells and tmux
   const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
@@ -79,6 +69,9 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   }, []);
   const lastTerminal = useRef(initial.view);
   const verifiedIdentity = useRef(workspace?.identity);
+  // { firstSession } until the tmux tabs of a new connection are in place. A
+  // connection that breaks off before that has to do it when it comes back.
+  const unrestored = useRef(null);
   const [unread, setUnread] = useState([]);
   const mark = useCallback((id) => setUnread((ids) => ids.includes(id) ? ids : [...ids, id]), []);
   const reorder = useWorkspaceReorder((id, index) => setTabs((current) => moveItem(current, id, index)));
@@ -138,10 +131,12 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     setRestoring(!from);
     setProblem('');
     let next = null;
+    let alive = false;
     next = openConsoleConnection(token, {
       from,
       onStatus: (value, message) => {
         if (connectionRef.current !== next) return;
+        alive = value === CONNECTED;
         setStatus(value);
         setProblem(message);
         if (value !== CONNECTED) {
@@ -150,39 +145,50 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
         }
         verifiedIdentity.current = loginRef.current.identity;
         if (from) {
-          // The same shells go on. Some may have ended meanwhile.
-          for (const tab of tabsRef.current) if ((tab.kind === 'shell' || tab.session) && !next.resumed.includes(tab.id)) removeTab(tab.id);
+          // The same shells go on. Some may have ended meanwhile, and others
+          // were asked for when the server could no longer hear it.
+          for (const tab of tabsRef.current) {
+            if ((tab.kind !== 'shell' && !tab.session) || next.resumed.includes(tab.id)) continue;
+            if (from.opened.includes(tab.id)) removeTab(tab.id);
+            else next.open(tab.id, tab);
+          }
           // Closed here while nobody could tell the server.
           for (const id of next.resumed) if (!tabsRef.current.some((tab) => tab.id === id)) next.close(id);
-          return;
+          if (!unrestored.current) return;
+          setRestoring(true);
+        } else {
+          unrestored.current = { firstSession };
+          if (notice) setProblem(notice);
+          for (const tab of tabsRef.current) if (tab.id !== 'main' && tab.kind === 'shell') next.open(tab.id, tab);
         }
-        if (notice) setProblem(notice);
-        for (const tab of tabsRef.current) if (tab.id !== 'main' && tab.kind === 'shell') next.open(tab.id, tab);
         // tmux can reuse a numeric ID after a restart. Resolve names against
         // this login before attaching, including on an ordinary reconnect.
-        const restore = async () => {
+        const restore = async ({ firstSession: name }) => {
           let reply = await next.tmux('list');
           if (connectionRef.current !== next) return;
           setTmux(reply);
-          if (firstSession && reply.installed) {
-            if (!reply.sessions.some((s) => s.name === firstSession)) {
-              reply = await next.tmux('create', { name: firstSession });
+          if (name && reply.installed) {
+            if (!reply.sessions.some((s) => s.name === name)) {
+              reply = await next.tmux('create', { name });
               if (connectionRef.current !== next) return;
               setTmux(reply);
             }
-            if (reply.sessions.some((s) => s.name === firstSession)) {
-              tabsRef.current = [...tabsRef.current, { id: 'default', kind: 'tmux', title: firstSession }];
+            if (reply.sessions.some((s) => s.name === name)) {
+              tabsRef.current = [...tabsRef.current, { id: 'default', kind: 'tmux', title: name }];
               setView('default');
             }
           }
           const resolved = resolveSessions(tabsRef.current, reply.sessions, settings.tmuxMouse);
           for (const tab of resolved) if (tab.session) next.open(tab.id, tab);
           setTabs(resolved);
+          unrestored.current = null;
         };
-        restore().catch((err) => {
-          if (connectionRef.current !== next) return;
+        const task = unrestored.current;
+        restore(task).catch((err) => {
+          if (connectionRef.current !== next || !alive) return; // broken off: again when it is back
+          unrestored.current = null;
           setTabs((current) => resolveSessions(current, [], settings.tmuxMouse));
-          if (firstSession || tabsRef.current.some((tab) => tab.kind === 'tmux')) setProblem(err.message);
+          if (task.firstSession || tabsRef.current.some((tab) => tab.kind === 'tmux')) setProblem(err.message);
         }).finally(() => { if (connectionRef.current === next) setRestoring(false); });
       },
       onClosed: (id, message) => {
@@ -472,7 +478,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
         <KeyBar
           onKey={(key, held) => terminals.current[view]?.press(key, held)} onPaste={() => terminals.current[view]?.paste()}
           onKeyboard={() => terminals.current[view]?.toggleKeyboard()} keyboard={keyboard}
-          modifiers={modifiers} onModifier={(name) => setModifiers((all) => ({ ...all, [name]: nextModifier(all[name]) }))}
+          modifiers={modifiers} onModifier={toggleModifier}
         />
       )}
 

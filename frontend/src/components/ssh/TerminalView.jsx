@@ -163,10 +163,10 @@ export default function TerminalView({ ref, connection, channel, session, settin
     setPicking('');
     termRef.current?.clearSelection();
   };
-  const press = (key, held = takeModifiers?.()) => {
+  const press = (key, held) => {
     const term = termRef.current;
     if (!term) return;
-    const { ctrl, alt, shift } = held || {};
+    const { ctrl, alt, shift } = { ...takeModifiers?.(), ...held };
     const text = key.length === 1 ? modifyText(key, { ctrl, alt }) : keySequence(key, { ctrl, alt, shift }, term.modes.applicationCursorKeysMode);
     if (text) term.input(text, true);
     typing.current?.refill();

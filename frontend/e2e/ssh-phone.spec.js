@@ -9,7 +9,7 @@ const entry = (id) => ({ id, identity: null, selected: 0, tabs: [{ kind: 'shell'
 const vm = (id, name, status = 'running') => ({ id, name, vmid: 100 + id, hostName: 'Lab cluster', nodeRef: `1~pve${id}`, status });
 const directory = [vm(1, 'api-01'), vm(2, 'db-01'), vm(3, 'web-01')];
 
-async function setup(page, { url = '/ssh/8', servers = [entry(1), entry(2)], gone = () => false } = {}) {
+async function setup(page, { url = '/ssh/8', servers = [entry(1), entry(2)], gone = () => false, deaf = () => false } = {}) {
   const seen = { connects: [], sent: [], sockets: [], project: { id: 8, name: 'Storefront', revision: 1, layout: { active: 1, servers } } };
   await page.route('**/api/**', (route) => {
     const request = route.request();
@@ -45,7 +45,8 @@ async function setup(page, { url = '/ssh/8', servers = [entry(1), entry(2)], gon
       const msg = JSON.parse(raw);
       if (msg.type === 'data') msg.text = Buffer.from(msg.data, 'base64').toString();
       seen.sent.push(msg);
-      if (msg.type === 'tmux') say({ type: 'tmux', id: msg.id, installed: true, sessions: [] });
+      if (deaf(seen)) return;
+      if (msg.type === 'tmux') say({ type: 'tmux', id: msg.id, installed: true, sessions: [{ id: '$7', name: 'logs', windows: 1, activeAt: Date.now(), command: 'bash' }] });
       if (msg.type === 'open') say({ type: 'opened', ch: msg.ch });
     });
     say({ type: 'status', status: 'connected', resume: resumed || `console-${seen.sockets.length}`, ...(resumed ? { resumed: ['main'] } : {}) });
@@ -188,6 +189,20 @@ test('a dropped connection goes on in the same shell without a trace', async ({ 
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('a connection that drops while it is still setting up finishes that when it is back', async ({ page }) => {
+  // The first socket hears nothing: neither the question for tmux sessions nor the second shell.
+  const saved = { ...entry(1), identity: 'e'.repeat(64), selected: 1, tabs: [{ kind: 'shell' }, { kind: 'tmux', name: 'logs' }, { kind: 'shell', number: 2 }] };
+  const { seen } = await setup(page, { servers: [saved], deaf: ({ sockets }) => sockets.length === 1 });
+  await expect.poll(() => seen.sent.some((m) => m.type === 'tmux')).toBe(true);
+  const from = seen.sent.length;
+  seen.sockets[0].drop();
+  await expect.poll(() => seen.sent.slice(from).filter((m) => m.type === 'open').map(({ kind, session }) => ({ kind, session }))
+    .sort((a, b) => a.kind.localeCompare(b.kind))).toEqual([{ kind: 'shell', session: undefined }, { kind: 'tmux', session: '$7' }]);
+  await expect(page.getByRole('tab', { name: 'logs' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Shell 2' })).toBeVisible();
+  await expect(page.getByText(/not found|unavailable/)).toHaveCount(0);
+});
+
 test('when the shells are gone, a phone starts a new one and says so', async ({ page }) => {
   const phone = await setup(page, { gone: () => true });
   await prompt(page);
@@ -253,6 +268,32 @@ test('the console of a VM is a page of its own, and Back asks before it ends', a
   await page.getByRole('button', { name: 'Close console' }).tap();
   await expect(page).toHaveURL(/\/vm\/1~pve1\/101$/);
   await expect.poll(() => seen.sockets[0].closed).toBe(true);
+});
+
+test('the key bar reaches the screen of a VM, and a repeating key does not repeat Ctrl', async ({ page }) => {
+  // noVNC does not accept a mocked socket, so this stands in for it and notes the keys pressed.
+  await page.route('**/@novnc_novnc.js*', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+    window.pressed = [];
+    export default class RFB extends EventTarget {
+      constructor() { super(); setTimeout(() => this.dispatchEvent(new Event('connect'))); }
+      sendKey(keysym, code, down) { if (down !== false) window.pressed.push(keysym); }
+      disconnect() {}
+    }` }));
+  await setup(page, { url: '/vnc/1~pve1/101?name=api-01' });
+  await expect(page.getByRole('status')).toHaveText('Connected');
+  const pressed = () => page.evaluate(() => window.pressed);
+  const [CTRL, DELETE] = [0xffe3, 0xffff];
+  await key(page, 'Ctrl+C').tap();
+  await expect.poll(pressed).toEqual([CTRL, 0x63]);
+  await key(page, 'More keys').tap();
+  await key(page, 'Ctrl').tap();
+  await key(page, 'Delete').dispatchEvent('pointerdown');
+  await expect.poll(async () => (await pressed()).length).toBeGreaterThan(7);
+  await key(page, 'Delete').dispatchEvent('pointerup');
+  // Ctrl for the first one only.
+  const keys = (await pressed()).slice(2);
+  expect(keys.slice(0, 2)).toEqual([CTRL, DELETE]);
+  expect(keys.slice(2).every((keysym) => keysym === DELETE)).toBe(true);
 });
 
 test.describe('in Firefox for Android', () => {

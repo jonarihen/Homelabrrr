@@ -30,7 +30,7 @@ test('a broken connection hands over what the next one needs to go on', () => {
   first.socket.receive({ type: 'data', ch: 't1', data: b64('abc') });
   first.socket.onclose({});
   assert.deepEqual(first.statuses, ['Connected', 'Connection lost']);
-  assert.deepEqual(first.connection.handover, { id: 'id-1', received: { main: 6, t1: 3 } });
+  assert.deepEqual(first.connection.handover, { id: 'id-1', opened: [], received: { main: 6, t1: 3 } });
 
   const next = open(first.connection.handover);
   const told = {};
@@ -44,6 +44,15 @@ test('a broken connection hands over what the next one needs to go on', () => {
   next.socket.receive({ type: 'data', ch: 'main', data: b64('12') });
   next.socket.onclose({});
   assert.deepEqual(next.connection.handover.received, { main: 8, t1: 3 });
+  assert.deepEqual(next.connection.handover.opened, ['main']);
+});
+
+test('a replay with a gap in it sets the position instead of counting on', () => {
+  const { connection, socket } = open({ id: 'id-4', opened: ['main'], received: { main: 10 } });
+  socket.receive({ type: 'status', status: 'connected', resume: 'id-4', resumed: ['main'] });
+  socket.receive({ type: 'data', ch: 'main', data: b64('tail'), total: 500_000 });
+  socket.receive({ type: 'data', ch: 'main', data: b64('new') });
+  assert.deepEqual(connection.handover.received, { main: 500_003 });
 });
 
 test('without shells to come back to, a closed connection is just closed', () => {

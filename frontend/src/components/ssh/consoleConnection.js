@@ -68,7 +68,8 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
     if (msg.type === 'data') {
       const target = channel(id);
       const bytes = decode(msg.data);
-      target.received += bytes.length;
+      // After a gap the portal says where it is; counting would stay behind.
+      target.received = msg.total ?? target.received + bytes.length;
       if (target.listener) target.listener(bytes);
       else target.output.push(bytes);
     } else if (msg.type === 'opened') {
@@ -149,7 +150,7 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
     },
     get resumed() { return resumed || []; },
     get handover() {
-      return resumeId ? { id: resumeId, received: { ...from?.received, ...Object.fromEntries([...channels].map(([id, { received }]) => [id, received])) } } : null;
+      return resumeId ? { id: resumeId, opened: [...(from?.opened || []), ...[...channels].filter(([, { opened }]) => opened).map(([id]) => id)], received: { ...from?.received, ...Object.fromEntries([...channels].map(([id, { received }]) => [id, received])) } } : null;
     },
     // After the browser slept, a socket can look open and be long gone.
     check() {
