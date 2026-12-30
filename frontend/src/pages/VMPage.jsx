@@ -47,7 +47,7 @@ const OLD_SECTIONS = { '#vm-performance': 'graphs', '#vm-snapshots': 'backups', 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VMPage() {
-  const { node, vmid, tab: requested = 'overview' } = useParams();
+  const { node, vmid, tab: requested = 'overview', view } = useParams();
   const { hash } = useLocation();
   const navigate = useNavigate();
   const base = `/vm/${node}/${vmid}`;
@@ -212,7 +212,8 @@ export default function VMPage() {
 
   const isRunning = vm?.status === 'running';
 
-  const openConsoleTab = (kind) => window.open(`/${kind}/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`, '_blank', 'noopener');
+  // The console alone, as a page of its own.
+  const consolePage = (kind) => `/${kind}/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`;
 
   // The running agent is still the old one, so give the guest a moment before asking again.
   const rebootForAgent = async () => {
@@ -298,8 +299,8 @@ export default function VMPage() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {isRunning ? <>
-                <Button onClick={() => openSshSession(vm)} title="Open an SSH window">SSH</Button>
-                <Button onClick={() => openVncSession(vm)} title="Open the screen in a window">VNC</Button>
+                <ConsoleButton label="SSH" onWindow={() => openSshSession(vm)} page={consolePage('ssh')} />
+                <ConsoleButton label="VNC" onWindow={() => openVncSession(vm)} page={consolePage('vnc')} />
                 {pendingAction ? <Button disabled>{{ reboot: 'Rebooting…', shutdown: 'Shutting down…', stop: 'Stopping…' }[pendingAction] || 'Working…'}</Button>
                   : <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />}
               </> : <Button kind="primary" onClick={() => action('start')} disabled={busy}>{pendingAction === 'start' ? 'Starting…' : 'Start'}</Button>}
@@ -308,7 +309,7 @@ export default function VMPage() {
 
           <nav ref={tabsRef} aria-label="VM sections" className="-mb-px mt-3 flex gap-x-5 overflow-x-auto">
             {TABS.map((item) => (
-              <NavLink key={item.key} to={item.key === 'overview' ? base : `${base}/${item.key}`} end className={({ isActive }) => `whitespace-nowrap border-b-2 py-2 text-sm transition-colors ${isActive ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+              <NavLink key={item.key} to={item.key === 'overview' ? base : `${base}/${item.key}`} end={item.key === 'overview'} className={({ isActive }) => `whitespace-nowrap border-b-2 py-2 text-sm transition-colors ${isActive ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
                 {item.label}
               </NavLink>
             ))}
@@ -330,7 +331,8 @@ export default function VMPage() {
           {/* Stays mounted, so a console survives a look at another tab. */}
           <ConsoleTab
             key={`${node}/${vmid}`} vm={vm} visible={tab === 'console'} running={isRunning} busy={busy} onStart={() => action('start')}
-            onWindow={(kind) => (kind === 'ssh' ? openSshSession(vm) : openVncSession(vm))} onNewTab={openConsoleTab}
+            onWindow={(kind) => (kind === 'ssh' ? openSshSession(vm) : openVncSession(vm))} page={consolePage}
+            view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
           {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
           {tab === 'backups' && <div className="space-y-8"><SnapshotsSection node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
@@ -368,5 +370,17 @@ export default function VMPage() {
         />
       )}
     </Layout>
+  );
+}
+
+// Opens the console as a window in the portal, or with the arrow in its own browser tab.
+function ConsoleButton({ label, onWindow, page }) {
+  return (
+    <span className="flex">
+      <Button onClick={onWindow} title={`Open ${label} in a window`}>{label}</Button>
+      <a href={page} target="_blank" rel="noopener noreferrer" aria-label={`Open ${label} in a new tab`} title={`Open ${label} in a new tab`} className="-ml-px flex items-center border border-gray-700 px-2 text-gray-400 transition-colors hover:border-orange-600 hover:text-white">
+        <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" /></svg>
+      </a>
+    </span>
   );
 }
