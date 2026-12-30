@@ -11,6 +11,13 @@
 ![Your mail address and what you get by mail](docs/screenshots/changelog/2026-12-30-mail-settings.png)
 ![Mail server settings for administrators](docs/screenshots/changelog/2026-12-30-mail-server.png)
 
+## 2026-12-30 — Open a console directly in its own tab again
+
+- The small buttons beside SSH and VNC on a VM's page are back. They open the console in a new browser tab in one click. They were lost when the page got tabs.
+- The **Console** tab has an address for SSH and one for VNC, and stays on the one you chose when you reload or come back to it.
+
+![VM page header with the new-tab buttons beside SSH and VNC](docs/screenshots/changelog/2026-12-30-vm-console-buttons.png)
+
 ## 2026-12-30 — Start with the host and scheduled reboots
 
 - Choose whether a VM starts by itself when its host comes back after a shutdown or power cut: **Power** tab → **Start with the host**. It turns off when the VM's lease expires.

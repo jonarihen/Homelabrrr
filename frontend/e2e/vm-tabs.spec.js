@@ -100,6 +100,36 @@ test('the console opens only when looked at, and stays open behind other tabs', 
   expect(seen.tickets).toBe(asked);
 });
 
+test('SSH and VNC open directly in their own browser tab from any tab of the page', async ({ page, context }) => {
+  await context.route('**/api/**', (route) => route.fulfill({ json: {} }));
+  await openVm(page, '/power');
+  for (const kind of ['SSH', 'VNC']) {
+    const popup = context.waitForEvent('page');
+    await page.getByRole('link', { name: `Open ${kind} in a new tab` }).click();
+    const opened = await popup;
+    await expect(opened).toHaveURL(new RegExp(`/${kind.toLowerCase()}/2~pve/101\\?name=web-01$`));
+    await opened.close();
+  }
+  await expect(page).toHaveURL(new RegExp(`${base}/power$`));
+});
+
+test('the console has an address for SSH and for VNC, and keeps the choice', async ({ page }) => {
+  await openVm(page, '/console/ssh');
+  const kind = (name) => page.getByRole('group', { name: 'Kind of console' }).getByRole('button', { name });
+  await expect(kind('SSH')).toHaveAttribute('aria-pressed', 'true');
+  await expect(tab(page, 'Console')).toHaveAttribute('aria-current', 'page');
+  await kind('VNC').click();
+  await expect(page).toHaveURL(new RegExp(`${base}/console/vnc$`));
+  await kind('SSH').click();
+  await expect(page).toHaveURL(new RegExp(`${base}/console/ssh$`));
+  await page.reload();
+  await expect(kind('SSH')).toHaveAttribute('aria-pressed', 'true');
+  // Also after a look at another tab.
+  await tab(page, 'Power').click();
+  await tab(page, 'Console').click();
+  await expect(kind('SSH')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('a stopped VM offers a start instead of a console or graphs', async ({ page }) => {
   const seen = await openVm(page, '/console', { status: 'stopped' });
   await expect(page.getByText(/nothing to connect to/)).toBeVisible();
