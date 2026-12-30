@@ -86,6 +86,7 @@ export default function Layout({ children }) {
     { to: '/dashboard', label: 'My VMs', icon: ICONS.chip },
     (user?.isAdmin || user?.canProvision || user?.canCreateVms) && { to: '/provision', label: 'New VM', icon: ICONS.plus },
     { to: '/websites', label: 'Websites', icon: ICONS.globe },
+    { to: '/ssh', label: 'SSH Workspaces', icon: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5' },
     { to: '/ssh-keys', label: 'SSH Keys', icon: ICONS.key },
     { to: '/energy', label: 'Energy & Budget', icon: ICONS.bolt },
     supportVisible && { to: '/support', label: 'Support the Lab', icon: ICONS.heart },

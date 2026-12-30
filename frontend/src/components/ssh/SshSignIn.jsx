@@ -24,7 +24,7 @@ function retarget(form, changes) {
  *
  * `review` shows the form even when it could connect by itself.
  */
-export default function SshSignIn({ vm, onConnect, review = false, problem = '' }) {
+export default function SshSignIn({ vm, onConnect, review = false, problem = '', workspaceServer, onStatus }) {
   const { settings, loaded: settingsLoaded } = useConsoleSettings();
   const vmNode = routeNode(vm);
   const base = `${vmNode}/${vm.vmid}`;
@@ -39,6 +39,9 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '' 
   const [error, setError] = useState(problem);
   const generation = useRef(0);
   const passphraseRef = useRef(null);
+  useEffect(() => {
+    onStatus?.(error ? 'Error' : connecting || !keys ? 'Connecting...' : 'Sign in');
+  }, [connecting, error, keys, onStatus]);
 
   const connect = useCallback(async (details, { saved = false } = {}) => {
     const mine = ++generation.current;
@@ -50,17 +53,22 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '' 
         await api.put(`/ssh/config/${base}`, { host, port, username, hostFingerprint });
       }
       const { keyId, passphrase } = details;
-      const mintToken = async () => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase })).data.token;
-      const token = await mintToken();
+      const request = async () => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase, workspaceServer })).data;
+      const { token, identity } = await request();
+      const mintToken = async () => {
+        const fresh = await request();
+        if (fresh.identity !== identity) throw new Error('The SSH login changed. Check the sign-in details.');
+        return fresh.token;
+      };
       if (mine !== generation.current) return;
-      onConnect(token, { mintToken, keyId, passphrase, target: `${details.username}@${details.host}` });
+      onConnect(token, { mintToken, keyId, passphrase, identity, target: `${details.username}@${details.host}` });
     } catch (err) {
       if (mine !== generation.current) return;
       setError(err.response?.data?.error || 'Could not connect');
       setConnecting(false);
       setAuto(false);
     }
-  }, [base, vmNode, vm.vmid, onConnect]);
+  }, [base, vmNode, vm.vmid, onConnect, workspaceServer]);
 
   // Read the server's key, so its identity can be checked on every later visit.
   const readServerKey = useCallback(async (host, port, isCurrent) => {

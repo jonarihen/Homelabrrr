@@ -13,6 +13,7 @@ export async function getGlobalSshConfig(node, vmid, database: DbOrTx = db) {
   // then honour the candidate order (full ref preferred over bare name).
   const rows = await database
     .select({
+      id: vmSshConfigs.id,
       node: vmSshConfigs.node,
       host: vmSshConfigs.host,
       port: vmSshConfigs.port,

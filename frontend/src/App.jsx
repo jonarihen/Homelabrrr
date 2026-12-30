@@ -12,6 +12,7 @@ import Dashboard from './pages/Dashboard.jsx';
 import VMPage from './pages/VMPage.jsx';
 import VNCPage from './pages/VNCPage.jsx';
 import SSHPage from './pages/SSHPage.jsx';
+import SSHWorkspacesPage from './pages/SSHWorkspacesPage.jsx';
 import AdminLayout from './pages/admin/AdminLayout.jsx';
 import UsersPage from './pages/admin/UsersPage.jsx';
 import RolesPage from './pages/admin/RolesPage.jsx';
@@ -136,6 +137,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/vm/:node/:vmid/:tab?/:view?" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />
     <Route path="/vnc/:node/:vmid" element={<PrivateRoute><VmRoute><VNCPage /></VmRoute></PrivateRoute>} />
     <Route path="/ssh/:node/:vmid" element={<PrivateRoute><VmRoute><SSHPage /></VmRoute></PrivateRoute>} />
+    <Route path="/ssh/:workspaceId?" element={<PrivateRoute><SSHWorkspacesPage /></PrivateRoute>} />
     <Route path="/provision" element={<PrivateRoute><ProvisionPage /></PrivateRoute>} />
     <Route path="/websites" element={<PrivateRoute><WebsitesPage /></PrivateRoute>} />
     <Route path="/ssh-keys" element={<PrivateRoute><SSHKeysPage /></PrivateRoute>} />

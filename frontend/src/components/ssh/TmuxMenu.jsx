@@ -17,7 +17,7 @@ const describe = (session, openHere) => [
 
 // Browse, open, create and end the tmux sessions on the VM. Sessions keep
 // running when the console closes; opening one only attaches to it.
-export default function TmuxMenu({ connection, sessions, onSessions, openIds, onOpen }) {
+export default function TmuxMenu({ connection, sessions, onSessions, openIds, onOpen, full }) {
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
@@ -82,7 +82,7 @@ export default function TmuxMenu({ connection, sessions, onSessions, openIds, on
             {sessions.length === 0 && <li className="px-3 py-3 text-xs text-gray-400">{busy ? 'Looking for sessions…' : 'No sessions yet. Create one below.'}</li>}
             {sessions.map((session) => (
               <li key={session.id} className="group flex items-center hover:bg-gray-800">
-                <button type="button" onClick={() => attach(session)} className="min-w-0 flex-1 px-3 py-2 text-left">
+                <button type="button" disabled={full && !openIds.includes(session.id)} onClick={() => attach(session)} className="min-w-0 flex-1 px-3 py-2 text-left">
                   <span className="flex items-center gap-2 text-sm text-gray-100">
                     <span className="truncate">{session.name}</span>
                     {openIds.includes(session.id) && <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-orange-400">open here</span>}
@@ -98,7 +98,7 @@ export default function TmuxMenu({ connection, sessions, onSessions, openIds, on
           {error && <p role="alert" className="border-t border-gray-800 px-3 py-2 text-xs text-red-400">{error}</p>}
           <form onSubmit={create} className="flex gap-2 border-t border-gray-800 p-2">
             <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New session name" aria-label="New session name" maxLength={50} autoComplete="off" className="input min-w-0 flex-1 !py-1.5 !text-xs" />
-            <button type="submit" disabled={busy || !name.trim()} className="btn-primary px-3 text-xs font-medium">Create</button>
+            <button type="submit" disabled={busy || full || !name.trim()} className="btn-primary px-3 text-xs font-medium">Create</button>
           </form>
         </div>
       )}

@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
+import sshWorkspaces from './sshWorkspaces.ts';
 import { v4 as uuidv4 } from 'uuid';
 import { execFile } from 'child_process';
 import { writeFile, readFile, unlink } from 'fs/promises';
@@ -72,6 +74,7 @@ const keyUploadLimiter = rateLimit({
 
 const router = Router();
 router.use(requireAuth);
+router.use('/workspaces', sshWorkspaces);
 router.use('/config/:node/:vmid', validateVmRouteParams);
 
 function sendSshError(req, res, err) {
@@ -334,6 +337,9 @@ router.post('/connect', async (req, res) => {
   const global = await getGlobalSshConfig(node, vmid);
   const userRow = await getUserSshConfig(req.session.userId, node, vmid);
 
+  if (req.body.workspaceServer !== undefined && req.body.workspaceServer !== global?.id) {
+    return res.status(409).json({ error: 'The SSH configuration changed. Reload the workspace to check this server.' });
+  }
   if (!global?.host) {
     return res.status(400).json({ error: 'SSH host is not configured for this VM' });
   }
@@ -378,7 +384,9 @@ router.post('/connect', async (req, res) => {
     await db.update(vmSshUserConfigs).set({ key_id: key.id }).where(eq(vmSshUserConfigs.id, userRow.id));
   }
   await logAudit(req, 'ssh_session_created', `${node}/${vmid}`, `port=${port}${target.adminOverride ? '; admin override' : ''}`);
-  res.json({ token });
+  // A tmux name only has meaning for one account on one verified host.
+  const identity = createHash('sha256').update(JSON.stringify([hostFingerprint, username])).digest('hex');
+  res.json({ token, identity });
 });
 
 export default router;

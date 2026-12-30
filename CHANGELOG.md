@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-30 — SSH workspaces
+
+- Open **SSH Workspaces** to work on several servers in one browser tab. Each server keeps its shells and tmux tabs together when you switch.
+- Create a workspace for each project. **Resume** opens your last layout. **Save preset** keeps a starting layout you can return to after troubleshooting.
+- Plain shells start fresh. The console reconnects to named tmux sessions that are still running. You can have it start in tmux on new servers under **Account → SSH console**.
+
+![A workspace with four servers and the active server’s terminal tabs](docs/screenshots/changelog/2026-12-30-ssh-workspace.png)
+![Saved projects and the searchable SSH server directory](docs/screenshots/changelog/2026-12-30-ssh-directory.png)
+
 ## 2026-12-30 — Preview notices before publishing
 
 - Notices now show headings, bold text, lists and links on the Welcome page and in HTML email. Plain-text email keeps the link addresses and line breaks.

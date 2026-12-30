@@ -103,6 +103,7 @@ export default function ConsoleSettingsForm() {
 
       <Group title="Signing in">
         <Row label="Connect right away" help="Skips the sign-in form when the VM's details are saved and your key has no passphrase.">{flag('autoConnect')}</Row>
+        <Row label="Start in tmux in workspaces" help="On a new server, open or create a tmux session for this workspace if tmux is installed.">{flag('workspaceTmux')}</Row>
         <Row label="Default user name" help="Suggested for a VM you have not signed in to before.">{(id) => (
           <input key={settings.defaultUsername} id={id} defaultValue={settings.defaultUsername} onBlur={(event) => set('defaultUsername')(event.target.value.trim())} placeholder="root" autoComplete="off" maxLength={64} className={`${selectCls} w-36`} />
         )}</Row>
