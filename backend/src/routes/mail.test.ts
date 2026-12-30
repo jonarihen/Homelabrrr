@@ -36,6 +36,7 @@ before(async () => {
   app.use(express.json());
   app.use((req: any, _res, next) => { req.session = { ...session, username: 'x' }; req.apiToken = apiToken; next(); });
   app.use('/notifications', notifications);
+  app.use('/portal', (await import('./portal.ts')).default);
 });
 after(async () => { await mail.stopMailDelivery(); await smtp.close(); await closeDb(); await testDb.drop(); });
 
@@ -78,6 +79,83 @@ test('maintenance reaches everyone who did not switch it off; other news only th
   smtp.mails.length = 0;
   await notify('notice.published', { domain: 'New templates', status: 'info' });
   assert.deepEqual(await delivered(), ['all']);
+});
+
+test('preview and delivery use the same portal and email formatting, only publishing sends', async () => {
+  const title = '**VM news** <today>';
+  const body = `### ⚡ Power management
+
+Open the **Power** tab to configure your VM.
+
+- Start with the host
+- Schedule a reboot
+
+[Notification settings](https://example.com/account/notifications)`;
+  const draft = { title, body, level: 'info' };
+  const path = '/portal/notices';
+  as('owner');
+  await request(app).post(path + '/preview').send(draft).expect(403);
+  as('admin', true);
+  const { body: preview } = await request(app).post(path + '/preview').send(draft).expect(200);
+  assert.equal(preview.title, title);
+  assert.equal(preview.mail.subject, `[Homelabrrr] ${title}`);
+  assert.match(preview.mail.html, /\*\*VM news\*\* &#60;today&#62;<\/h1>/);
+  assert.match(preview.bodyHtml, /<h3>⚡ Power management<\/h3>/);
+  assert.match(preview.bodyHtml, /Open the <strong>Power<\/strong> tab/);
+  assert.match(preview.bodyHtml, /<ul>\s*<li>Start with the host<\/li>\s*<li>Schedule a reboot<\/li>/);
+  assert.ok(preview.bodyHtml.includes('<a href="https://example.com/account/notifications">Notification settings</a>'));
+  assert.ok(preview.mail.html.includes(preview.bodyHtml));
+  assert.ok(preview.mail.text.includes(`⚡ Power management
+
+Open the Power tab to configure your VM.
+
+• Start with the host
+• Schedule a reboot
+
+Notification settings (https://example.com/account/notifications)`));
+  assert.deepEqual((await request(app).get(path).expect(200)).body, []);
+  assert.deepEqual(await delivered(), []);
+
+  const { body: notice } = await request(app).post(path).send(draft).expect(200);
+  assert.deepEqual(await delivered(), ['all']);
+  const message = smtp.mails[0]!.text.replaceAll('\r\n', '\n');
+  assert.ok(message.includes(preview.mail.text));
+  assert.ok(message.includes(preview.mail.html));
+  as('owner');
+  const [published] = (await request(app).get(path).expect(200)).body;
+  assert.equal(published.body, body);
+  assert.equal(published.bodyHtml, preview.bodyHtml);
+
+  as('admin', true);
+  smtp.mails.length = 0;
+  await request(app).put(`${path}/${notice.id}`).send({ body: 'Now **updated**' }).expect(200);
+  assert.match((await request(app).get(path).expect(200)).body[0].bodyHtml, /<strong>updated<\/strong>/);
+  assert.deepEqual(await delivered(), []);
+  assert.equal((await testDb.db.select().from(mailOutbox)).length, 1);
+});
+
+test('unsafe markup is inert in the portal, preview and delivered email', async () => {
+  as('admin', true);
+  const draft = {
+    title: 'Links',
+    body: '<img src=x onerror=alert(1)> [script](JaVaScRiPt:alert(1)) [data](data:text/html,test) [file](file:///a)',
+  };
+  const { body: preview } = await request(app).post('/portal/notices/preview').send(draft).expect(200);
+  for (const html of [preview.bodyHtml, preview.mail.html]) {
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt; script data file/);
+    assert.doesNotMatch(html, /<img|javascript:|data:text|file:/i);
+  }
+  assert.doesNotMatch(preview.mail.text, /javascript:|data:text|file:/i);
+  await request(app).post('/portal/notices').send(draft).expect(200);
+  assert.deepEqual(await delivered(), ['all']);
+  assert.ok(smtp.mails[0]!.text.replaceAll('\r\n', '\n').includes(preview.mail.html));
+});
+
+test('transactional mail keeps Markdown as ordinary text', () => {
+  const body = '**123456**\n[confirm](https://example.com)';
+  const message = mail.render({ title: 'Code', body, reason: 'You requested a code.', settings: false });
+  assert.ok(message.text.includes(body));
+  assert.ok(message.html.includes(body.replace('\n', '<br>')));
 });
 
 test('putting a node in maintenance sends one mail, correcting it none', async () => {

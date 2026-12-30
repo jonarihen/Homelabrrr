@@ -3,7 +3,7 @@ import { db } from '../db/client.ts';
 import { userEmails, users, notificationWebhooks, vmAssignments } from '../db/schema/index.ts';
 import { decryptSecret } from './secrets.ts';
 import { getHosts, getHostStatus } from '../proxmox.ts';
-import { mailEnabled, queueMail } from './mail.ts';
+import { mailEnabled, queueMail, type Message } from './mail.ts';
 import { MAIL_TOPICS, normalizeTopics, topicOf } from './mailTopics.ts';
 import { decodeNodeRef } from './nodeRef.ts';
 import { portalLink } from './portalLink.ts';
@@ -271,19 +271,27 @@ async function usersOnHost(hostId: number, { nodeName, hostNodes = [] }: NotifyP
   }).map(({ userId }) => userId));
 }
 
+// Preview uses the same notice message as delivery, without looking up recipients.
+export function noticeMessage(title: string, body: string, level: unknown): Message {
+  const topic = MAIL_TOPICS.find(entry => entry.key === topicOf('notice.published', level))!;
+  return { title, body, notice: true, reason: `You get this mail because "${topic.label}" is on.` };
+}
+
 async function toMail(eventType: string, meta: EventType, payload: NotifyPayload) {
   const topic = MAIL_TOPICS.find((entry) => entry.key === topicOf(eventType, payload.status));
   if (!topic || !await mailEnabled()) return;
   const audience = await mailAudience(eventType, meta, payload);
   if (!audience.length) return;
   const subject = payload.vm || payload.domain;
-  const isNotice = eventType === 'notice.published';
-  const message = {
-    title: isNotice ? String(subject || meta.label) : `${meta.label}${subject ? `: ${subject}` : ''}`,
-    body: payload.detail ? String(payload.detail).slice(0, 4000) : '',
-    facts: (isNotice || !payload.status ? [] : [['Status', String(payload.status).slice(0, 256)]]) as [string, string][],
-    reason: `You get this mail because "${topic.label}" is on.`,
-  };
+  const detail = payload.detail ? String(payload.detail) : '';
+  const message: Message = eventType === 'notice.published'
+    ? noticeMessage(String(subject || meta.label), detail, payload.status)
+    : {
+      title: `${meta.label}${subject ? `: ${subject}` : ''}`,
+      body: detail.slice(0, 4000),
+      facts: payload.status ? [['Status', String(payload.status).slice(0, 256)]] : [],
+      reason: `You get this mail because "${topic.label}" is on.`,
+    };
   // Only administrators can open the admin pages.
   const adminLink = !!payload.url && new URL(payload.url).pathname.startsWith('/admin/');
   await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });

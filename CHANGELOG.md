@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-30 — Preview notices before publishing
+
+- Notices now show headings, bold text, lists and links on the Welcome page and in HTML email. Plain-text email keeps the link addresses and line breaks.
+- Administrators can check all three versions before publishing. Previewing a draft or editing a published notice sends no email.
+
+![Power management notice on the Welcome page](docs/screenshots/changelog/2026-12-30-notices.png)
+![HTML email preview before publishing a notice](docs/screenshots/changelog/2026-12-30-notice-preview.png)
+
 ## 2026-12-30 — Copy more than one screen in the SSH console
 
 - Drag a selection past the top or bottom of the terminal and it keeps scrolling, faster the further you go. This stopped halfway in tmux before.

@@ -8,7 +8,9 @@ import { sanitizeError } from '../utils/sanitize.ts';
 import { logAudit } from '../utils/audit.ts';
 import { encodeNodeRef } from '../utils/nodeRef.ts';
 import { listMaintenance } from '../utils/nodeMaintenance.ts';
-import { notify, portalLink } from '../utils/notify.ts';
+import { render } from '../utils/mail.ts';
+import { renderNotice } from '../utils/noticeMarkdown.ts';
+import { noticeMessage, notify, portalLink } from '../utils/notify.ts';
 
 const router = Router();
 router.use(requireAuth);
@@ -100,32 +102,43 @@ router.get('/status', async (req, res) => {
 // ─── Notices ─────────────────────────────────────────────────────────────────
 
 router.get('/notices', async (req, res) => {
-  if (req.query.all === '1' && req.session.isAdmin) {
-    return res.json(await db.select().from(portalNotices)
-      .orderBy(desc(portalNotices.created_at), desc(portalNotices.id)));
-  }
-  res.json(await db.select().from(portalNotices)
-    .where(eq(portalNotices.active, true))
-    .orderBy(desc(portalNotices.created_at), desc(portalNotices.id)));
+  const all = req.query.all === '1' && req.session.isAdmin;
+  const notices = await db.select().from(portalNotices)
+    .where(all ? undefined : eq(portalNotices.active, true))
+    .orderBy(desc(portalNotices.created_at), desc(portalNotices.id));
+  res.json(notices.map(row => ({ ...row, bodyHtml: renderNotice(row.body ?? '').html })));
+});
+
+function noticeDraft({ title, body, level = 'info' }: Record<string, unknown> = {}) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) return { error: 'Title is required' };
+  if (typeof level !== 'string' || !NOTICE_LEVELS.includes(level)) return { error: 'Invalid level' };
+  return { title: cleanTitle, body: String(body || '').trim(), level };
+}
+
+router.post('/notices/preview', requireAdmin, (req, res) => {
+  const draft = noticeDraft(req.body);
+  if ('error' in draft) return res.status(400).json(draft);
+  const { title, body, level } = draft;
+  const mail = render({ ...noticeMessage(title, body, level), url: portalLink('/welcome') });
+  res.json({ title, level, bodyHtml: renderNotice(body).html, mail });
 });
 
 router.post('/notices', requireAdmin, async (req, res) => {
-  const { title, body = '', level = 'info' } = req.body;
-  if (!String(title || '').trim()) return res.status(400).json({ error: 'Title is required' });
-  if (!NOTICE_LEVELS.includes(level)) return res.status(400).json({ error: 'Invalid level' });
+  const draft = noticeDraft(req.body);
+  if ('error' in draft) return res.status(400).json(draft);
+  const { title, body, level } = draft;
 
   const [inserted] = await db.insert(portalNotices).values({
-    title: String(title).trim(),
-    body: String(body || '').trim(),
-    level,
+    title, body, level,
     created_by: req.session.username || '',
   }).returning({ id: portalNotices.id });
 
-  await logAudit(req, 'notice_create', String(inserted.id), String(title).trim());
+  await logAudit(req, 'notice_create', String(inserted.id), title);
   await notify('notice.published', {
-    domain: String(title).trim(),
+    domain: title,
     status: level,
-    detail: String(body || '').trim() || undefined,
+    detail: body || undefined,
     url: portalLink('/welcome'),
   });
   const [row] = await db.select().from(portalNotices).where(eq(portalNotices.id, inserted.id)).limit(1);

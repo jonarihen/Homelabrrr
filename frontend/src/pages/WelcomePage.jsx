@@ -53,7 +53,6 @@ export default function WelcomePage() {
 
   // Notice admin form
   const [noticeForm, setNoticeForm] = useState(null); // null = closed, {id?} = editing
-  const [noticeSaving, setNoticeSaving] = useState(false);
   const [noticeError, setNoticeError] = useState('');
 
   // Link admin form
@@ -135,30 +134,6 @@ export default function WelcomePage() {
   }, [readiness]);
   const openChecks = checks.filter(c => c.status !== 'ok');
   const visibleChecks = showAllChecks ? checks : openChecks;
-
-  const saveNotice = async () => {
-    if (!noticeForm?.title.trim()) {
-      setNoticeError('Title is required');
-      return;
-    }
-    setNoticeSaving(true);
-    setNoticeError('');
-    try {
-      if (noticeForm.id) {
-        await api.put(`/portal/notices/${noticeForm.id}`, {
-          title: noticeForm.title, body: noticeForm.body, level: noticeForm.level,
-        });
-      } else {
-        await api.post('/portal/notices', noticeForm);
-      }
-      setNoticeForm(null);
-      loadNotices();
-    } catch (e) {
-      setNoticeError(e.response?.data?.error || 'Failed to save notice');
-    } finally {
-      setNoticeSaving(false);
-    }
-  };
 
   const toggleNotice = async (notice) => {
     try {
@@ -403,40 +378,11 @@ export default function WelcomePage() {
                 {noticeError && <p className="text-sm text-red-400 px-4 pt-3">{noticeError}</p>}
 
                 {isAdmin && noticeForm && (
-                  <div className="px-4 py-3 border-b border-gray-800 space-y-2.5">
-                    <div className="flex gap-2.5">
-                      <select
-                        value={noticeForm.level}
-                        onChange={(e) => setNoticeForm({ ...noticeForm, level: e.target.value })}
-                        className="bg-gray-950 border border-gray-700 px-2 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-300 focus:outline-none focus:border-orange-600"
-                      >
-                        {Object.entries(NOTICE_LEVELS).map(([value, l]) => (
-                          <option key={value} value={value}>{l.label}</option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        value={noticeForm.title}
-                        onChange={(e) => setNoticeForm({ ...noticeForm, title: e.target.value })}
-                        placeholder="Title — e.g. Maintenance Saturday 20:00"
-                        className="flex-1 bg-gray-950 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-orange-600"
-                      />
-                    </div>
-                    <textarea
-                      value={noticeForm.body}
-                      onChange={(e) => setNoticeForm({ ...noticeForm, body: e.target.value })}
-                      placeholder="Details (optional)"
-                      rows={2}
-                      className="w-full bg-gray-950 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-orange-600 resize-y"
-                    />
-                    {!noticeForm.id && <p className="text-xs text-gray-400">If mail is set up, this also goes to everyone who gets {NOTICE_MAIL[noticeForm.level]}.</p>}
-                    <div className="flex gap-2">
-                      <PanelButton primary disabled={noticeSaving} onClick={saveNotice}>
-                        {noticeForm.id ? 'Save' : 'Publish'}
-                      </PanelButton>
-                      <PanelButton onClick={() => { setNoticeForm(null); setNoticeError(''); }}>Cancel</PanelButton>
-                    </div>
-                  </div>
+                  <NoticeEditor
+                    initial={noticeForm}
+                    onCancel={() => setNoticeForm(null)}
+                    onSaved={() => { setNoticeForm(null); loadNotices(); }}
+                  />
                 )}
 
                 {notices.length === 0 ? (
@@ -451,23 +397,14 @@ export default function WelcomePage() {
                         key={n.id}
                         className={`px-4 py-3 border-l-2 ${level.accent} border-b border-gray-800/60 last:border-b-0 ${!n.active ? 'opacity-40' : ''}`}
                       >
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <span className={`border px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] ${level.tag}`}>
-                            {level.label}
-                          </span>
-                          <span className="text-sm font-medium text-gray-100">{n.title}</span>
-                          <span className="ml-auto font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
-                            {(n.created_at || '').slice(0, 10)}
-                          </span>
-                        </div>
-                        {n.body && <p className="text-sm text-gray-400 mt-1.5 whitespace-pre-wrap">{n.body}</p>}
+                        <NoticeContent notice={n} />
                         {isAdmin && n.source === 'node_maintenance' ? (
                           <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
                             Auto-managed — closes when the node leaves maintenance (PVE Hosts)
                           </p>
-                        ) : isAdmin && (
+                        ) : isAdmin && !noticeForm && (
                           <div className="flex gap-3 mt-2 font-mono text-[11px] uppercase tracking-[0.1em]">
-                            <button onClick={() => { setNoticeForm({ id: n.id, title: n.title, body: n.body, level: n.level }); setNoticeError(''); }} className="text-gray-500 hover:text-gray-200 transition-colors">Edit</button>
+                            <button onClick={() => { setNoticeForm({ id: n.id, title: n.title, body: n.body ?? '', level: n.level }); setNoticeError(''); }} className="text-gray-500 hover:text-gray-200 transition-colors">Edit</button>
                             <button onClick={() => toggleNotice(n)} className="text-gray-500 hover:text-gray-200 transition-colors">
                               {n.active ? 'Deactivate' : 'Activate'}
                             </button>
@@ -623,11 +560,12 @@ function Panel({ label, action, children }) {
   );
 }
 
-function PanelButton({ primary, disabled, onClick, children }) {
+function PanelButton({ primary, disabled, onClick, children, pressed }) {
   return (
     <button
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={pressed}
       className={`font-mono text-[11px] font-semibold uppercase tracking-[0.12em] px-2.5 py-1 border transition-colors disabled:opacity-50 ${
         primary
           ? 'text-gray-950 bg-orange-600 border-orange-600 hover:bg-orange-500 hover:border-orange-500'
@@ -675,5 +613,135 @@ function Stat({ value, label, valueClass = 'text-gray-100' }) {
       <p className={`font-mono text-lg font-semibold ${valueClass}`}>{value}</p>
       <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-gray-400">{label}</p>
     </div>
+  );
+}
+
+function NoticeContent({ notice }) {
+  const level = NOTICE_LEVELS[notice.level] || NOTICE_LEVELS.info;
+  return (
+    <>
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <span className={`border px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] ${level.tag}`}>
+          {level.label}
+        </span>
+        <span className="text-sm font-medium text-gray-100 wrap-anywhere">{notice.title}</span>
+        {notice.created_at && (
+          <span className="ml-auto font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
+            {notice.created_at.slice(0, 10)}
+          </span>
+        )}
+      </div>
+      {/* Only the server's restricted Markdown renderer supplies bodyHtml. Keep the editable source as text. */}
+      {notice.bodyHtml ? (
+        <div className="notice-body text-sm text-gray-300 mt-2 wrap-anywhere" dangerouslySetInnerHTML={{ __html: notice.bodyHtml }} />
+      ) : notice.body && <p className="text-sm text-gray-400 mt-1.5 whitespace-pre-wrap">{notice.body}</p>}
+    </>
+  );
+}
+
+function NoticePreview({ preview, editing }) {
+  const [view, setView] = useState('Portal');
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="font-mono text-[11px] uppercase tracking-widest text-gray-400 mr-1">Preview</span>
+        {!editing && ['Portal', 'HTML email', 'Plain text'].map(label => (
+          <PanelButton key={label} primary={view === label} pressed={view === label} onClick={() => setView(label)}>
+            {label}
+          </PanelButton>
+        ))}
+      </div>
+      {view === 'Portal' ? (
+        <div className={`px-4 py-3 bg-gray-950 border-l-2 ${NOTICE_LEVELS[preview.level].accent}`}>
+          <NoticeContent notice={preview} />
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-sm text-gray-200 wrap-anywhere"><span className="text-gray-400">Subject </span>{preview.mail.subject}</p>
+          {view === 'HTML email' ? (
+            <iframe sandbox="" title="HTML email preview" srcDoc={preview.mail.html} className="w-full h-96 border-0" />
+          ) : (
+            <pre className="p-4 bg-gray-950 text-sm text-gray-300 whitespace-pre-wrap wrap-anywhere">{preview.mail.text}</pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NoticeEditor({ initial, onCancel, onSaved }) {
+  const [draft, setDraft] = useState(initial);
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const editing = !!draft.id;
+  const saveLabel = editing ? 'Save' : 'Publish';
+
+  async function submit() {
+    if (!draft.title.trim()) return setError('Title is required');
+    const { id, ...fields } = draft;
+    setError('');
+    setBusy(true);
+    try {
+      if (!preview) {
+        const response = await api.post('/portal/notices/preview', fields);
+        setPreview(response.data);
+        return;
+      }
+      if (editing) await api.put(`/portal/notices/${id}`, fields);
+      else await api.post('/portal/notices', fields);
+      onSaved();
+    } catch (e) {
+      setError(e.response?.data?.error || (preview ? 'Failed to save notice' : 'Failed to preview notice'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <fieldset disabled={busy} className="min-w-0 px-4 py-3 border-b border-gray-800 space-y-3">
+      {preview ? <NoticePreview preview={preview} editing={editing} /> : (
+        <>
+          <div className="flex gap-2.5 flex-wrap">
+            <select
+              aria-label="Notice level"
+              value={draft.level}
+              onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+              className="bg-gray-950 border border-gray-700 px-2 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-300 focus:outline-none focus:border-orange-600"
+            >
+              {Object.entries(NOTICE_LEVELS).map(([value, l]) => (
+                <option key={value} value={value}>{l.label}</option>
+              ))}
+            </select>
+            <input
+              aria-label="Notice title"
+              value={draft.title}
+              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+              placeholder="Title — e.g. Maintenance Saturday 20:00"
+              className="flex-1 min-w-40 bg-gray-950 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-orange-600"
+            />
+          </div>
+          <textarea
+            aria-label="Notice details"
+            value={draft.body}
+            onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+            placeholder="Details (optional)"
+            rows={5}
+            className="block w-full bg-gray-950 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 placeholder-gray-600 focus:outline-none focus:border-orange-600 resize-y"
+          />
+          <p className="text-xs text-gray-400">Markdown supports ### headings, **bold**, lists and [links](https://example.com).</p>
+        </>
+      )}
+      <p className="text-xs text-gray-400">
+        {editing ? 'Saving updates the portal only. No email will be sent.'
+          : `If mail is set up, publishing also emails everyone who gets ${NOTICE_MAIL[draft.level]}.`}
+      </p>
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      <div className="flex gap-2 flex-wrap">
+        <PanelButton primary onClick={submit}>{preview ? saveLabel : 'Preview'}</PanelButton>
+        {preview && <PanelButton onClick={() => { setPreview(null); setError(''); }}>Back to edit</PanelButton>}
+        <PanelButton onClick={onCancel}>Cancel</PanelButton>
+      </div>
+    </fieldset>
   );
 }
