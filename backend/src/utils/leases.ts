@@ -246,15 +246,15 @@ async function retryAutostartOff() {
   const pending = and(eq(vmLeases.autostart_off_pending, true), eq(vmLeases.expired, true), eq(vmLeases.exempt, false));
   for (const { id, node, vmid } of await db.select().from(vmLeases).where(pending)) {
     try {
-      const changed = await withVmMigrationLock(vmid, async (database) => {
+      const changed = await withVmMigrationLock(vmid, (locked) => locked.transaction(async (database) => {
         if (await vmMigrationPending(database, vmid)) return false;
         // Renewed meanwhile? Then the owner decides again.
-        const [current] = await database.select().from(vmLeases).where(and(eq(vmLeases.id, id), eq(vmLeases.node, node), pending)).limit(1);
+        const [current] = await database.select().from(vmLeases).where(and(eq(vmLeases.id, id), eq(vmLeases.node, node), pending)).for('update').limit(1);
         if (!current) return false;
         const switched = await setAutostart(node, vmid, false, database);
         await database.update(vmLeases).set({ autostart_off_pending: false }).where(eq(vmLeases.id, id));
         return switched;
-      }, true);
+      }), true);
       if (changed) await logSystemAudit('vm_autostart_change', `${node}/${vmid}`, 'off, lease expired');
     } catch (err: any) {
       console.warn(`[leases] start with host is still on for ${node}/${vmid}: ${err.message}`);
@@ -326,7 +326,12 @@ export async function runLeaseSweep() {
           audits.push(['lease_expired', target, live ? 'VM already stopped' : 'VM not found in cluster']);
         }
 
-        // Or the host would bring it back the next time it boots.
+        const [latest] = await tx.select().from(vmLeases).where(eq(vmLeases.id, current.id)).for('update').limit(1);
+        if (!latest || latest.node !== current.node || latest.expired || latest.exempt || !latest.expires_at) return;
+        if (latest.expires_at.getTime() !== current.expires_at.getTime() || latest.expires_at.getTime() > Date.now()) return;
+
+        // Or the host would bring it back the next time it boots. With the lease
+        // row locked, a request to switch it on is either over or comes too late.
         let autostartPending = false;
         if (live) {
           try {
@@ -337,9 +342,6 @@ export async function runLeaseSweep() {
           }
         }
 
-        const [latest] = await tx.select().from(vmLeases).where(eq(vmLeases.id, current.id)).for('update').limit(1);
-        if (!latest || latest.node !== current.node || latest.expired || latest.exempt || !latest.expires_at) return;
-        if (latest.expires_at.getTime() !== current.expires_at.getTime() || latest.expires_at.getTime() > Date.now()) return;
         await tx.update(vmLeases)
           .set({ expired: true, expired_at: new Date(), auto_stopped: autoStopped, autostart_off_pending: autostartPending })
           .where(and(
