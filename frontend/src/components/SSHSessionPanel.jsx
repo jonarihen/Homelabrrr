@@ -3,6 +3,7 @@ import api from '../api.js';
 import { useConsoleSettings } from '../contexts/ConsoleSettingsContext.jsx';
 import { routeNode } from '../utils/nodeRef.js';
 import { CONNECTED, CONNECTING, canReconnect, isConnected } from '../utils/consoleStatus.js';
+import ActionMenu from './ActionMenu.jsx';
 import Modal from './Modal.jsx';
 import SFTPBrowser from './SFTPBrowser.jsx';
 import ConsoleSettingsForm from './ssh/ConsoleSettingsForm.jsx';
@@ -155,6 +156,11 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   const down = canReconnect(status);
   const terminal = terminals.current[view];
   const full = tabs.length >= MAX_TERMINALS;
+  const copyItems = [
+    { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
+    { label: 'Last command and output', icon: 'M5 7l4 4-4 4M12 15h7', onSelect: () => terminals.current[view]?.copyPart('command') },
+    { label: 'Everything', hint: 'All that can still be scrolled back to', icon: 'M8 8h11v11H8zM5 16V5h11', onSelect: () => terminals.current[view]?.copyPart('all') },
+  ];
 
   return (
     <div className="@container flex h-full min-h-0 flex-col" onKeyDown={(event) => {
@@ -186,6 +192,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
           {sftp.connecting ? 'Opening…' : 'Files'}
         </button>
         {connected && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} />}
+        {view !== 'files' && <ActionMenu label="Copy" items={copyItems} className="flex h-7 items-center gap-1.5 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white" />}
         <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
         <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
         {trailing}
@@ -209,6 +216,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
             ref={(handle) => { if (handle) terminals.current[tab.id] = handle; else delete terminals.current[tab.id]; }}
             connection={connection}
             channel={tab.id}
+            session={tab.session}
             settings={settings}
             active={visible && view === tab.id}
             ended={down ? problem || 'The session ended.' : ''}

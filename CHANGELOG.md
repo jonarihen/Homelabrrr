@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-30 — Copy more than one screen in the SSH console
+
+- Drag a selection past the top or bottom of the terminal and it keeps scrolling, faster the further you go. This stopped halfway in tmux before.
+- A new **Copy** menu copies the last output, the last command with its output, or everything you can still scroll back to. In a tmux tab it reads the whole history from tmux.
+- A selection can start at the very edge of the terminal, and "copy on select" also works when you let go outside it.
+- Not possible while a full-screen program such as nano or less is open, because only one screen of it exists.
+
+![Copy menu in the SSH console after copying the last output](docs/screenshots/changelog/2026-12-30-ssh-copy.png)
+
 ## 2026-12-30 — Alarms for your VMs
 
 - Set alarms on a VM's new **Alarms** tab: a disk that fills up, high memory, a busy processor, or the VM being stopped, started or rebooted. You choose the limits, per VM.

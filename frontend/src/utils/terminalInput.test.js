@@ -1,7 +1,7 @@
 // Run with:  node --test src/utils/terminalInput.test.js   (from frontend/)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines } from './terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines, edgeScroll, guessPanes, paneAt } from './terminalInput.js';
 
 test('one mouse notch scrolls the chosen number of lines in every browser', () => {
   assert.equal(wheelLines({ deltaY: 100, deltaMode: 0 }, 3).lines, 3); // Chrome
@@ -55,4 +55,19 @@ test('programs can set the clipboard but never read it', () => {
   assert.equal(clipboardFromOsc52(`c;${b64('https://x.dev/å')}`), 'https://x.dev/å');
   assert.equal(clipboardFromOsc52(`;${b64('hi')}`), 'hi');
   for (const no of ['c;?', 'c;', 'c', 'c;%%%', `c;${Buffer.from([0xff, 0xfe]).toString('base64')}`]) assert.equal(clipboardFromOsc52(no), null, no);
+});
+
+test('the further outside, the faster a dragged selection scrolls', () => {
+  const box = { top: 40, bottom: 640 };
+  assert.deepEqual([300, 40, 640].map((y) => edgeScroll(y, box)), [0, 0, 0]);
+  assert.deepEqual([39, 15, 10, -500].map((y) => edgeScroll(y, box)), [-1, -1, -2, -4]);
+  assert.deepEqual([641, 700, 5000].map((y) => edgeScroll(y, box)), [1, 3, 4]);
+});
+
+test('a drag belongs to the pane it began in', () => {
+  const panes = [{ left: 0, top: 0, right: 79, bottom: 10 }, { left: 0, top: 12, right: 79, bottom: 22 }];
+  assert.equal(paneAt(panes, 5, 12), panes[1]);
+  assert.equal(paneAt(panes, 5, 11), null); // the line between them
+  assert.deepEqual(guessPanes('[work] 0:bash*   "vm" 10:00', 80, 24), [{ left: 0, top: 0, right: 79, bottom: 22 }]);
+  assert.deepEqual(guessPanes('user@host:~$ ', 80, 24), []);
 });
