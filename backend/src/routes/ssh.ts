@@ -323,7 +323,8 @@ router.post('/connect', async (req, res) => {
   if (!node || !vmid || !keyId) {
     return res.status(400).json({ error: 'node, vmid, and keyId are required' });
   }
-  if (!await userCanPerformVmOp(req.session.userId, node, vmid, req.session.isAdmin, 'vm.ssh.connect')) {
+  const op = req.body.workspaceServer === undefined ? 'vm.ssh.connect' : 'vm.ssh.workspace';
+  if (!await userCanPerformVmOp(req.session.userId, node, vmid, req.session.isAdmin, op)) {
     return res.status(403).json({ error: 'Access denied' });
   }
 
@@ -370,6 +371,7 @@ router.post('/connect', async (req, res) => {
 
   const token = uuidv4();
   sshSessions.set(token, {
+    op,
     userId: req.session.userId,
     sessionId: req.sessionID,
     requestId: req.requestId || '',

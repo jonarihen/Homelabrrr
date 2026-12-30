@@ -19,8 +19,8 @@ async function setup(page, options = {}) {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (data) => route.fulfill({ json: data });
-    if (path === '/api/auth/me') return json({ id: 7, username: 'operator', permissions: {}, twoFactorEnabled: true });
-    if (path === '/api/ssh/workspaces/servers') return json(hosts);
+    if (path === '/api/auth/me') return json({ id: 7, username: 'operator', isAdmin: !!options.admin, permissions: {}, twoFactorEnabled: true });
+    if (path === '/api/ssh/workspaces/servers') return json(options.directory ?? hosts);
     if (path === '/api/ssh/workspaces') {
       if (req.method() === 'GET') return json(seen.projects);
       const project = { ...req.postDataJSON(), id: 8 + seen.projects.length, revision: 1 };
@@ -84,7 +84,7 @@ test('build a workspace, keep servers open, autosave, reload and start again fro
   await page.getByRole('button', { name: /^tmux/ }).click();
   await page.getByRole('button', { name: /^deploy/ }).click();
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
-  await button(page, 'All servers').click();
+  await button(page, 'My servers').click();
   await button(page, 'Open db-01').click();
   await expect(tab(page, 'Shell')).toBeVisible();
   await expect(tab(page, 'deploy')).toHaveCount(0);
@@ -95,7 +95,7 @@ test('build a workspace, keep servers open, autosave, reload and start again fro
   expect(seen.connects.map((r) => r.workspaceServer)).toEqual([1, 2]);
   await button(page, 'Save preset').click();
   await expect(button(page, 'Update preset')).toBeVisible();
-  await button(page, 'All servers').click();
+  await button(page, 'My servers').click();
   await button(page, 'Open web-01').click();
   await expect(button(page, 'web-01, Connected')).toBeVisible();
   await expect.poll(() => seen.projects[0].layout.servers[2]?.identity).toBe(identity);
@@ -113,6 +113,23 @@ test('build a workspace, keep servers open, autosave, reload and start again fro
   await button(page, 'db-01, Connected').click();
   await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
   expect(JSON.stringify(seen.saves)).not.toMatch(/passphrase|token-|192\.0\.2|\$8/);
+});
+
+test('a saved admin workspace cannot reconnect a server removed from My servers', async ({ page }) => {
+  const options = { admin: true, servers: [entry(1), entry(2)], directory: [hosts[0]] };
+  const seen = await setup(page, options);
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await expect(button(page, 'Connect all')).toHaveCount(0);
+  await button(page, 'My servers').click();
+  options.directory = [];
+  await button(page, 'Refresh').click();
+  await expect(page.getByText('No assigned servers to show.')).toBeVisible();
+  await button(page, 'Unavailable #1, Unavailable').click();
+  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await expect(page.getByText(/api-01|192\.0\.2\./)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  expect(seen.connects).toHaveLength(1);
 });
 
 test('missing sessions stay in place until the user chooses to create them', async ({ page }) => {

@@ -16,7 +16,7 @@ export default function ServerDirectory({ vms, servers = [], open, refresh, refr
   return (
     <section className="min-w-0">
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h2 className="aaris-display mr-auto text-base text-gray-100">All servers <span className="ml-1 font-mono text-xs text-gray-400">{matches.length}</span></h2>
+        <h2 className="aaris-display mr-auto text-base text-gray-100">My servers <span className="ml-1 font-mono text-xs text-gray-400">{matches.length}</span></h2>
         <input type="search" aria-label="Search servers" placeholder="Search name, node or VM ID" className="input min-w-0 sm:!w-64" value={query} onChange={(e) => setQuery(e.target.value)} />
         <button type="button" className="text-xs text-gray-400 hover:text-white" onClick={refresh} disabled={refreshing}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
       </div>
@@ -43,7 +43,7 @@ export default function ServerDirectory({ vms, servers = [], open, refresh, refr
             </div>
           );
         })}
-        {!matches.length && <p className="p-6 text-center text-sm text-gray-400">{query ? 'No matching servers.' : 'No servers available for SSH.'}</p>}
+        {!matches.length && <p className="p-6 text-center text-sm text-gray-400">{query ? 'No matching servers.' : 'No assigned servers to show.'}</p>}
       </div>
     </section>
   );

@@ -22,7 +22,7 @@ const admin = { ...nobody, isAdmin: true };
 
 test('the tier table covers every documented tier and nothing else', () => {
   for (const [op, tier] of Object.entries(VM_OP_TIERS)) {
-    assert.ok(['read', 'operate', 'own'].includes(tier), `${op} has an unknown tier ${tier}`);
+    assert.ok(['read', 'operate', 'own', 'assigned'].includes(tier), `${op} has an unknown tier ${tier}`);
   }
   assert.ok(READ_OPS.length > 0 && OPERATE_OPS.length > 0 && OWN_OPS.length > 0);
 });
@@ -141,9 +141,16 @@ test('can_edit_vm_hardware alone grants nothing — it is not a reach permission
 
 // ─── admin and fail-closed behaviour ─────────────────────────────────────────
 
-test('admin is allowed everything, including hardware ops', () => {
+test('workspaces require an assignment for every role, including administrator', () => {
+  for (const ctx of [nobody, viewer, operator, admin]) {
+    assert.equal(canPerformVmOp('vm.ssh.workspace', ctx), false);
+    assert.equal(canPerformVmOp('vm.ssh.workspace', { ...ctx, isAssigned: true }), true);
+  }
+});
+
+test('admin can perform all fleet operations, including hardware ops', () => {
   for (const op of allVmOps()) {
-    assert.equal(canPerformVmOp(op, admin), true, `${op} for an admin`);
+    assert.equal(canPerformVmOp(op, admin), op !== 'vm.ssh.workspace', `${op} for an admin`);
   }
 });
 

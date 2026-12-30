@@ -3,7 +3,7 @@
 // about the user, this module decides. See vmAccess.js for the DB-backed wrapper
 // and vmOps.test.js for the full allow/deny matrix.
 //
-// Three tiers, from widest to narrowest:
+// Four tiers, from widest to narrowest:
 //
 //   'read'    — inspecting a VM. Granted by an assignment, `see_all_vms`, or
 //               `can_operate_all_vms` (operating implies seeing).
@@ -15,12 +15,16 @@
 //               resource booked against its owner. Granted ONLY by an actual
 //               assignment (admins still bypass). No fleet-wide permission
 //               reaches these, by design.
+//   'assigned' — personal workspaces always require an assignment, even
+//                when the account can administer the entire fleet.
 //
 // The dividing line between 'operate' and 'own' is what the operation destroys:
 // auxiliary artifacts (snapshots, backup archives) are 'operate'; the VM's own
 // current disks/state (delete, restore, rollback) are 'own'.
 
 export const VM_OP_TIERS = {
+  'vm.ssh.workspace': 'assigned',
+
   // ─── read ────────────────────────────────────────────────────────────────
   'vm.status': 'read',
   'vm.config': 'read',
@@ -81,7 +85,7 @@ export const HARDWARE_OPS = new Set(['vm.hardware', 'vm.disk.resize', 'vm.disk.r
  *
  * @param {string} op  a key of VM_OP_TIERS (unknown ops fail closed)
  * @param {object} ctx
- * @param {boolean} ctx.isAdmin          account-level admin — bypasses everything
+ * @param {boolean} ctx.isAdmin          bypasses all except the personal assignment tier
  * @param {boolean} ctx.isAssigned       this VM is assigned to the user
  * @param {boolean} ctx.seeAllVms        effective `see_all_vms`
  * @param {boolean} ctx.operateAllVms    effective `can_operate_all_vms`
@@ -95,9 +99,9 @@ export function canPerformVmOp(op, {
   operateAllVms = false,
   canEditHardware = false,
 } = {}) {
-  if (isAdmin) return true;
-
   const tier = VM_OP_TIERS[op];
+  if (tier === 'assigned') return isAssigned;
+  if (isAdmin) return true;
   if (!tier) return false; // unknown operation — fail closed
 
   // Independent axis, checked before the tier so it also binds the assignee.
