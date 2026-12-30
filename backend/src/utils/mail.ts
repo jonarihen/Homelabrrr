@@ -1,5 +1,4 @@
-// Outgoing mail: the SMTP settings, how a message looks, and the outbox that
-// delivers it. Everything goes through one relay an administrator sets up.
+// SMTP settings and delivery. Everything goes through one relay an administrator sets up.
 
 import nodemailer from 'nodemailer';
 import { and, asc, count, desc, eq, gt, inArray, lt, lte, ne } from 'drizzle-orm';
@@ -7,13 +6,12 @@ import { db } from '../db/client.ts';
 import { mailConfig, mailOutbox, userEmails } from '../db/schema/index.ts';
 import { httpError } from './httpError.ts';
 import { normalizeTopics, type MailTopic } from './mailTopics.ts';
-import { renderNotice } from './noticeMarkdown.ts';
-import { portalLink } from './portalLink.ts';
+import { render, type Message } from './mailTemplate.ts';
 import { sanitizeError } from './sanitize.ts';
 import { decryptSecret, encryptSecret } from './secrets.ts';
 
 export type MailConfig = typeof mailConfig.$inferSelect;
-export interface Message { title: string; body?: string; notice?: boolean; facts?: [string, string][]; url?: string; reason: string; settings?: boolean }
+export { render, type Message };
 
 const EMPTY: MailConfig = {
   id: 1, enabled: false, host: '', port: 587, security: 'starttls', username: '', password: '', from_address: '', from_name: 'Homelabrrr', updated_at: new Date(0),
@@ -94,30 +92,6 @@ export async function sendNow(config: MailConfig, to: string, mail: { subject: s
   } finally {
     transport.close();
   }
-}
-
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-// `settings: false` leaves out the link to the notification settings, for mail
-// that is not a notification.
-export function render({ title, body = '', notice = false, facts = [], url, reason, settings = true }: Message) {
-  const cleanTitle = title.replace(/\s+/g, ' ').trim().slice(0, 200);
-  const manage = settings ? portalLink('/account/notifications') : undefined;
-  const footer = `${reason}${manage ? ' Change what you get in your' : ''}`;
-  const formatted = notice ? renderNotice(body) : null;
-  const text = [
-    cleanTitle, formatted?.text ?? body, facts.map(([label, value]) => `${label}: ${value}`).join('\n'), url ? `Open in the portal: ${url}` : '',
-    `--\n${footer}${manage ? ` notification settings: ${manage}` : ''}`,
-  ].filter(Boolean).join('\n\n');
-  const p = (content: string, style = '') => `<p style="margin:0 0 16px;${style}">${content}</p>`;
-  const bodyHtml = formatted?.html ?? (body ? p(escapeHtml(body).replace(/\n/g, '<br>')) : '');
-  const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f4f5;font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#18181b">
-<div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e4e4e7;border-top:3px solid #ff5a1f;padding:24px">
-<h1 style="margin:0 0 16px;font-size:18px">${escapeHtml(cleanTitle)}</h1>
-${bodyHtml}${facts.length ? `<table style="margin:0 0 16px;border-collapse:collapse;font-size:14px">${facts.map(([label, value]) => `<tr><td style="padding:2px 16px 2px 0;color:#71717a">${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`).join('')}</table>` : ''}
-${url ? p(`<a href="${escapeHtml(url)}" style="color:#c2410c">Open in the portal</a>`) : ''}${p(`${escapeHtml(footer)}${manage ? ` <a href="${escapeHtml(manage)}" style="color:#71717a">notification settings</a>.` : ''}`, 'margin:0;padding-top:16px;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a')}
-</div></body></html>`;
-  return { subject: `[Homelabrrr] ${cleanTitle}`, text, html };
 }
 
 // ─── Outbox ──────────────────────────────────────────────────────────────────

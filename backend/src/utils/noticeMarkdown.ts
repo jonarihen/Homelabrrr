@@ -50,7 +50,16 @@ function noticeText(body: string, tokens: Token[]) {
   return lines.join('\n');
 }
 
-export function renderNotice(body: string) {
+// Mail clients may discard stylesheets. Apply the template's inline styles
+// only to the elements the parser created, never to the source text.
+function styleTokens(tokens: Token[], styles: Record<string, string>) {
+  for (const token of tokens) {
+    if (token.nesting === 1 && styles[token.type]) token.attrSet('style', styles[token.type]);
+    if (token.children) styleTokens(token.children, styles);
+  }
+}
+
+export function renderNotice(body: string, styles?: Record<string, string>) {
   const tokens = md.parse(body, {});
   const formatted = tokens.some(t => t.type === 'heading_open' || t.type === 'list_item_open'
     || t.children?.some(child => child.nesting !== 0));
@@ -62,5 +71,6 @@ export function renderNotice(body: string) {
 
   // The text pass also hides rejected links on the tokens used for HTML.
   const text = noticeText(body, tokens);
+  if (styles) styleTokens(tokens, styles);
   return { html: md.renderer.render(tokens, md.options, {}), text };
 }
