@@ -127,6 +127,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 
 ### User side
 
+- `Overview` — read notices on the Welcome page. Administrators can use **New notice** to write a plain title and a body with Markdown headings, bold, lists and HTTP or HTTPS links. Raw HTML is shown as text. **Preview** shows the portal, HTML email and plain-text email before **Publish** sends to subscribers. Editing an existing notice only updates the portal.
 - `My VMs` — assigned VM/LXC inventory with search, filter, sort, selection, and bulk actions
 - `New VM` — deploy directly from a cloud image (no template needed), template-driven cloning for permitted users, and build-from-scratch (from an available ISO) for admins and users with the **Create VMs** permission, each with a live deployment progress stepper
 - `Websites` — publish a domain through the homelab reverse proxy: DNS check → route pushed to Caddy → Let's Encrypt cert → cert attached to FortiGate SSL inspection, shown as a live step-progress flow; users see and manage only their own sites
