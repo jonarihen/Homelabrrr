@@ -21,6 +21,9 @@ export const EVENT_TYPES = [
   { key: 'deployment.failed', label: 'VM deployment failed', category: 'deployment', ownerScoped: true },
   { key: 'backup.created', label: 'Backup created', category: 'backup', ownerScoped: true },
   { key: 'backup.failed', label: 'Backup failed', category: 'backup', ownerScoped: true },
+  // Set by users on their VM (alarmMonitor.ts); a channel only gets them when an
+  // administrator routes them there and the user picked Discord for the alarm.
+  { key: 'vm.alarm', label: 'VM alarms that users send to Discord', category: 'alarm', ownerScoped: true },
   { key: 'node.unreachable', label: 'Node unreachable', category: 'health', ownerScoped: false },
   { key: 'node.recovered', label: 'Node recovered', category: 'health', ownerScoped: false },
   { key: 'notice.published', label: 'New notice published', category: 'notice', ownerScoped: false },
@@ -64,6 +67,9 @@ export interface NotifyPayload {
   nodeName?: string;
   /** Names of the host's nodes, to place assignments stored without a host. */
   hostNodes?: string[];
+  /** Discord only: replaces the event's own title and colour. */
+  title?: string;
+  tone?: keyof typeof COLORS;
   [key: string]: unknown;
 }
 
@@ -96,8 +102,8 @@ function buildEmbed(eventType: string, payload: NotifyPayload): DiscordEmbed {
   if (payload.status) fields.push({ name: 'Status', value: String(payload.status).slice(0, 256), inline: true });
 
   const embed: DiscordEmbed = {
-    title: (meta?.label || eventType).slice(0, 256),
-    color: colorForEvent(eventType, payload.status),
+    title: (payload.title || meta?.label || eventType).slice(0, 256),
+    color: payload.tone ? COLORS[payload.tone] : colorForEvent(eventType, payload.status),
     timestamp: new Date().toISOString(),
     footer: { text: 'Homelabrrr' },
   };
@@ -203,6 +209,12 @@ export async function notify(eventType: string, payload: NotifyPayload = {}): Pr
 
 type EventType = (typeof EVENT_TYPES)[number];
 
+export async function webhooksFor(eventType: string) {
+  const rows = await db.select().from(notificationWebhooks).where(eq(notificationWebhooks.enabled, true));
+  // event_types is jsonb — already an array; guard against odd stored shapes.
+  return rows.filter((row) => Array.isArray(row.event_types) && row.event_types.includes(eventType));
+}
+
 async function toWebhooks(eventType: string, meta: EventType, payload: NotifyPayload) {
   // Per-user opt-out: suppress owner-scoped events when the resource owner
   // has opted out of notifications about their own resources.
@@ -212,20 +224,9 @@ async function toWebhooks(eventType: string, meta: EventType, payload: NotifyPay
     if (row?.notify_opt_out) return;
   }
 
-  const webhooks = await db.select({
-    id: notificationWebhooks.id,
-    url: notificationWebhooks.url,
-    event_types: notificationWebhooks.event_types,
-  }).from(notificationWebhooks).where(eq(notificationWebhooks.enabled, true));
-  if (!webhooks.length) return;
-
   const body = { embeds: [buildEmbed(eventType, payload)] };
 
-  for (const wh of webhooks) {
-    // event_types is jsonb — already an array; guard against odd stored shapes.
-    const types = Array.isArray(wh.event_types) ? wh.event_types : [];
-    if (!types.includes(eventType)) continue;
-
+  for (const wh of await webhooksFor(eventType)) {
     let url;
     try { url = decryptSecret(wh.url); } catch { continue; }
     if (!url) continue;
@@ -287,6 +288,27 @@ async function toMail(eventType: string, meta: EventType, payload: NotifyPayload
   const adminLink = !!payload.url && new URL(payload.url).pathname.startsWith('/admin/');
   await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });
   await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => !user.isAdmin && adminLink).map((user) => user.id), message);
+}
+
+// ─── Alarms ──────────────────────────────────────────────────────────────────
+
+export interface AlarmMessage { title: string; body: string; url?: string; tone: 'success' | 'warning' | 'info' }
+
+/** One user's alarm, to the channels they picked for it. Never throws. */
+export async function sendAlarm(alarm: { id: number; user_id: number; by_mail: boolean; by_discord: boolean }, vm: string, message: AlarmMessage) {
+  const { title, body, url, tone } = message;
+  try {
+    if (alarm.by_mail && await mailEnabled()) {
+      const [user] = await db.select().from(userEmails).where(eq(userEmails.user_id, alarm.user_id)).limit(1);
+      if (user?.address && normalizeTopics(user.topics).alarms) {
+        await queueMail({ kind: `vm.alarm:${alarm.id}`, topic: 'alarms' }, [alarm.user_id], { title, body, url, reason: 'You set this alarm on the page of the VM.' });
+      }
+    }
+  } catch (err) { console.warn(`[notify] mail failed for alarm ${alarm.id}: ${(err as Error).message}`); }
+  try {
+    // Shared channel: the VM and what happened, not whose it is.
+    if (alarm.by_discord) await toWebhooks('vm.alarm', EVENT_BY_KEY.get('vm.alarm')!, { title, vm, detail: body, url, tone, ownerUserId: alarm.user_id });
+  } catch (err) { console.warn(`[notify] webhook failed for alarm ${alarm.id}: ${(err as Error).message}`); }
 }
 
 // Send a one-off test embed to a raw webhook URL. Unlike notify(), this awaits

@@ -78,16 +78,27 @@ const exposure = {
   publicIps: [],
 };
 const sshConfig = { host: '10.10.0.21', port: 22, username: 'operator', hostFingerprint: 'SHA256:q8o2bYd0mJ3x1PvT5rWk7uZc9aLhNf4sEiGgXyQvB6M', keyId: 1, complete: true };
+const alarm = (id, kind, extra) => ({ id, kind, threshold: null, minutes: null, mountpoint: '', byMail: true, byDiscord: false, firing: false, percent: null, note: '', ...extra });
+const alarms = {
+  canEdit: true, channels: { mail: 'ready', discord: { names: ['#lab-alerts'], optedOut: false } },
+  alarms: [
+    alarm(1, 'disk', { threshold: 80, mountpoint: '/srv', percent: 81, firing: true }),
+    alarm(2, 'memory', { threshold: 90, minutes: 10, percent: 35 }),
+    alarm(3, 'stopped', { byDiscord: true }),
+    alarm(4, 'rebooted', {}),
+  ],
+};
 const mailServer = {
   enabled: true, host: 'smtp.protonmail.ch', port: 587, security: 'starttls', username: 'portal@example.com', hasPassword: true, fromAddress: 'portal@example.com', fromName: 'Homelabrrr',
   outbox: { queued: 0, sent: 41, failed: 0, lastError: '' },
 };
 const notificationSettings = {
   optOut: false,
-  mail: { available: true, address: 'operator@example.com', pending: null, topics: { maintenance: true, critical: true, announcements: false, activity: false } },
+  mail: { available: true, address: 'operator@example.com', pending: null, topics: { maintenance: true, critical: true, alarms: true, announcements: false, activity: false } },
   topics: [
     { key: 'maintenance', label: 'Maintenance', about: 'Planned work on hosts and services.' },
     { key: 'critical', label: 'Critical alerts', about: 'A host with your VMs is down or back, a backup or deployment of yours failed, warnings from administrators, or your account was locked after failed sign-ins.' },
+    { key: 'alarms', label: 'VM alarms', about: 'The alarms you set on your VMs. Switching this off silences all of them.' },
     { key: 'announcements', label: 'Other announcements', about: 'News that administrators publish.' },
     { key: 'activity', label: 'Finished work', about: 'Backups and deployments of your VMs that went well.' },
   ],
@@ -146,6 +157,7 @@ function respond(url, method) {
   if (p === '/notifications/event-types') return eventTypes;
   if (p.endsWith('/snapshots')) return snapshots;
   if (p.endsWith('/reboots')) return reboots;
+  if (p.endsWith('/alarms')) return alarms;
   if (p.endsWith('/cloudinit')) return { cloudInit: true, canReset: true, ciuser: 'operator' };
   if (p.endsWith('/detected-ips')) return { candidates: [{ ip: '10.10.0.21', source: 'guest_agent' }] };
   if (p.endsWith('/config')) return { onboot: 1, scsi0: 'local-lvm:vm-101-disk-0,size=32G', net0: 'virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=10' };

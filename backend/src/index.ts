@@ -60,6 +60,7 @@ import { parseTrustProxy } from './utils/proxyChain.ts';
 import { trustProxyCheck, inspectProxyChain } from './middleware/trustProxyCheck.ts';
 import { buildConfigReport, formatConfigReport } from './utils/configReport.ts';
 import { startScheduler, stopScheduler, waitForSchedulerIdle } from './scheduler.ts';
+import { startAlarmMonitor, stopAlarmMonitor } from './alarmMonitor.ts';
 import { startMailDelivery, stopMailDelivery } from './utils/mail.ts';
 import { startRebootScheduler, stopRebootScheduler } from './rebootScheduler.ts';
 import { collectBoundedBody } from './utils/boundedBody.ts';
@@ -648,6 +649,7 @@ const nodeHealthTimer = NODE_HEALTH_POLL_MS > 0
 startScheduler();
 startRebootScheduler();
 startMailDelivery();
+startAlarmMonitor();
 startElOverblikScheduler();
 startHardwareTelemetry();
 startElectricityPriceSync();
@@ -725,6 +727,7 @@ async function shutdown(signal) {
     closed,
     waitForSchedulerIdle(10_000),
     waitForBackupIdle(10_000),
+    stopAlarmMonitor(),
     stopMailDelivery(),
     waitForBackgroundWork(),
   ], 15_000);

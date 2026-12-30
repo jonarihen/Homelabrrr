@@ -28,6 +28,7 @@ import OverviewTab from './vm/OverviewTab.jsx';
 import ConsoleTab from './vm/ConsoleTab.jsx';
 import NetworkingTab from './vm/NetworkingTab.jsx';
 import PowerTab from './vm/PowerTab.jsx';
+import AlarmsTab from './vm/AlarmsTab.jsx';
 import SettingsTab from './vm/SettingsTab.jsx';
 
 const TABS = [
@@ -37,6 +38,7 @@ const TABS = [
   { key: 'networking', label: 'Networking' },
   { key: 'backups', label: 'Backups' },
   { key: 'power', label: 'Power' },
+  { key: 'alarms', label: 'Alarms' },
   { key: 'settings', label: 'Settings' },
 ];
 // The page used to be one long scroll; its section links still find their way.
@@ -338,6 +340,7 @@ export default function VMPage() {
               running={isRunning} pending={pendingAction} busy={busy} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
             />
           )}
+          {tab === 'alarms' && <AlarmsTab vm={vm} node={node} vmid={vmid} agent={agent} />}
           {tab === 'settings' && (
             <SettingsTab
               vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onAgent={() => setAgentModal(true)}

@@ -46,7 +46,7 @@ export default function NotificationsSection() {
                 <Toggle label={`Mail: ${topic.label}`} on={mail.topics[topic.key]} disabled={!mail.address} onChange={(on) => save({ topics: { [topic.key]: on } })} />
               </Row>
             ))}
-            <Row about={mail.address ? '' : 'These take effect once you have confirmed an address.'}>
+            <Row about={mail.address ? 'You set the alarms themselves on the Alarms tab of each VM.' : 'These take effect once you have confirmed an address.'}>
               <Button disabled={!mail.address || everything} onClick={() => save({ topics: Object.fromEntries(topics.map(({ key }) => [key, true])) })}>Turn everything on</Button>
             </Row>
           </Rows>
