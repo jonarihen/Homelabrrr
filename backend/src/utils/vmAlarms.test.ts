@@ -71,3 +71,23 @@ test('messages say what, how much and which limit', () => {
   assert.deepEqual(levelMessage('web-01', { kind: 'disk', threshold: 85, minutes: null }, { percent: 91.4, where: '/srv' }, 'fired'), { title: 'web-01: Disk /srv is at 91%', body: 'The limit you set is 85%.' });
   assert.deepEqual(levelMessage('web-01', { kind: 'cpu', threshold: 90, minutes: 10 }, { percent: 60 }, 'cleared'), { title: 'web-01: Processor is back to 60%', body: 'It is below the limit of 90% again.' });
 });
+
+test('an alarm that comes back during the quiet time is told when it is over', () => {
+  // Again above the limit after 4 minutes, and it stays there.
+  assert.deepEqual(run({ threshold: 85, minutes: null }, [[0, 90], [2, 70], [4, 90], [20, 91], [29, 92], [30, 93], [40, 93], [50, 60]]).events, ['0:fired', '2:cleared', '30:fired', '50:cleared']);
+  // Just below the limit is not worth a message, and one never told is not reported as over.
+  assert.deepEqual(run({ threshold: 85, minutes: null }, [[0, 90], [2, 70], [4, 90], [31, 83], [35, 60]]).events, ['0:fired', '2:cleared']);
+});
+
+test('a restart soon after a start is noticed, old numbers from the host are not one', () => {
+  const watch = (looks: [second: number, uptime: number][]) => {
+    let state: PowerState = {};
+    return looks.map(([second, uptime]) => { const next = stepPower(state, { status: 'running', uptime }, second * 1000); state = next.state; return next.event; });
+  };
+  assert.deepEqual(watch([[0, 10], [60, 20], [120, 80]]), [null, 'rebooted', null]);
+  // The portal was away for ten hours.
+  assert.deepEqual(watch([[0, 3600], [36_000, 7200]]), [null, 'rebooted']);
+  // The host refreshes its numbers now and then; they lag, or stand still for a while.
+  assert.deepEqual(watch([[0, 10], [60, 45], [120, 128], [180, 128], [240, 128], [300, 310]]), [null, null, null, null, null, null]);
+  assert.deepEqual(watch([[0, 5000], [60, 5000], [180, 5001], [240, 5240]]), [null, null, null, null]);
+});

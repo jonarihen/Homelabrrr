@@ -41,7 +41,10 @@ const QUIET_MS = 30 * 60_000;
 export function stepLevel(alarm: Pick<AlarmSettings, 'threshold' | 'minutes'>, state: LevelState, level: Level, now: number): Outcome<LevelState> {
   const percent = Math.round(level.percent * 10) / 10;
   const limit = alarm.threshold!;
+  const mayTell = state.lastSent === undefined || now - state.lastSent >= QUIET_MS;
   if (state.firing) {
+    // It came back during the quiet time and is still there: now it is news.
+    if (!state.told && mayTell && percent >= limit) return { state: { ...state, percent, told: true, lastSent: now }, event: 'fired' };
     if (percent > limit - CLEAR_BELOW) return { state: { ...state, percent }, event: null };
     // Only say it is over to somebody who heard that it began.
     return { state: { percent, lastSent: state.lastSent }, event: state.told ? 'cleared' : null };
@@ -49,8 +52,7 @@ export function stepLevel(alarm: Pick<AlarmSettings, 'threshold' | 'minutes'>, s
   if (percent < limit) return { state: { percent, lastSent: state.lastSent }, event: null };
   const aboveSince = state.aboveSince ?? now;
   if (now - aboveSince < (alarm.minutes ?? 0) * 60_000) return { state: { ...state, percent, aboveSince }, event: null };
-  const tell = state.lastSent === undefined || now - state.lastSent >= QUIET_MS;
-  return { state: { firing: true, aboveSince, percent, told: tell, lastSent: tell ? now : state.lastSent }, event: tell ? 'fired' : null };
+  return { state: { firing: true, aboveSince, percent, told: mayTell, lastSent: mayTell ? now : state.lastSent }, event: mayTell ? 'fired' : null };
 }
 
 /** The fullest of the filesystems an alarm watches, or null when there is none. */
@@ -69,10 +71,21 @@ export function diskLevel(filesystems: { mountpoint: string; usedBytes: number |
 export interface PowerState { status?: 'running' | 'stopped'; uptime?: number; at?: number; downSeen?: number }
 export type PowerEvent = 'stopped' | 'started' | 'rebooted';
 
+// The host refreshes its numbers every few seconds, so an uptime can lag.
+const LAG_SECONDS = 45;
+
+// The host counts a VM's uptime from its last start. It was restarted between two
+// looks when the uptime went back, or when it is shorter than the time between
+// them although it should have grown by that much.
+function wasRestarted(state: PowerState, uptime: number, now: number) {
+  const before = state.uptime ?? 0;
+  const elapsed = (now - (state.at ?? now)) / 1000;
+  return uptime < before || (uptime < elapsed && before + elapsed - uptime > LAG_SECONDS);
+}
+
 /**
- * Compares two looks at a VM. The host counts a VM's uptime from its last start,
- * so an uptime that went back means it was restarted in between. "Stopped"
- * waits for a second look: during a reboot the VM is off for a moment too.
+ * Compares two looks at a VM. "Stopped" waits for a second look: during a reboot
+ * the VM is off for a moment too.
  */
 export function stepPower(state: PowerState, seen: { status: string; uptime?: number }, now: number): { state: PowerState; event: PowerEvent | null } {
   if (seen.status !== 'running' && seen.status !== 'stopped') return { state, event: null }; // paused, unknown
@@ -85,7 +98,9 @@ export function stepPower(state: PowerState, seen: { status: string; uptime?: nu
   const next: PowerState = { status: 'running', uptime, at: now };
   if (state.status === undefined) return { state: next, event: null }; // first look
   if (state.status === 'stopped') return { state: next, event: 'started' };
-  return { state: next, event: uptime < (state.uptime ?? 0) ? 'rebooted' : null };
+  // Exactly the same uptime is the same old number; wait for a fresh one.
+  if (uptime === state.uptime) return { state: { status: 'running', uptime, at: state.at }, event: null };
+  return { state: next, event: wasRestarted(state, uptime, now) ? 'rebooted' : null };
 }
 
 // ─── Words ───────────────────────────────────────────────────────────────────
