@@ -9,6 +9,14 @@
 ![A workspace with four servers and the active server’s terminal tabs](docs/screenshots/changelog/2026-12-30-ssh-workspace.png)
 ![Saved projects and the searchable SSH server directory](docs/screenshots/changelog/2026-12-30-ssh-directory.png)
 
+## 2026-12-30 — Email now matches the portal
+
+- Notices, alerts, confirmation codes and test emails use the same dark panels, orange links and labels as the portal. The HTML preview on the Welcome page shows the new design too.
+- Long names and messages wrap on narrow screens. Subjects and plain-text email stay the same.
+
+![A notice with the portal colours and links](docs/screenshots/changelog/2026-12-30-email-notice.png)
+![A backup alert with a status row](docs/screenshots/changelog/2026-12-30-email-alert.png)
+
 ## 2026-12-30 — Preview notices before publishing
 
 - Notices now show headings, bold text, lists and links on the Welcome page and in HTML email. Plain-text email keeps the link addresses and line breaks.
