@@ -4,7 +4,7 @@ import { provisionedVms, publicIpAssignments, users, vmAssignments } from '../db
 import { decodeNodeRef, encodeNodeRef, isValidNodeName, nodeLookupCandidates } from './nodeRef.ts';
 import { getHosts, getProvisionVMConfig, hostGet } from '../proxmox.ts';
 import { userHasPermission, effectivePermissions } from './permissions.ts';
-import { canPerformVmOp } from './vmOps.ts';
+import { canPerformVmOp, VM_OP_TIERS } from './vmOps.ts';
 import { canonicalVmid } from './validation.ts';
 import { isUniqueViolation } from '../db/errors.ts';
 import { provisionAllocation } from './provisionIntent.ts';
@@ -283,6 +283,11 @@ export async function userCanPerformVmOp(
   // assignment check on a leniently parsed id could pass while the raw value
   // steered the upstream request somewhere else.
   if (canonicalVmid(vmid) === null) return false;
+  // vmOpContext deliberately skips assignment lookup for admins. Personal
+  // workspaces need the actual assignment on every connect and revalidation.
+  if (VM_OP_TIERS[op] === 'assigned') {
+    return canPerformVmOp(op, { isAssigned: await userOwnsVm(userId, node, vmid, options) });
+  }
   return canPerformVmOp(op, await vmOpContext(userId, node, vmid, isAdmin, options));
 }
 

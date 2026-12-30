@@ -406,8 +406,13 @@ server.on('upgrade', async (request, socket, head) => {
     sess._consumed = true;
     sshWss.handleUpgrade(request, socket, head, async (ws) => {
       sshSessions.delete(token);
-      const target = { node: sess.node, vmid: sess.vmid, op: 'vm.ssh.connect' };
+      const target = { node: sess.node, vmid: sess.vmid, op: sess.op };
       if (!await trackConsoleSocket(ws, request.sessionID, request.session.userId, sessionStore, target)) return;
+      // The assignment may have changed since the workspace minted its token.
+      if (target.op === 'vm.ssh.workspace') {
+        const assigned = await userCanPerformVmOp(sess.userId, target.node, target.vmid, false, target.op).catch(() => false);
+        if (!assigned || ws.readyState !== WebSocket.OPEN) return ws.terminate();
+      }
       sshWss.emit('connection', ws, sess);
     });
   } else {

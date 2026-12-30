@@ -1,6 +1,9 @@
 // Personal console settings, and what the SSH routes remember for the next sign-in.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
+import { eq } from 'drizzle-orm';
 import express from 'express';
 import request from 'supertest';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
@@ -131,18 +134,77 @@ test('reject invalid server and terminal references before storing a layout', as
   }
 });
 
-test('the SSH directory uses operate access, full node references and configured servers only for sign-in', async () => {
+test('SSH Workspaces lists only personal assignments, even for admins and fleet operators', async (t) => {
+  const [operator] = await testDb.db.insert(users).values({
+    username: 'operator', password: 'x', can_operate_all_vms: true,
+  }).returning({ id: users.id });
+  await testDb.db.insert(vmAssignments).values([
+    { user_id: operator.id, node, vmid: 102 },
+    { user_id: me, node, vmid: 103 },
+  ]);
+  await testDb.db.insert(vmSshConfigs).values({ node, vmid: 102, host: '10.0.0.6', host_fingerprint: 'demo' });
+  // The same Proxmox inventory is cached across users, including an unassigned guest.
+  const data = [101, 102, 103, 104].map((vmid) => ({ node: 'pve1', vmid, type: 'qemu', status: 'running' }));
+  t.mock.method(https, 'request', (url, _options, callback) => {
+    assert.equal(url.pathname, '/api2/json/cluster/resources');
+    const req = new EventEmitter();
+    return Object.assign(req, {
+      setTimeout() {},
+      end() {
+        const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+        callback(res);
+        res.emit('data', JSON.stringify({ data }));
+        res.emit('end');
+        req.emit('close');
+      },
+    });
+  });
+  const directory = async (id) => {
+    session = id;
+    const { body } = await request(app).get('/ssh/workspaces/servers').expect(200);
+    return body.map((vm) => [vm.vmid, !!vm.id]);
+  };
+  assert.deepEqual(await directory(me), [[101, true], [103, false]]);
+  assert.deepEqual(await directory(operator.id), [[102, true]]);
+  assert.deepEqual(await directory(other), []);
+  await testDb.db.update(vmAssignments).set({ user_id: other }).where(eq(vmAssignments.vmid, 102));
+  assert.deepEqual(await directory(operator.id), []);
+  assert.deepEqual(await directory(other), [[102, true]]);
+});
+
+test('an admin cannot reopen a reassigned workspace server but retains standalone SSH', async () => {
+  session = me;
+  const [config] = await testDb.db.insert(vmSshConfigs).values({
+    node, vmid: 110, host: '10.0.0.10', host_fingerprint: `SHA256:${'B'.repeat(43)}`,
+  }).returning({ id: vmSshConfigs.id });
+  await testDb.db.insert(vmAssignments).values({ user_id: me, node, vmid: 110 });
+  const key = await request(app).post('/ssh/keys').send({ name: 'workspace', privateKey: fixtureKeyPair().private }).expect(200);
+  const login = { node, vmid: 110, keyId: key.body.id };
+  const workspace = { ...login, workspaceServer: config.id };
+  const first = await request(app).post('/ssh/connect').send(workspace).expect(200);
+  await testDb.db.update(vmAssignments).set({ user_id: other }).where(eq(vmAssignments.vmid, 110));
+  await request(app).post('/ssh/connect').send(workspace).expect(403);
+  await request(app).post('/ssh/connect').send(login).expect(200);
+  const { sshSessions } = await import('./ssh.ts');
+  const { userCanPerformVmOp } = await import('../utils/vmAccess.ts');
+  const target = sshSessions.get(first.body.token);
+  assert.equal(await userCanPerformVmOp(me, node, 110, true, target.op), false);
+});
+
+test('the SSH directory matches full node references and only unambiguous legacy names', async () => {
   const { serverDirectory } = await import('./sshWorkspaces.ts');
   const vms = ['1~node', '2~node', '3~node'].map((nodeRef) => ({ nodeRef, vmid: 100, status: 'running' }));
   const configs = [{ id: 10, node: '1~node', vmid: 100, host: 'host-a', host_fingerprint: 'a' },
     { id: 11, node: '2~node', vmid: 100, host: 'host-b', host_fingerprint: 'b' }];
   const assigned = [{ node: '2~node', vmid: 100 }];
-  const viewer = serverDirectory(vms, configs, assigned, { seeAllVms: true });
+  const viewer = serverDirectory(vms, configs, assigned);
   assert.deepEqual(viewer.map((vm) => vm.id), [11]);
   assert.ok(!('host' in viewer[0]));
-  assert.deepEqual(serverDirectory(vms, configs, [], { operateAllVms: true }).map((vm) => vm.id), [10, 11, null]);
+  assert.deepEqual(serverDirectory(vms, configs, []), []);
+  assert.deepEqual(serverDirectory([{ ...vms[1], template: true }], configs, assigned), []);
   const legacy = [{ ...configs[0], node: 'node' }];
-  assert.deepEqual(serverDirectory(vms, legacy, [], { isAdmin: true }).map((vm) => vm.id), [null, null, null]);
-  assert.equal(serverDirectory([vms[0]], legacy, [], { isAdmin: true })[0].id, 10);
-  assert.deepEqual(serverDirectory(vms, configs, [{ node: 'node', vmid: 100 }], {}), []);
+  assert.deepEqual(serverDirectory(vms, legacy, assigned).map((vm) => vm.id), [null]);
+  assert.equal(serverDirectory([vms[1]], legacy, assigned)[0].id, 10);
+  assert.deepEqual(serverDirectory(vms, configs, [{ node: 'node', vmid: 100 }]), []);
+  assert.equal(serverDirectory([vms[1]], configs, [{ node: 'node', vmid: 100 }])[0].id, 11);
 });

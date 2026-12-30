@@ -102,8 +102,8 @@ export default function Workspace({ project, onSaved, directory }) {
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <aside className={'flex shrink-0 border-gray-800 bg-gray-900 max-md:max-h-[30dvh] max-md:flex-col max-md:border-b md:flex-col md:border-r ' + (collapsed ? 'md:w-12' : 'md:w-56')}>
           <div className="flex shrink-0 items-center border-b border-gray-800">
-            <button type="button" onClick={() => setBrowsing(true)} aria-pressed={browsing} className={control + ' h-11 flex-1 !justify-start !px-4 ' + (browsing ? 'bg-gray-800 text-white' : '')} title="All servers">
-              <ServerIcon /><span className={collapsed ? 'md:sr-only' : ''}>All servers</span>
+            <button type="button" onClick={() => setBrowsing(true)} aria-pressed={browsing} className={control + ' h-11 flex-1 !justify-start !px-4 ' + (browsing ? 'bg-gray-800 text-white' : '')} title="My servers">
+              <ServerIcon /><span className={collapsed ? 'md:sr-only' : ''}>My servers</span>
             </button>
             {waiting.length > 0 && <button type="button" className={control + ' md:hidden'} onClick={connectAll}>Connect all</button>}
           </div>
@@ -120,7 +120,7 @@ export default function Workspace({ project, onSaved, directory }) {
               return (
                 <button type="button" key={server.id} onClick={() => open(server.id)} aria-pressed={current} title={name + ' · ' + status} aria-label={name + ', ' + status}
                   className={'flex shrink-0 items-center gap-3 border-orange-600 px-3 py-3 text-left max-md:border-b-2 md:border-l-2 ' + (current ? 'bg-orange-500/10 text-white' : 'border-transparent text-gray-300 hover:bg-gray-800')}>
-                  <StatusDot value={states[server.id]?.status} />
+                  <StatusDot value={vm && states[server.id]?.status} />
                   <span className={'min-w-0 flex-1 ' + (collapsed ? 'md:sr-only' : '')}>
                     <span className="block max-w-36 truncate font-mono text-xs font-medium">{name}</span>
                     <span className="mt-1 block truncate text-xs text-gray-400 max-md:hidden">{isConnected(status) ? server.tabs[server.selected].name || 'Shell' : status}</span>
@@ -143,7 +143,7 @@ export default function Workspace({ project, onSaved, directory }) {
             <div className="flex min-h-11 shrink-0 items-center gap-3 border-b border-gray-800 bg-gray-900 px-3">
               <div className="min-w-0 flex-1 truncate font-mono text-sm">
                 {selected?.name || 'Unavailable server'}
-                {states[active]?.target && <span className="ml-3 text-xs text-orange-400">{states[active].target}</span>}
+                {selected && states[active]?.target && <span className="ml-3 text-xs text-orange-400">{states[active].target}</span>}
                 {selected && <span className="ml-3 text-xs text-gray-400 max-sm:hidden">{displayNode(selected.nodeRef)} / {selected.vmid}</span>}
               </div>
               <button type="button" className={control} onClick={close}>{selected ? 'Close server' : 'Remove server'} ×</button>

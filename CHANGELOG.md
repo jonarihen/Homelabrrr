@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-30 — Only assigned VMs in SSH Workspaces
+
+- **My servers** shows only VMs assigned to your account, including when you administer or operate the whole fleet. You can still set up SSH on your own VMs here.
+- Saved workspaces and presets show a server as unavailable if its assignment changes. **Connect all** skips it. The regular VM console keeps its existing permissions.
+
+![An administrator’s personal SSH server list](docs/screenshots/changelog/2026-12-30-ssh-assignments.png)
+
 ## 2026-12-30 — SSH workspaces
 
 - Open **SSH Workspaces** to work on several servers in one browser tab. Each server keeps its shells and tmux tabs together when you switch.
