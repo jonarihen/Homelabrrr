@@ -64,6 +64,7 @@ async function setup(page, options = {}) {
       const msg = JSON.parse(raw);
       seen.messages.push(msg);
       if (msg.type === 'tmux') {
+        if (options.exitDuringRestore && msg.action === 'list') send({ type: 'closed', ch: 'main' });
         const created = msg.action === 'create' ? '$20' : undefined;
         if (created) sessions.push({ id: created, name: msg.name });
         send({ type: 'tmux', id: msg.id, installed: true, sessions, created });
@@ -382,9 +383,8 @@ test('keyboard focus cannot stay on the old shell while another pane has a missi
 test('quick switch and keyboard navigation select the right session after the login shell exits', async ({ page }) => {
   const server = entry(1, 'deploy');
   server.tabs.push({ kind: 'tmux', name: 'logs' });
-  const seen = await setup(page, { servers: [server] });
+  const seen = await setup(page, { servers: [server], exitDuringRestore: true });
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
-  seen.sockets[0].send({ type: 'closed', ch: 'main' });
   await expect.poll(() => seen.projects[0].layout.servers[0].tabs.length).toBe(2);
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('option', { name: /Shell/ })).toHaveCount(0);

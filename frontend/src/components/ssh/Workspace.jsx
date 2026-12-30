@@ -4,7 +4,6 @@ import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
 import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
-import { savedTabs } from '../../utils/workspaceTerminals.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
@@ -114,8 +113,7 @@ export default function Workspace({ project, onSaved, directory }) {
         }
       });
     } else if (event.shiftKey && !browsing && server && byId.has(active) && ['arrowleft', 'arrowright'].includes(key)) {
-      const tabs = savedTabs(server);
-      open(active, cycle(tabs, tabs[server.selected], key === 'arrowleft' ? -1 : 1));
+      setTabRequest({ id: active, step: key === 'arrowleft' ? -1 : 1 });
     } else return;
     event.preventDefault();
     event.stopPropagation();

@@ -12,7 +12,7 @@ import TerminalView from './ssh/TerminalView.jsx';
 import TmuxMenu from './ssh/TmuxMenu.jsx';
 import { openConsoleConnection } from './ssh/consoleConnection.js';
 import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
-import { moveItem } from '../utils/workspaceLayout.js';
+import { cycle, moveItem } from '../utils/workspaceLayout.js';
 import useWorkspaceReorder from '../hooks/useWorkspaceReorder.js';
 
 const MAX_TERMINALS = 8;
@@ -32,7 +32,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const [problem, setProblem] = useState('');
   const [review, setReview] = useState(false);
   const [initial] = useState(() => restoreTabs(workspace));
-  const [tabs, setTabs] = useState(initial.tabs);
+  const [tabs, renderTabs] = useState(initial.tabs);
   const [view, setView] = useState(initial.view); // a terminal id, or 'files'
   const [restoring, setRestoring] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -45,7 +45,13 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const nextTab = useRef(1);
   const nextShell = useRef(Math.max(1, ...initial.tabs.map((tab) => tab.number || 0)) + 1);
   const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
+  // WebSocket close and tmux restore messages can arrive in the same render
+  // batch. Publish each change to the next message handler immediately.
+  const setTabs = useCallback((change) => {
+    const next = typeof change === 'function' ? change(tabsRef.current) : change;
+    tabsRef.current = next;
+    renderTabs(next);
+  }, []);
   const lastTerminal = useRef(initial.view);
   const verifiedIdentity = useRef(workspace?.identity);
   const [unread, setUnread] = useState([]);
@@ -54,6 +60,12 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
 
   useEffect(() => {
     if (!tabRequest) return;
+    if (tabRequest.step) {
+      // The last autosaved selection can lag behind a quick switch.
+      const ids = tabsRef.current.map((item) => item.id);
+      setView((current) => cycle(ids, current, tabRequest.step));
+      return;
+    }
     const requested = tabRequest.tab;
     const tab = tabsRef.current.find((item) => item.kind === requested.kind && item.title === requested.title);
     if (!tab) return;
@@ -87,7 +99,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     const index = tabsRef.current.findIndex((tab) => tab.id === id);
     setTabs(rest);
     setView((current) => (current === id ? rest[Math.max(0, index - 1)].id : current));
-  }, []);
+  }, [setTabs]);
 
   const start = useCallback((token, firstSession = '', changedLogin = false) => {
     connectionRef.current?.end();
@@ -142,7 +154,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     });
     connectionRef.current = next;
     setConnection(next);
-  }, [removeTab, settings.tmuxMouse]);
+  }, [removeTab, setTabs, settings.tmuxMouse]);
 
   useEffect(() => () => { attempt.current += 1; connectionRef.current?.end(); connectionRef.current = null; }, []);
 
@@ -156,7 +168,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     }
     const first = workspace && !workspace.identity && settings.workspaceTmux;
     start(token, first ? 'workspace-' + workspaceId : '', changed);
-  }, [start, workspace, workspaceId, settings.workspaceTmux]);
+  }, [start, workspace, workspaceId, settings.workspaceTmux, setTabs]);
 
   const reconnect = useCallback(async () => {
     if (!loginRef.current || reconnecting) return;
@@ -171,7 +183,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     } catch (err) {
       if (mine === attempt.current) setProblem(err.response?.data?.error || err.message || 'Could not reconnect');
     } finally { setReconnecting(false); }
-  }, [reconnecting, start]);
+  }, [reconnecting, start, setTabs]);
 
   const changeDetails = () => {
     attempt.current += 1;
