@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseSessions,
+  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseCapture, parseLayout, parseSessions,
 } from './tmux.ts';
 
 // A stand-in `tmux` that prints the arguments it received, one per line.
@@ -57,4 +57,18 @@ test('only ids and names tmux could have produced are accepted', () => {
   for (const bad of ['0', '$', '$1;id', '$1 ', '$(id)', 1, null, undefined]) assert.ok(!isTmuxSessionId(bad), String(bad));
   for (const ok of ['main', 'work-2', '_x', 'A']) assert.ok(isTmuxSessionName(ok));
   for (const bad of ['', '-t', 'a b', 'a:b', 'a.b', "a'b", 'x'.repeat(51), 5, null]) assert.ok(!isTmuxSessionName(bad), String(bad));
+});
+
+test('the layout counts the status line only when it is on top', () => {
+  const panes = '0|0|79|22\n81|0|159|22\n';
+  assert.deepEqual(parseLayout(`on|bottom\n${panes}`).map((p) => [p.top, p.bottom]), [[0, 22], [0, 22]]);
+  assert.deepEqual(parseLayout(`2|top\n${panes}`).map((p) => [p.left, p.top, p.bottom]), [[0, 2, 24], [81, 2, 24]]);
+  assert.deepEqual(parseLayout(`off|top\n${panes}`)[0], { left: 0, top: 0, right: 79, bottom: 22 });
+  assert.deepEqual(parseLayout('on|bottom\nrubbish\n1|2|3\n-1|0|5|5'), []);
+  assert.deepEqual(parseLayout(''), []);
+});
+
+test('a capture says when a full-screen program is in the way', () => {
+  assert.deepEqual(parseCapture('0\n$ ls   \na\n\n\n'), { fullScreen: false, text: '$ ls\na' });
+  assert.equal(parseCapture('1\nGNU nano\n').fullScreen, true);
 });

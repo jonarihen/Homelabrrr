@@ -31,6 +31,23 @@ export function wheelKeys(lines, { mode = 'lines', nano = false, applicationCurs
   return key.repeat(Math.min(Math.abs(lines), 50));
 }
 
+// How far the mouse is outside the terminal while it drags a selection, as wheel
+// steps for one tick: negative is up, 0 while it is inside.
+const PIXELS_PER_STEP = 25;
+const MAX_STEPS = 4;
+
+export function edgeScroll(y, { top, bottom }) {
+  const outside = y < top ? y - top : y > bottom ? y - bottom : 0;
+  return Math.sign(outside) * Math.min(MAX_STEPS, Math.ceil(Math.abs(outside) / PIXELS_PER_STEP)) || 0;
+}
+
+/** The pane a cell belongs to, or null between two of them. */
+export const paneAt = (panes, col, row) => panes.find((pane) => col >= pane.left && col <= pane.right && row >= pane.top && row <= pane.bottom) || null;
+
+// tmux started by hand: its usual status line in the last row gives it away.
+// Without asking tmux, one pane above that line is the best guess.
+export const guessPanes = (lastRow, cols, rows) => (/^\[[^\]]+\]\s*\d+:/.test(lastRow || '') ? [{ left: 0, top: 0, right: cols - 1, bottom: rows - 2 }] : []);
+
 /**
  * 'copy', 'paste' or null for a key press. Ctrl+C only copies while text is
  * selected, so it still interrupts a program otherwise.

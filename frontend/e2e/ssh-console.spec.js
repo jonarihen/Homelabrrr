@@ -296,3 +296,87 @@ test('files are opened with the new login after changing the sign-in details', a
   await page.getByRole('button', { name: 'Files' }).click();
   await expect.poll(() => logins).toEqual([2, 1]);
 });
+
+test('a selection dragged past the edge scrolls programs that handle the mouse', async ({ page }) => {
+  const seen = await setup(page);
+  await connected(page);
+  const [{ print }] = seen.sockets;
+  const box = await page.locator('.xterm-screen').boundingBox();
+  print('\x1b[?1049h\x1b[?1000;1002;1006hvim'); await printed(page, 'vim');
+  await page.mouse.move(box.x + 100, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y + 100);
+  let from = seen.sent.length;
+  await page.waitForTimeout(250);
+  expect(keysSent(seen, from)).toBe(''); // inside, nothing moves by itself
+  await page.mouse.move(box.x + 100, box.y - 20);
+  // eslint-disable-next-line no-control-regex
+  await expect.poll(() => (keysSent(seen, from).match(/\x1b\[<64;/g) || []).length).toBeGreaterThan(2); // wheel up
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  from = seen.sent.length;
+  await page.waitForTimeout(250);
+  expect(keysSent(seen, from)).toBe('');
+});
+
+test('in tmux the drag stays in its pane, down to the last line and when it ends', async ({ page }) => {
+  const session = { id: '$1', name: 'work', windows: 1, attached: 0, activeAt: 0, command: 'bash', mouse: true };
+  const seen = await setup(page, { tmux: ({ action }) => (action === 'layout' ? { panes: [{ left: 0, top: 0, right: 500, bottom: 9 }, { left: 0, top: 11, right: 500, bottom: 200 }] } : { installed: true, sessions: [session] }) });
+  await connected(page);
+  await page.getByRole('button', { name: /^tmux/ }).click();
+  await page.getByRole('button', { name: /^work/ }).click();
+  const [{ print }] = seen.sockets;
+  const opened = () => seen.sent.find((m) => m.type === 'open');
+  await expect.poll(() => !!opened()).toBe(true);
+  print('\x1b[?1049h\x1b[?1000;1002;1006htmux', opened().ch);
+  await expect(page.locator('.xterm-rows').last()).toContainText('tmux');
+  const box = await page.locator('.xterm-screen').last().boundingBox();
+  const rowHeight = box.height / seen.sent.filter((m) => m.type === 'resize' && m.ch === opened().ch).at(-1).rows;
+  const from = seen.sent.length;
+  // Begins in the margin beside the text.
+  await page.mouse.move(box.x - 2, box.y + rowHeight * 3.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + rowHeight * 5.5);
+  await page.mouse.move(box.x + 60, box.y + rowHeight * 15.5);
+  // Moves between the last two rows of the upper pane; the wheel would end tmux's history view.
+  await expect.poll(() => keysSent(seen, from)).toContain('\x1b[<32;1;9M\x1b[<32;1;10M\x1b[<32;1;9M');
+  expect(keysSent(seen, from)).not.toContain('\x1b[<65;');
+  await page.mouse.up();
+  // eslint-disable-next-line no-control-regex
+  await expect.poll(() => keysSent(seen, from).match(/\x1b\[<0;\d+;(\d+)m/)?.[1]).toBe('10');
+});
+
+test('the last command, its output or everything can be copied', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const history = `$ ls\n${Array.from({ length: 300 }, (_, i) => `file-${i}`).join('\n')}\n$`;
+  const session = { id: '$1', name: 'work', windows: 1, attached: 0, activeAt: 0, command: 'bash', mouse: true };
+  const seen = await setup(page, { tmux: ({ action }) => (action === 'capture' ? { fullScreen: false, text: history } : { installed: true, sessions: [session] }) });
+  await connected(page);
+  const [{ print }] = seen.sockets;
+  const copy = async (name) => {
+    await page.getByRole('button', { name: 'Copy', exact: true }).click();
+    await page.getByRole('menuitem', { name }).click();
+  };
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const out = Array.from({ length: 120 }, (_, i) => `line ${i}`).join('\r\n');
+  print('motd\r\nop@web-01:~$ '); await printed(page, 'op@web-01');
+  await page.keyboard.type('make');
+  print(`make\r\n${out}\r\nop@web-01:~/app$ `); await expect(page.locator('.xterm-rows').first()).toContainText('~/app$');
+  await copy(/^Last output/);
+  await expect(page.getByText('Copied the output of “make”, 120 lines')).toBeVisible();
+  expect(await clipboard()).toBe(out.replaceAll('\r', ''));
+  await copy(/^Last command and output/);
+  await expect.poll(clipboard).toMatch(/^op@web-01:~\$ make\nline 0\n/);
+  await copy(/^Everything/);
+  await expect.poll(clipboard).toMatch(/^motd\n/);
+
+  print('\x1b[?1049hnano'); await printed(page, 'nano');
+  await copy(/^Last output/);
+  await expect(page.getByText(/Not possible while a full-screen program is open/)).toBeVisible();
+
+  // A tmux tab asks tmux, which knows more than the screen shows.
+  await page.getByRole('button', { name: /^tmux/ }).click();
+  await page.getByRole('button', { name: /^work/ }).click();
+  await copy(/^Last output/);
+  await expect(page.getByText('Copied the output of “ls”, 300 lines')).toBeVisible();
+});

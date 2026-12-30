@@ -1,11 +1,14 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { terminalOptions, THEMES } from '../../utils/consoleSettings.js';
-import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, paneAt, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
+import { lastCommand } from '../../utils/terminalCommands.js';
 import { findLinks, safeUrl } from '../../utils/terminalLinks.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const FONT_WAIT_MS = 1500;
+const EDGE_SCROLL_MS = 80;
+const MAX_PROMPTS = 20;
 
 // Undo what a program that lost its connection left switched on: the second
 // screen, mouse reporting, bracketed paste, a hidden cursor, colours.
@@ -28,11 +31,27 @@ function readRow(buffer, y) {
   return { text, columns, wrapped: line.isWrapped };
 }
 
+// Everything up to the cursor, with wrapped rows joined into their line.
+function readLines(buffer) {
+  const lines = [];
+  for (let y = 0; y <= buffer.baseY + buffer.cursorY; y += 1) {
+    const row = buffer.getLine(y);
+    const text = row.translateToString(!buffer.getLine(y + 1)?.isWrapped);
+    if (row.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines;
+}
+
+const count = (text) => { const lines = text.split('\n').length; return `${lines.toLocaleString('en')} ${lines === 1 ? 'line' : 'lines'}`; };
+const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
+
 /**
  * One terminal, bound to one channel of a console connection. It outlives the
- * connection: after a reconnect the earlier output is still there.
+ * connection: after a reconnect the earlier output is still there. `session` is
+ * the id of the tmux session it shows, if it was opened as one.
  */
-export default function TerminalView({ ref, connection, channel, settings, active, ended, onReconnect, onTitle }) {
+export default function TerminalView({ ref, connection, channel, session, settings, active, ended, onReconnect, onTitle }) {
   const boxRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -51,21 +70,59 @@ export default function TerminalView({ ref, connection, channel, settings, activ
     setChip(value);
     if (ms) chipTimer.current = setTimeout(() => setChip(null), ms);
   };
-  const copyText = async (text) => {
+  const copyText = async (text, message = 'Copied') => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      showChip({ text: 'Copied' });
+      showChip({ text: message });
     } catch {
       // Browsers may insist on a click before a page touches the clipboard.
       showChip({ text: 'Text is ready to copy', copy: text }, 0);
     }
   };
 
-  live.current = { connection, channel, settings, ended, onReconnect, onTitle, copyText };
+  // The text left of the cursor when somebody starts to type is usually the
+  // prompt. It is how the last command is found again.
+  const prompts = useRef({ seen: [], typing: false });
+
+  // what: 'output' | 'command' (with its output) | 'all'
+  const copyPart = async (what) => {
+    const term = termRef.current;
+    if (!term) return;
+    term.focus();
+    const sorry = (text) => showChip({ text }, 4000);
+    let lines;
+    if (session) {
+      // The terminal only shows a window onto tmux; tmux has the history.
+      let reply;
+      try { reply = await connection.tmux('capture', { session }); }
+      catch (err) { sorry(err.message); return; }
+      if (reply.fullScreen && what !== 'all') { sorry('Not possible while a full-screen program is open.'); return; }
+      lines = reply.text.split('\n');
+    } else {
+      if (term.buffer.active.type === 'alternate') { sorry('Not possible while a full-screen program is open. Sessions opened from the tmux menu can be copied.'); return; }
+      lines = readLines(term.buffer.active);
+    }
+    if (what === 'all') {
+      const text = lines.join('\n').trim();
+      copyText(text, `Copied ${count(text)}`);
+      return;
+    }
+    const found = lastCommand(lines, prompts.current.seen);
+    if (!found) { sorry('No command found here.'); return; }
+    if (what === 'output' && !found.output) { sorry(`“${shorten(found.command)}” printed nothing.`); return; }
+    const text = what === 'output' ? found.output : `${found.line}\n${found.output}`.trim();
+    const name = !found.command ? 'the output' : `${what === 'output' ? 'the output of ' : ''}“${shorten(found.command)}”`;
+    copyText(text, `Copied ${name}, ${count(text)}`);
+  };
+  const copyPartRef = useRef(copyPart);
+  copyPartRef.current = copyPart;
+
+  live.current = { connection, channel, session, settings, ended, onReconnect, onTitle, copyText };
 
   useImperativeHandle(ref, () => ({
     focus: () => termRef.current?.focus(),
+    copyPart: (what) => copyPartRef.current(what),
     find: (query, backwards) => {
       const options = { decorations: { matchBackground: '#5c400a', matchOverviewRuler: '#ffb224', activeMatchBackground: '#ff5a1f', activeMatchColorOverviewRuler: '#ff5a1f' } };
       if (!query) { searchRef.current?.clearDecorations(); return false; }
@@ -150,6 +207,77 @@ export default function TerminalView({ ref, connection, channel, settings, activ
         if (Math.abs(event.clientX - x) + Math.abs(event.clientY - y) < 6) openLink(uri);
       }, true);
 
+      // Dragging a selection past the edge scrolls. The terminal does that itself
+      // for its own output, but a program that handles the mouse (tmux, vim) has
+      // to scroll, and hears nothing more once the mouse has left. So go on for
+      // it: turn the wheel where the drag began.
+      //
+      // tmux needs more care. It knows only its panes: a button let go over the
+      // status line copies nothing, and a wheel that reaches the end of the
+      // history leaves it, selection and all. So downwards it gets mouse moves at
+      // the edge of the pane instead, and the button is let go inside the pane.
+      let drag = null;
+      const endDrag = () => { clearInterval(drag?.timer); drag = null; };
+      cleanups.push(endDrag);
+      const grid = () => {
+        const rect = term.element.querySelector('.xterm-screen').getBoundingClientRect();
+        return { left: rect.left, top: rect.top, bottom: rect.bottom, cellWidth: rect.width / term.cols, cellHeight: rect.height / term.rows };
+      };
+      const middleOf = ({ left, top, cellWidth, cellHeight }, col, row) => ({ clientX: left + (col + 0.5) * cellWidth, clientY: top + (row + 0.5) * cellHeight });
+      const scrollOn = () => {
+        const cells = grid();
+        const { pane, clientX, clientY } = drag;
+        const steps = edgeScroll(drag.y, pane ? { top: cells.top + pane.top * cells.cellHeight, bottom: cells.top + (pane.bottom + 1) * cells.cellHeight } : cells);
+        for (let i = 0; i < Math.abs(steps); i += 1) {
+          if (pane && steps > 0) {
+            // Each time it comes back to the last row, tmux moves on by a line.
+            for (const row of [-1, 0, -1, 0, -1, 0]) {
+              document.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, ...middleOf(cells, drag.col, pane.bottom + row) }));
+            }
+          } else {
+            term.element.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(steps), deltaMode: WheelEvent.DOM_DELTA_LINE, clientX, clientY, bubbles: true, cancelable: true }));
+          }
+        }
+      };
+      on(box, 'mousedown', (event) => {
+        const follows = ['drag', 'any'].includes(term.modes.mouseTrackingMode);
+        if (event.button !== 0 || !follows || event.shiftKey || (IS_MAC && event.altKey)) return;
+        endDrag();
+        const { clientX, clientY } = event;
+        const { left, top, cellWidth, cellHeight } = grid();
+        // The margin around the text belongs to the nearest cell.
+        const clamp = (value, count) => Math.min(Math.max(Math.floor(value), 0), count - 1);
+        const col = clamp((clientX - left) / cellWidth, term.cols);
+        const row = clamp((clientY - top) / cellHeight, term.rows);
+        const { session, connection: target } = live.current;
+        const buffer = term.buffer.active;
+        const mine = { clientX, clientY, y: clientY, col, moved: false, timer: setInterval(scrollOn, EDGE_SCROLL_MS) };
+        mine.pane = session ? null : paneAt(guessPanes(buffer.getLine(buffer.viewportY + term.rows - 1)?.translateToString(true), term.cols, term.rows), col, row);
+        drag = mine;
+        if (session) target?.tmux('layout', { session }).then(({ panes = [] }) => { mine.pane = paneAt(panes, col, row); }).catch(() => {});
+      });
+      on(document, 'mousemove', (event) => {
+        if (!drag || !event.isTrusted) return;
+        // The button was let go outside the browser.
+        if (!(event.buttons & 1)) { endDrag(); return; }
+        drag.y = event.clientY;
+        drag.moved = true;
+      });
+      on(document, 'mouseup', (event) => {
+        if (!drag) return;
+        const { pane, moved } = drag;
+        endDrag();
+        if (!pane || !moved) return;
+        const cells = grid();
+        const col = Math.floor((event.clientX - cells.left) / cells.cellWidth);
+        const row = Math.floor((event.clientY - cells.top) / cells.cellHeight);
+        const inside = { col: Math.min(Math.max(col, pane.left), pane.right), row: Math.min(Math.max(row, pane.top), pane.bottom) };
+        if (inside.col === col && inside.row === row) return;
+        event.stopImmediatePropagation();
+        document.dispatchEvent(new MouseEvent('mouseup', { button: 0, ...middleOf(cells, inside.col, inside.row) }));
+      }, true);
+      on(window, 'blur', endDrag);
+
       // Wheel in a full-screen program that did not ask for the mouse. Mode
       // 1007 is how such a program says it does not want that translation.
       let translateWheel = true;
@@ -184,7 +312,13 @@ export default function TerminalView({ ref, connection, channel, settings, activ
         // For paste the browser's own paste event does the work.
         return !action;
       });
-      on(box, 'mouseup', () => { if (live.current.settings.copyOnSelect && term.hasSelection()) live.current.copyText(term.getSelection()); });
+      // Listens on the page: a selection dragged past the edge ends outside.
+      let selecting = false;
+      on(box, 'mousedown', (event) => { selecting = event.button === 0; });
+      on(document, 'mouseup', () => {
+        if (selecting && live.current.settings.copyOnSelect && term.hasSelection()) live.current.copyText(term.getSelection());
+        selecting = false;
+      });
       on(box, 'contextmenu', async (event) => {
         if (live.current.settings.rightClick !== 'paste' || (mouseReported() && !event.shiftKey)) return;
         event.preventDefault();
@@ -203,7 +337,23 @@ export default function TerminalView({ ref, connection, channel, settings, activ
         setTimeout(() => setFlash(false), 150);
       });
       term.onTitleChange((title) => live.current.onTitle?.(title));
+      const notePrompt = (data) => {
+        const { seen, typing } = prompts.current;
+        // Answers of the terminal itself and mouse reports are not typing; the
+        // arrows that browse the history are.
+         
+        if (/^\x1b(?!O?\[?[AB]$|\[200~)/.test(data)) return;
+         
+        const done = /[\r\x03\x04]/.test(data);
+        prompts.current.typing = !done;
+        if (typing) return;
+        const buffer = term.buffer.active;
+        const left = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) || '';
+        const prompt = left.slice(left.lastIndexOf('│') + 1); // right of a pane border
+        if (prompt.trim()) prompts.current.seen = [...seen.filter((text) => text !== prompt), prompt].slice(-MAX_PROMPTS);
+      };
       term.onData((data) => {
+        notePrompt(data);
         const { ended: over, onReconnect: again, connection: target, channel: id } = live.current;
         if (over) { if (data === '\r') again?.(); return; }
         target?.input(id, data);
@@ -262,7 +412,8 @@ export default function TerminalView({ ref, connection, channel, settings, activ
   const { background } = (THEMES[settings.theme] || THEMES.homelabrrr).colors;
   return (
     <div className={`absolute inset-0 ${active ? '' : 'invisible'}`} style={{ background }}>
-      <div ref={boxRef} className="absolute inset-1 overflow-hidden" />
+      {/* The margin is padding of the terminal, so a selection can start in it. */}
+      <div ref={boxRef} className="absolute inset-0 overflow-hidden [&>.xterm]:h-full [&>.xterm]:p-1 [&_.xterm-viewport]:!bg-transparent" />
       {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-2 border-yellow-500" />}
       {hovered && (
         <p className="pointer-events-none absolute bottom-0 left-0 max-w-full truncate border border-gray-700 bg-gray-950 px-2 py-1 font-mono text-[11px] text-gray-300">

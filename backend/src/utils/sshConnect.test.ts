@@ -266,6 +266,22 @@ test('tmux sessions are listed, created, ended and attached beside the shell', a
   assert.equal(ws.readyState, 1);
 });
 
+test('the panes and the history of a tmux session can be read', async (t) => {
+  const euro = Buffer.from('x€');
+  answer = (command) => (command.includes('list-panes') ? { code: 0, output: 'on|top\n0|0|79|19\n0|21|79|39\n' }
+    : command.includes('$2') ? { code: 1 } : { code: 0, output: `0\none  \n${euro.toString()}\n\n\n` });
+  const { say, ws } = await openConsole(t);
+  const ask = async (msg: Record<string, unknown>) => {
+    say({ type: 'tmux', ...msg });
+    await until(() => ws.sent.some((m) => m.type === 'tmux' && m.id === msg.id), 'an answer');
+    return ws.sent.find((m) => m.type === 'tmux' && m.id === msg.id) as any;
+  };
+  assert.deepEqual((await ask({ id: 1, action: 'layout', session: '$1' })).panes, [{ left: 0, top: 1, right: 79, bottom: 20 }, { left: 0, top: 22, right: 79, bottom: 40 }]);
+  assert.deepEqual(await ask({ id: 2, action: 'capture', session: '$1' }), { type: 'tmux', id: 2, fullScreen: false, text: 'one\nx€' });
+  assert.match((await ask({ id: 3, action: 'capture', session: '$2' })).error, /may have ended/);
+  assert.match((await ask({ id: 4, action: 'capture', session: '$1; reboot' })).error, /Unknown/);
+});
+
 test('a guest without tmux, one without sessions, and malformed requests are told apart', async (t) => {
   const { say, ws, got } = await openConsole(t);
   let id = 0;
