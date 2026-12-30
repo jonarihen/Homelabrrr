@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { terminalOptions, THEMES } from '../../utils/consoleSettings.js';
 import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, paneAt, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
@@ -51,7 +51,7 @@ const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
  * connection: after a reconnect the earlier output is still there. `session` is
  * the id of the tmux session it shows, if it was opened as one.
  */
-export default function TerminalView({ ref, connection, channel, session, settings, active, ended, onReconnect, onTitle }) {
+export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, onReconnect, onTitle, onActivity }) {
   const boxRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -118,7 +118,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const copyPartRef = useRef(copyPart);
   copyPartRef.current = copyPart;
 
-  live.current = { connection, channel, session, settings, ended, onReconnect, onTitle, copyText };
+  live.current = { connection, channel, session, settings, ended, onReconnect, onTitle, copyText, active, onActivity };
 
   useImperativeHandle(ref, () => ({
     focus: () => termRef.current?.focus(),
@@ -378,13 +378,21 @@ export default function TerminalView({ ref, connection, channel, session, settin
 
   // Output of the current connection; on a new one, first tidy up after the old.
   const seen = useRef(null);
+  const notified = useRef(false);
   useEffect(() => {
     const term = termRef.current;
     if (!ready || !connection || !term) return undefined;
     if (seen.current && seen.current !== connection) term.write(`${LEAVE_PROGRAM}\r\n\x1b[2m── reconnected ──\x1b[0m\r\n`);
     seen.current = connection;
     connection.resize(channel, term.cols, term.rows);
-    return connection.listen(channel, (bytes) => term.write(bytes));
+    return connection.listen(channel, (bytes) => {
+      term.write(bytes);
+      // Notify once per hidden interval without putting output into React state.
+      if (!live.current.active && !notified.current && bytes.length && live.current.onActivity) {
+        notified.current = true;
+        live.current.onActivity(channel);
+      }
+    });
   }, [ready, connection, channel]);
 
   useEffect(() => {
@@ -399,15 +407,28 @@ export default function TerminalView({ ref, connection, channel, session, settin
     if (boxRef.current?.clientWidth) fitRef.current?.fit();
   }, [ready, settings]);
 
+  useLayoutEffect(() => {
+    // In split view the old terminal can remain visible. Release its keyboard
+    // input immediately, even when the new pane has no ready terminal.
+    if ((!focused || !active) && boxRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }, [active, focused]);
+
   useEffect(() => {
     if (!ready || !active) return undefined;
+    notified.current = false;
     // After the layout with this terminal visible has settled.
     const frame = requestAnimationFrame(() => {
       if (boxRef.current?.clientWidth) fitRef.current?.fit();
+      if (!focused || document.querySelector('[role="dialog"]')) return;
+      const pane = boxRef.current?.closest('[data-workspace-pane]');
+      const field = document.activeElement;
+      if (pane?.contains(field) && field.matches('input, select, [contenteditable=true], textarea:not(.xterm-helper-textarea)')) return;
       termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, active]);
+  }, [ready, active, focused]);
 
   const { background } = (THEMES[settings.theme] || THEMES.homelabrrr).colors;
   return (

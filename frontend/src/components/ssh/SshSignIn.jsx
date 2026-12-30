@@ -24,7 +24,7 @@ function retarget(form, changes) {
  *
  * `review` shows the form even when it could connect by itself.
  */
-export default function SshSignIn({ vm, onConnect, review = false, problem = '', workspaceServer, onStatus }) {
+export default function SshSignIn({ vm, onConnect, review = false, problem = '', workspaceServer, onStatus, focused = true }) {
   const { settings, loaded: settingsLoaded } = useConsoleSettings();
   const vmNode = routeNode(vm);
   const base = `${vmNode}/${vm.vmid}`;
@@ -137,7 +137,12 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
 
   const key = keys?.find((item) => item.id === form.keyId);
   const needsPassphrase = !!key?.encrypted;
-  useEffect(() => { if (needsPassphrase && form.host) passphraseRef.current?.focus(); }, [needsPassphrase, form.host]);
+  useEffect(() => {
+    const pane = passphraseRef.current?.closest('[data-workspace-pane]');
+    if (focused && needsPassphrase && form.host && !pane?.contains(document.activeElement) && !document.querySelector('[role="dialog"]')) {
+      passphraseRef.current?.focus();
+    }
+  }, [needsPassphrase, form.host, focused]);
 
   if (keys === null) return <Card vm={vm}><p role="status" className="text-sm text-gray-400">Loading…</p></Card>;
   if (auto) {

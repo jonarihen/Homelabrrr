@@ -2,18 +2,26 @@
 // to this connection and must never be copied into a saved workspace.
 export const MAIN = { id: 'main', kind: 'shell', title: 'Shell' };
 
-export function restoreTabs(server) {
-  if (!server) return { tabs: [MAIN], view: MAIN.id };
-  let shells = 0;
-  const tabs = server.tabs.map((tab, i) => {
+// The switcher and shortcuts reflect the actual tabs, even after the login shell exits.
+export function savedTabs(server) {
+  const numbers = new Set(server.tabs.filter((t) => t.kind === 'shell').map((t) => t.number));
+  let next = 1;
+  return server.tabs.map((tab, i) => {
     const id = 'saved' + i;
     if (tab.kind === 'tmux') return { id, kind: 'tmux', title: tab.name };
-    shells += 1;
-    return shells === 1 ? MAIN : { id, kind: 'shell', title: 'Shell ' + shells };
+    // Older layouts stored all shells without a number.
+    while (numbers.has(next)) next += 1;
+    const number = tab.number ?? next++;
+    return number === 1 ? MAIN : { id, kind: 'shell', number, title: 'Shell ' + number };
   });
+}
+
+export function restoreTabs(server) {
+  if (!server) return { tabs: [MAIN], view: MAIN.id };
+  const tabs = savedTabs(server);
   const view = tabs[server.selected].id;
   // The SSH bridge opens one main shell on every connection.
-  if (!shells) tabs.unshift(MAIN);
+  if (!tabs.includes(MAIN)) tabs.unshift(MAIN);
   return { tabs, view };
 }
 
@@ -21,7 +29,8 @@ export function terminalLayout(tabs, view, identity) {
   return {
     identity,
     selected: Math.max(0, tabs.findIndex((tab) => tab.id === view)),
-    tabs: tabs.map((tab) => tab.kind === 'tmux' ? { kind: 'tmux', name: tab.title } : { kind: 'shell' }),
+    tabs: tabs.map((tab) => tab.kind === 'tmux' ? { kind: 'tmux', name: tab.title }
+      : { kind: 'shell', ...(tab.number && { number: tab.number }) }),
   };
 }
 

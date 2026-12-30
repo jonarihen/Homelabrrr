@@ -65,7 +65,8 @@ function purgeExpired() {
   }
 }
 
-
+// Files has its own token and can outlive the SSH socket that opened it.
+const sftpOp = (workspaceServer?: number) => workspaceServer === undefined ? 'vm.sftp.connect' : 'vm.ssh.workspace';
 
 async function resolveSession(req, token, deny) {
   const sess = sftpSessions.get(token);
@@ -94,7 +95,9 @@ async function resolveSession(req, token, deny) {
     sftpSessions.delete(token);
     return expired();
   }
-  if (!await userCanPerformVmOp(sess.userId, sess.node, sess.vmid, user.is_admin === true, 'vm.sftp.connect')) {
+  const { workspaceServer } = sess;
+  if (!await userCanPerformVmOp(sess.userId, sess.node, sess.vmid, user.is_admin === true, sftpOp(workspaceServer))
+    || (workspaceServer !== undefined && workspaceServer !== (await getGlobalSshConfig(sess.node, sess.vmid))?.id)) {
     sftpSessions.delete(token);
     deny(403, { error: 'Access denied' });
     return null;
@@ -167,11 +170,11 @@ async function runSftpOperation<T>(sess, res, operation: (sftp) => Promise<T>): 
 /** Create an SFTP session token. */
 router.post('/connect', async (req, res) => {
   if (!req.sessionID) return res.status(403).json({ error: 'An interactive portal session is required' });
-  const { node, vmid, keyId, passphrase = '' } = req.body;
+  const { node, vmid, keyId, passphrase = '', workspaceServer } = req.body;
   if (!node || !vmid || !keyId) {
     return res.status(400).json({ error: 'node, vmid, and keyId are required' });
   }
-  if (!await userCanPerformVmOp(req.session.userId, node, vmid, req.session.isAdmin, 'vm.sftp.connect')) {
+  if (!await userCanPerformVmOp(req.session.userId, node, vmid, req.session.isAdmin, sftpOp(workspaceServer))) {
     return res.status(403).json({ error: 'Access denied' });
   }
 
@@ -185,6 +188,9 @@ router.post('/connect', async (req, res) => {
   const global = await getGlobalSshConfig(node, vmid);
   const userRow = await getUserSshConfig(req.session.userId, node, vmid);
 
+  if (workspaceServer !== undefined && workspaceServer !== global?.id) {
+    return res.status(409).json({ error: 'The SSH configuration changed. Reload the workspace to check this server.' });
+  }
   if (!global?.host) {
     return res.status(400).json({ error: 'SSH host is not configured for this VM' });
   }
@@ -209,6 +215,7 @@ router.post('/connect', async (req, res) => {
   const token = uuidv4();
   const now = Date.now();
   sftpSessions.set(token, {
+    workspaceServer,
     userId: req.session.userId,
     sessionId: req.sessionID,
     node,

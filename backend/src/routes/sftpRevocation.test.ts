@@ -267,6 +267,39 @@ test('connect mints a portal-bound token with a 30-minute idle and eight-hour ab
   assert.equal(sess.absoluteExpires - sess.expires, (8 * 60 - 30) * 60 * 1000);
 });
 
+test('workspace Files requires the original assignment and configuration even for admins', async () => {
+  await testDb.db.update(users).set({ is_admin: true }).where(eq(users.id, USER_ID));
+  const [key] = await testDb.db.insert(sshKeys).values({
+    user_id: USER_ID, name: 'workspace', private_key: encryptSecret(clientKey.private),
+  }).returning();
+  const config = { node: NODE, vmid: VMID, host: '127.0.0.1', port, host_fingerprint: hostFingerprint };
+  const [original] = await testDb.db.insert(vmSshConfigs).values(config).returning();
+  const admin = app(SID, USER_ID, true);
+  const connect = (workspaceServer?: number) => request(admin).post('/api/sftp/connect')
+    .send({ node: NODE, vmid: VMID, keyId: key.id, workspaceServer });
+  const list = (token: string) => request(admin).post('/api/sftp/ls').send({ token });
+  const before = connections;
+  const first = await connect(original.id).expect(200);
+  await list(first.body.token).expect(404); // The fixture returns a missing path.
+  assert.equal(connections, before + 1);
+  await testDb.db.delete(vmSshConfigs);
+  const [replacement] = await testDb.db.insert(vmSshConfigs).values(config).returning();
+  await list(first.body.token).expect(403);
+  assert.equal(sftpSessions.has(first.body.token), false);
+  await connect(original.id).expect(409);
+
+  const second = await connect(replacement.id).expect(200);
+  await testDb.db.update(vmAssignments).set({ user_id: ADMIN_ID });
+  await list(second.body.token).expect(403);
+  assert.equal(sftpSessions.has(second.body.token), false);
+  await connect(replacement.id).expect(403);
+  assert.equal(connections, before + 1);
+  // The regular VM page still allows an admin to reach the test server.
+  const standalone = await connect().expect(200);
+  await list(standalone.body.token).expect(404);
+  assert.equal(connections, before + 2);
+});
+
 test('live fleet permission removal revokes an unassigned token', async () => {
   await testDb.db.delete(vmAssignments);
   await testDb.db.update(users).set({ can_operate_all_vms: true }).where(eq(users.id, USER_ID));

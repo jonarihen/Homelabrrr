@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-30 — Side-by-side SSH terminals and quick switching
+
+- Choose **Split view** to work on two servers at once. The orange line marks the focused pane. Switching to a third server replaces that pane and keeps the others connected.
+- Use **Quick switch** or **Ctrl+K** to find a server, shell or tmux session. The **?** button lists the shortcuts for switching and reordering.
+- Drag servers in the sidebar and tabs within their server. Use the pencil beside a server to set its color and environment label. Layouts and presets remember these choices.
+- A dot marks new output on a hidden terminal. It clears when you view that tab.
+- Edits to tabs also save while viewing **Files** or after a disconnect. Workspace file operations check that the VM is still assigned to you.
+
+![An API server and a database side by side with labeled environments and activity on the logs tab](docs/screenshots/changelog/2026-12-30-ssh-split.png)
+![Quick switch groups shell and tmux tabs by server](docs/screenshots/changelog/2026-12-30-ssh-switch.png)
+
 ## 2026-12-30 — Only assigned VMs in SSH Workspaces
 
 - **My servers** shows only VMs assigned to your account, including when you administer or operate the whole fleet. You can still set up SSH on your own VMs here.
