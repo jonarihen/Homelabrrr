@@ -3,6 +3,7 @@ export interface SftpSession {
   sessionId: string;
   node: string;
   vmid: number | string;
+  workspaceServer?: number;
   host: string;
   port: number;
   username: string;

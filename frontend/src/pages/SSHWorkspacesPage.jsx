@@ -8,6 +8,7 @@ import Workspace from '../components/ssh/Workspace.jsx';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
+import { showServer } from '../utils/workspaceLayout.js';
 import { isValidVmRoute } from '../utils/apiPath.js';
 
 const base = '/ssh/workspaces';
@@ -74,9 +75,7 @@ function Workspaces() {
     const quick = projects.find((p) => p.name === 'Quick access');
     const next = { id, tabs: [{ kind: 'shell' }], selected: 0, identity: null };
     if (!quick) return create('Quick access', { active: id, servers: [next] });
-    const servers = quick.layout.servers;
-    const layout = { active: id, servers: servers.some((s) => s.id === id) ? servers : [...servers, next] };
-    return resume(quick, layout);
+    return resume(quick, showServer(quick.layout, id));
   };
   const resume = (project, layout) => run(async () => {
     const { data } = await api.put(base + '/' + project.id, { revision: project.revision, layout });

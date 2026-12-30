@@ -1,31 +1,35 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
+import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
+import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
+import { EditServer, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
 
 const control = 'inline-flex min-h-8 items-center justify-center gap-2 px-2 text-xs text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-40';
 const disconnect = 'Plain shells will close. Your layout is saved and tmux sessions keep running on their servers.';
+const desktop = '(min-width: 64rem)';
 
-function LiveServer({ vm, server, workspaceId, visible, update, report }) {
+function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest }) {
   const { id } = server;
-  const status = useCallback((value, target) => report(id, value, target), [id, report]);
+  const status = useCallback((value, target) => report(id, { status: value, target }), [id, report]);
+  const activity = useCallback((unread) => report(id, { unread }), [id, report]);
   const snapshot = useCallback((terminals) => {
     update((layout) => {
       const current = layout.servers.find((s) => s.id === id);
       if (!current || (current.identity === terminals.identity && current.selected === terminals.selected
         && JSON.stringify(current.tabs) === JSON.stringify(terminals.tabs))) return layout;
-      return { ...layout, servers: layout.servers.map((s) => s.id === id ? { id, ...terminals } : s) };
+      return { ...layout, servers: layout.servers.map((s) => s.id === id ? { ...s, ...terminals } : s) };
     });
   }, [id, update]);
 
   return (
-    <div hidden={!visible} className="h-full min-h-0">
-      <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} onLayout={snapshot} onStatus={status} />
-    </div>
+    <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} focused={focused}
+      onLayout={snapshot} onStatus={status} onActivity={activity} tabRequest={tabRequest} />
   );
 }
 
@@ -39,38 +43,86 @@ export default function Workspace({ project, onSaved, directory }) {
   const confirm = useConfirm();
   const toast = useToast();
   const { layout, update, saving, failure, retry, savePreset } = useWorkspaceLayout(project, onSaved);
-  const { active, servers } = layout;
+  const { active, servers, split } = layout;
+  const [wide, setWide] = useState(() => window.matchMedia(desktop).matches);
   const [launched, setLaunched] = useState(() => new Set(active ? [active] : []));
   const [states, setStates] = useState({});
   const [browsing, setBrowsing] = useState(!active);
   const [collapsed, setCollapsed] = useState(false);
+  const [dialog, setDialog] = useState(null);
+  const [tabRequest, setTabRequest] = useState(null);
   const byId = new Map(directory.vms.filter((vm) => vm.id).map((vm) => [vm.id, vm]));
-  const selected = byId.get(active);
-  const report = useCallback((id, status, target) => {
-    setStates((all) => ({ ...all, [id]: { status, target } }));
+  const panes = wide && split ? split : [active];
+  const edit = servers.find((s) => s.id === dialog?.edit);
+  const report = useCallback((id, change) => {
+    setStates((all) => ({ ...all, [id]: { ...all[id], ...change } }));
   }, []);
 
-  const open = (id) => {
+  useEffect(() => {
+    const media = window.matchMedia(desktop);
+    const resize = () => setWide(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+
+  // Restore both visible panes on desktop. A narrow screen initially opens
+  // only the focused server and never discards a saved desktop split.
+  useEffect(() => {
+    if (wide && split) setLaunched((ids) => split.every((id) => ids.has(id)) ? ids : new Set([...ids, ...split]));
+  }, [wide, split]);
+
+  const open = (id, tab, beside = false) => {
     if (servers.length >= 24 && !servers.some((s) => s.id === id)) return toast.error('At most 24 servers per workspace.');
-    update((current) => {
-      if (current.active === id) return current;
-      const present = current.servers.some((s) => s.id === id);
-      const entry = { id, tabs: [{ kind: 'shell' }], selected: 0, identity: null };
-      return { active: id, servers: present ? current.servers : [...current.servers, entry] };
-    });
-    setLaunched((ids) => new Set(ids).add(id));
+    update((current) => showServer(current, id, beside));
+    setLaunched((ids) => ids.has(id) ? ids : new Set(ids).add(id));
+    setTabRequest(tab ? { id, tab } : null);
     setBrowsing(false);
   };
 
-  const close = async () => {
-    if (selected && !await confirm({ title: 'Close ' + selected.name + '?', message: 'Remove this server from the layout and disconnect its shells. Remote tmux sessions keep running.', confirmLabel: 'Close server' })) return;
-    const remaining = servers.filter((s) => s.id !== active);
-    const next = remaining.find((s) => launched.has(s.id))?.id ?? null;
-    update((current) => ({ active: next, servers: current.servers.filter((s) => s.id !== active) }));
-    setLaunched((ids) => { const changed = new Set(ids); changed.delete(active); return changed; });
-    report(active, undefined);
-    setBrowsing(!next);
+  const reorder = useWorkspaceReorder((id, index) => update((current) => {
+    const next = moveItem(current.servers, id, index);
+    return next === current.servers ? current : { ...current, servers: next };
+  }), true);
+
+  const close = async (id) => {
+    const vm = byId.get(id);
+    if (vm && !await confirm({ title: 'Close ' + vm.name + '?', message: 'Remove this server from the layout and disconnect its shells. Remote tmux sessions keep running.', confirmLabel: 'Close server' })) return;
+    update((current) => removeServer(current, id, launched));
+    setLaunched((ids) => { const changed = new Set(ids); changed.delete(id); return changed; });
+    setStates((all) => { const next = { ...all }; delete next[id]; return next; });
+    setBrowsing(!servers.some((s) => s.id !== id && launched.has(s.id)));
   };
+
+  const onShortcut = useEffectEvent((event) => {
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || dialog || document.querySelector('[role="dialog"]')) return;
+    const field = event.target;
+    if (field.isContentEditable || (field.matches?.('input, textarea, select') && !field.matches('.xterm-helper-textarea'))) return;
+    const key = event.key.toLowerCase();
+    const ids = servers.filter((s) => byId.has(s.id)).map((s) => s.id);
+    const server = servers.find((s) => s.id === active);
+    if (!event.shiftKey && key === 'k') setDialog({ switcher: true });
+    else if (event.shiftKey && ids.length && ['arrowup', 'arrowdown'].includes(key)) {
+      const next = cycle(ids, active, key === 'arrowup' ? -1 : 1);
+      open(next);
+      // A server awaiting sign-in or a missing tmux session has no active
+      // terminal to receive focus. Give keyboard users a safe starting point.
+      requestAnimationFrame(() => {
+        const pane = document.querySelector('[data-workspace-pane="' + next + '"]');
+        if (pane && !pane.contains(document.activeElement) && !document.querySelector('[role="dialog"]')) {
+          pane.querySelector('[data-pane-heading]')?.focus();
+        }
+      });
+    } else if (event.shiftKey && !browsing && server && byId.has(active) && ['arrowleft', 'arrowright'].includes(key)) {
+      setTabRequest({ id: active, step: key === 'arrowleft' ? -1 : 1 });
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  useEffect(() => {
+    // Capture before xterm can forward a shortcut to the remote shell.
+    window.addEventListener('keydown', onShortcut, true);
+    return () => window.removeEventListener('keydown', onShortcut, true);
+  }, []);
 
   const leave = async () => {
     if (launched.size && !failure && !await confirm({ title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' })) return;
@@ -90,6 +142,19 @@ export default function Workspace({ project, onSaved, directory }) {
           <span aria-hidden="true" className="text-base">←</span> Workspaces
         </button>
         <h1 className="mr-auto max-w-[50vw] truncate border-l border-gray-700 pl-4 text-sm font-medium" title={project.name}>{project.name}</h1>
+        <button type="button" className={control + ' border border-gray-700'} onClick={() => setDialog({ switcher: true })} aria-label="Quick switch" aria-keyshortcuts="Control+k">
+          <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
+          Quick switch <kbd className="hidden text-[11px] text-gray-400 sm:inline">Ctrl K</kbd>
+        </button>
+        {wide && !browsing && active && (
+          <button type="button" className={control} disabled={!split && !byId.has(active)} onClick={() => split
+            ? update((current) => ({ active: current.active, servers: current.servers }))
+            : setDialog({ switcher: true, beside: active })}>
+            <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="16" height="14" /><path d="M10 3v14" /></svg>
+            {split ? 'Single view' : 'Split view'}
+          </button>
+        )}
+        <button type="button" className={control} aria-label="Workspace shortcuts" title="Keyboard shortcuts" onClick={() => setDialog({ help: true })}>?</button>
         <span role="status" className="text-xs text-gray-400">{failure ? 'Not saved' : saving ? 'Saving…' : '✓ Autosaved'}</span>
         <button type="button" disabled={saving || !!failure || !servers.length} onClick={preset} className={control + ' border border-gray-700'}>{project.preset ? 'Update preset' : 'Save preset'}</button>
       </header>
@@ -118,13 +183,17 @@ export default function Workspace({ project, onSaved, directory }) {
               const status = vm ? states[server.id]?.status || (vm.status === 'stopped' ? 'Stopped' : 'On demand') : 'Unavailable';
               const current = !browsing && server.id === active;
               return (
-                <button type="button" key={server.id} onClick={() => open(server.id)} aria-pressed={current} title={name + ' · ' + status} aria-label={name + ', ' + status}
-                  className={'flex shrink-0 items-center gap-3 border-orange-600 px-3 py-3 text-left max-md:border-b-2 md:border-l-2 ' + (current ? 'bg-orange-500/10 text-white' : 'border-transparent text-gray-300 hover:bg-gray-800')}>
+                <button type="button" key={server.id} {...reorder(server.id, index)}
+                  style={vm && server.color ? { borderColor: server.color } : undefined}
+                  aria-description={vm && states[server.id]?.unread ? 'New output' : undefined}
+                  onClick={() => open(server.id)} aria-pressed={current} title={name + ' · ' + status} aria-label={name + ', ' + status}
+                  className={'flex shrink-0 items-center gap-3 border-orange-600 px-3 py-3 data-[over]:bg-orange-500/25 text-left max-md:border-b-2 md:border-l-2 ' + (collapsed ? 'md:gap-1 md:px-1 md:justify-center ' : '') + (current ? 'bg-orange-500/10 text-white' : !browsing && panes.includes(server.id) ? 'border-gray-600 bg-gray-800' : 'border-transparent text-gray-300 hover:bg-gray-800')}>
                   <StatusDot value={vm && states[server.id]?.status} />
                   <span className={'min-w-0 flex-1 ' + (collapsed ? 'md:sr-only' : '')}>
                     <span className="block max-w-36 truncate font-mono text-xs font-medium">{name}</span>
-                    <span className="mt-1 block truncate text-xs text-gray-400 max-md:hidden">{isConnected(status) ? server.tabs[server.selected].name || 'Shell' : status}</span>
+                    <span className="mt-1 block truncate text-xs text-gray-400 max-md:hidden">{vm && server.label && <span className="text-gray-300">{server.label} · </span>}{isConnected(status) ? server.tabs[server.selected].name || 'Shell' : status}</span>
                   </span>
+                  {vm && states[server.id]?.unread > 0 && <span aria-hidden="true" title="New output" className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />}
                   <span className={'font-mono text-[11px] text-gray-400 max-md:hidden ' + (collapsed ? '' : 'border border-gray-700 px-1.5')}>{collapsed ? index + 1 : server.tabs.length}</span>
                 </button>
               );
@@ -135,35 +204,57 @@ export default function Workspace({ project, onSaved, directory }) {
           </button>
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {browsing ? (
+          {browsing && (
             <div className="flex-1 overflow-y-auto p-4 md:p-6">
               <ServerDirectory {...directory} servers={servers} open={open} />
             </div>
-          ) : (
-            <div className="flex min-h-11 shrink-0 items-center gap-3 border-b border-gray-800 bg-gray-900 px-3">
-              <div className="min-w-0 flex-1 truncate font-mono text-sm">
-                {selected?.name || 'Unavailable server'}
-                {selected && states[active]?.target && <span className="ml-3 text-xs text-orange-400">{states[active].target}</span>}
-                {selected && <span className="ml-3 text-xs text-gray-400 max-sm:hidden">{displayNode(selected.nodeRef)} / {selected.vmid}</span>}
-              </div>
-              <button type="button" className={control} onClick={close}>{selected ? 'Close server' : 'Remove server'} ×</button>
-            </div>
           )}
-          {!browsing && (!selected || selected.status === 'stopped') && (
-            <div className="m-auto p-5 text-center text-sm text-gray-400">
-              <p>{selected ? 'This server is stopped.' : 'Server unavailable. Check your access and SSH configuration.'}</p>
-              <button type="button" className={control + ' mt-3 border border-gray-700'} onClick={directory.refresh} disabled={directory.refreshing}>{directory.refreshing ? 'Refreshing…' : 'Refresh servers'}</button>
-            </div>
-          )}
-          <div className={browsing || !selected || selected.status === 'stopped' ? 'hidden' : 'min-h-0 flex-1'}>
+          <div className={browsing ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 gap-px bg-gray-700'}>
             {servers.map((server) => {
-              const vm = byId.get(server.id);
-              if (!vm || !launched.has(server.id) || vm.status === 'stopped') return null;
-              return <LiveServer key={server.id + ':' + vm.nodeRef} vm={vm} server={server} workspaceId={project.id} update={update} report={report} visible={!browsing && active === server.id} />;
+              const { id, label, color } = server;
+              const vm = byId.get(id);
+              const visible = !browsing && panes.includes(id);
+              const focused = active === id;
+              const focus = () => { if (visible && !focused) open(id); };
+              if (!visible && !launched.has(id)) return null;
+              return (
+                <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: panes.indexOf(id) }}
+                  onPointerDownCapture={focus} onFocusCapture={focus}
+                  className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-gray-950' : 'hidden'}>
+                  <div className={'flex min-h-11 shrink-0 items-center gap-2 border-b px-3 ' + (focused ? 'border-orange-500 bg-gray-900' : 'border-gray-700 bg-gray-900/80')}>
+                    {vm && color && <span className="h-4 w-1 shrink-0" style={{ backgroundColor: color }} />}
+                    <button type="button" data-pane-heading className="min-w-0 flex-1 truncate text-left font-mono text-sm" onClick={focus} title={vm?.name}>
+                      {vm?.name || 'Unavailable server'}
+                      {vm && label && <span className="ml-2 border border-gray-600 px-1.5 py-0.5 text-[11px] text-gray-200">{label}</span>}
+                      {vm && states[id]?.target && <span className="ml-3 text-xs text-orange-400">{states[id].target}</span>}
+                      {vm && <span className="ml-3 text-xs text-gray-400 max-sm:hidden">{displayNode(vm.nodeRef)} / {vm.vmid}</span>}
+                    </button>
+                    {vm && <button type="button" className={control} onClick={() => setDialog({ edit: id })} aria-label={'Edit ' + vm.name + ' appearance'} title="Server color and environment">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-4 w-4"><path d="M4 20l5-1 12-12-4-4L5 15zM14 6l4 4" /></svg>
+                    </button>}
+                    <button type="button" className={control} onClick={() => close(id)}>{vm ? 'Close server' : 'Remove server'} ×</button>
+                  </div>
+                  {!vm || vm.status === 'stopped' ? (
+                    <div className="m-auto p-5 text-center text-sm text-gray-400">
+                      <p>{vm ? 'This server is stopped.' : 'Server unavailable. Check your access and SSH configuration.'}</p>
+                      <button type="button" className={control + ' mt-3 border border-gray-700'} onClick={directory.refresh} disabled={directory.refreshing}>{directory.refreshing ? 'Refreshing…' : 'Refresh servers'}</button>
+                    </div>
+                  ) : (
+                    <div className="min-h-0 flex-1">
+                      <LiveServer key={vm.nodeRef} vm={vm} server={server} workspaceId={project.id} update={update} report={report}
+                        visible={visible} focused={focused} tabRequest={tabRequest?.id === id ? tabRequest : null} />
+                    </div>
+                  )}
+                </section>
+              );
             })}
           </div>
         </main>
       </div>
+      {dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onClose={() => setDialog(null)} />}
+      {dialog?.help && <WorkspaceHelp onClose={() => setDialog(null)} />}
+      {edit && byId.has(edit.id) && <EditServer server={edit} name={byId.get(edit.id).name} onClose={() => setDialog(null)}
+        onSave={(details) => update((current) => ({ ...current, servers: current.servers.map((s) => s.id === edit.id ? { ...s, ...details } : s) }))} />}
     </div>
   );
 }

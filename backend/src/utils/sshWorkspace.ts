@@ -19,8 +19,15 @@ export function workspaceId(value: unknown) {
 function terminalTabs(value: unknown) {
   if (!Array.isArray(value) || !value.length || value.length > 8) throw httpError(400, 'Use 1 to 8 terminals per server');
   const names = new Set<string>();
+  const numbers = new Set<number>();
   return value.map((tab) => {
-    if (tab?.kind === 'shell') return { kind: 'shell' };
+    if (tab?.kind === 'shell') {
+      if (tab.number === undefined) return { kind: 'shell' }; // legacy layout or login shell
+      const number = workspaceId(tab.number);
+      if (number < 2 || numbers.has(number)) throw httpError(400, 'Invalid or duplicate shell number');
+      numbers.add(number);
+      return { kind: 'shell', number };
+    }
     if (tab?.kind !== 'tmux' || !validText(tab.name, 100) || names.has(tab.name)) throw httpError(400, 'Invalid or duplicate tmux session');
     names.add(tab.name);
     return { kind: 'tmux', name: tab.name };
@@ -35,15 +42,24 @@ export function workspaceLayout(value: any) {
     if (ids.has(id)) throw httpError(400, 'A server can only appear once');
     ids.add(id);
     const tabs = terminalTabs(server.tabs);
-    if (tabs.length === 8 && !tabs.some((tab) => tab.kind === 'shell')) throw httpError(400, 'Reserve one terminal for the login shell');
+    if (tabs.length === 8 && !tabs.some((tab) => tab.kind === 'shell' && !tab.number)) throw httpError(400, 'Reserve one terminal for the login shell');
     const selected = server.selected;
     if (!Number.isInteger(selected) || selected < 0 || selected >= tabs.length) throw httpError(400, 'Invalid selected tab');
     const identity = server.identity ?? null;
     if (identity !== null && (typeof identity !== 'string' || !/^[a-f0-9]{64}$/.test(identity))) throw httpError(400, 'Invalid SSH identity');
     if (!identity && tabs.some((tab) => tab.kind === 'tmux')) throw httpError(400, 'A tmux session needs a verified sign-in');
-    return { id, selected, tabs, identity };
+    const { color, label } = server;
+    if (color !== undefined && (typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color))) throw httpError(400, 'Invalid server color');
+    if (label !== undefined && (!validText(label, 24) || !label.trim())) throw httpError(400, 'Invalid environment label');
+    return { id, selected, tabs, identity, ...(color && { color }), ...(label && { label: label.trim() }) };
   });
   const active = value.active;
   if (active !== null && !ids.has(active)) throw httpError(400, 'Unknown active server');
-  return { active, servers };
+  const split = value.split;
+  if (split === undefined) return { active, servers };
+  if (!Array.isArray(split) || split.length !== 2 || split[0] === split[1]
+      || !split.includes(active) || !split.every((id) => ids.has(id))) {
+    throw httpError(400, 'Split view requires two different servers and a focused pane');
+  }
+  return { active, servers, split };
 }

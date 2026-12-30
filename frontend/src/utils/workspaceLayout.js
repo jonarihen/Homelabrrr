@@ -1,0 +1,31 @@
+// Pane order is independent of sidebar order. Switching to a third server
+// replaces only the focused pane, keeping both live connections mounted.
+export function showServer(layout, id, split = false) {
+  if (layout.active === id) return layout;
+  const entry = { id, selected: 0, tabs: [{ kind: 'shell' }], identity: null };
+  const servers = layout.servers.some((s) => s.id === id) ? layout.servers : [...layout.servers, entry];
+  let panes = layout.split;
+  if (split && layout.active) panes = [layout.active, id];
+  else if (panes && !panes.includes(id)) panes = panes.map((pane) => pane === layout.active ? id : pane);
+  return { active: id, servers, ...(panes && { split: panes }) };
+}
+
+export function removeServer(layout, id, launched) {
+  const servers = layout.servers.filter((s) => s.id !== id);
+  const active = layout.split?.find((pane) => pane !== id && launched.has(pane)) ?? servers.find((s) => launched.has(s.id))?.id ?? null;
+  return { active, servers };
+}
+
+export function moveItem(items, id, index) {
+  const at = items.findIndex((item) => item.id === id);
+  if (at < 0 || index < 0 || index >= items.length || index === at) return items;
+  const result = items.slice();
+  result.splice(index, 0, ...result.splice(at, 1));
+  return result;
+}
+
+export function cycle(items, current, step) {
+  const index = items.indexOf(current);
+  if (index < 0) return step > 0 ? items[0] : items.at(-1);
+  return items[(index + step + items.length) % items.length];
+}

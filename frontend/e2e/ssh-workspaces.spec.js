@@ -45,6 +45,11 @@ async function setup(page, options = {}) {
     if (path === '/api/preferences/console') return json({ workspaceTmux: !!options.autoTmux });
     if (path === '/api/ssh/keys') return json([{ id: 5, name: 'Laptop', encrypted: !!options.locked }]);
     if (path.startsWith('/api/ssh/config/')) return json({ host: '192.0.2.' + path.split('/').pop(), port: 22, username: 'ops', hostFingerprint: 'SHA256:demo', complete: true, keyId: 5 });
+    if (path === '/api/sftp/connect') {
+      seen.files = req.postDataJSON();
+      return json({ token: 'files' });
+    }
+    if (path === '/api/sftp/ls') return json({ entries: [], path: '/' });
     if (path === '/api/ssh/connect') {
       seen.connects.push(req.postDataJSON());
       return json({ token: 'token-' + seen.connects.length, identity: options.identity || identity });
@@ -59,6 +64,7 @@ async function setup(page, options = {}) {
       const msg = JSON.parse(raw);
       seen.messages.push(msg);
       if (msg.type === 'tmux') {
+        if (options.exitDuringRestore && msg.action === 'list') send({ type: 'closed', ch: 'main' });
         const created = msg.action === 'create' ? '$20' : undefined;
         if (created) sessions.push({ id: created, name: msg.name });
         send({ type: 'tmux', id: msg.id, installed: true, sessions, created });
@@ -66,6 +72,7 @@ async function setup(page, options = {}) {
       if (msg.type === 'close') send({ type: 'closed', ch: msg.ch });
       if (msg.type === 'open') send({ type: 'opened', ch: msg.ch });
     });
+    if (options.failConnection) return send({ type: 'error', error: 'Connection failed' });
     send({ type: 'status', status: 'connected' });
     send({ type: 'opened', ch: 'main' });
   });
@@ -191,4 +198,218 @@ test('reconnect uses current session IDs, and closing a server does not kill its
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Storefront')).toHaveCount(0);
   expect(seen.projects).toHaveLength(0);
+});
+
+test('split view keeps both connections, persists the focused pane and shows just that pane on a phone', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2, 'logs'), entry(3)] });
+  const api = page.getByRole('region', { name: 'api-01' });
+  const db = page.getByRole('region', { name: 'db-01' });
+  await expect(tab(api, 'deploy')).toHaveAttribute('aria-selected', 'true');
+  await button(page, 'Split view').click();
+  await page.getByRole('option', { name: /db-01/ }).click();
+  await expect(tab(db, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(api, 'deploy')).toBeVisible();
+  expect(seen.connects).toHaveLength(2);
+  await expect(db.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /deploy/ }).click();
+  await expect(api.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await expect(button(page, 'api-01, Connected')).toHaveAttribute('aria-pressed', 'true');
+  await tab(api, 'Shell').click();
+  await expect.poll(() => seen.projects[0].layout.active).toBe(1);
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([1, 2]);
+  await expect(api.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await button(page, 'Save preset').click();
+  await expect.poll(() => seen.projects[0].preset?.split).toEqual([1, 2]);
+  await button(page, 'web-01, On demand').click();
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([3, 2]);
+  await expect(tab(db, 'logs')).toBeVisible();
+  await button(page, 'api-01, Connected').click();
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([1, 2]);
+  expect(seen.connects).toHaveLength(3);
+  await saved(page);
+  await page.reload();
+  await expect(tab(api, 'Shell')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(db, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await page.setViewportSize({ width: 375, height: 760 });
+  await expect(db).toBeHidden();
+  await expect(tab(api, 'Shell')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.setViewportSize({ width: 1320, height: 800 });
+  await expect(tab(db, 'logs')).toBeVisible();
+  await button(page, 'Single view').click();
+  await expect(db).toBeHidden();
+  await expect.poll(() => seen.projects[0].layout.split).toBeUndefined();
+  expect(seen.connects).toHaveLength(5);
+  await saved(page);
+  await button(page, 'Close workspace').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
+  await page.setViewportSize({ width: 375, height: 760 });
+  await button(page, 'From preset').click();
+  await expect(tab(api, 'Shell')).toBeVisible();
+  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await api.getByRole('button', { name: /Close server/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close server' }).click();
+  await expect.poll(() => seen.projects[0].layout.active).toBeNull();
+  await expect(page.getByRole('heading', { name: /My servers/ })).toBeVisible();
+  expect(seen.connects).toHaveLength(6);
+});
+
+test('server and tab dragging stays in its own group and preserves the login shell', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2, 'logs')] });
+  const api = page.getByRole('region', { name: 'api-01' });
+  const db = page.getByRole('region', { name: 'db-01' });
+  const order = () => seen.projects[0].layout.servers.map((s) => s.id);
+  const apiTabs = () => seen.projects[0].layout.servers.find((s) => s.id === 1).tabs;
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'api-01, Connected').dragTo(button(page, 'db-01, On demand'));
+  await expect.poll(order).toEqual([2, 1]);
+  await button(page, 'api-01, Connected').press('Alt+Shift+ArrowUp');
+  await expect.poll(order).toEqual([1, 2]);
+  await button(page, 'Split view').click();
+  await page.getByRole('option', { name: /db-01/ }).click();
+  await expect(tab(db, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await tab(api, 'deploy').dragTo(tab(db, 'Shell'));
+  await expect(tab(db, 'deploy')).toHaveCount(0);
+  await expect(tab(api, 'logs')).toHaveCount(0);
+  await button(api, 'New shell on this connection').click();
+  await tab(api, 'Shell 2').dragTo(tab(api, 'Shell'));
+  await expect.poll(() => apiTabs()[0]?.number).toBe(2);
+  await tab(api, 'deploy').press('Alt+Shift+ArrowLeft');
+  await expect.poll(() => apiTabs()[1]?.name).toBe('deploy');
+  await saved(page);
+  await page.reload();
+  await expect(api.getByRole('tab')).toHaveText(['Shell 2', 'deploy', 'Shell']);
+  await expect(tab(api, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await expect(db.getByRole('tab')).toHaveText(['Shell', 'logs']);
+});
+
+test('quick switch finds labels and tabs and shortcuts never reach the shell', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2, 'logs'), entry(99, 'hidden')] });
+  await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
+  await button(page, 'Edit api-01 appearance').click();
+  await page.getByLabel('Environment label').fill('Production');
+  await button(page, 'Use #f87171').click();
+  await button(page, 'Apply').click();
+  await button(page, 'New shell on this connection').click();
+  await expect.poll(() => seen.projects[0].layout.servers[0].tabs.length).toBe(3);
+  expect(seen.projects[0].layout.servers[0]).toMatchObject({ label: 'Production', color: '#f87171' });
+  await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('combobox', { name: 'Find a server or terminal' });
+  await expect(search).toBeFocused();
+  await expect(page.getByRole('option', { name: /hidden|Unavailable/ })).toHaveCount(0);
+  await search.fill('logs');
+  await search.press('Enter');
+  await expect(tab(page, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+Shift+ArrowLeft');
+  await expect(tab(page, 'Shell')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+Shift+ArrowUp');
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+k');
+  await search.fill('Production');
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(tab(page, 'Shell')).toHaveAttribute('aria-selected', 'true');
+  expect(seen.messages.filter((msg) => msg.type === 'data')).toEqual([]);
+  await saved(page);
+  await page.reload();
+  await expect(page.getByText('Production', { exact: true })).toBeVisible();
+});
+
+test('background output marks the specific tab and server without saving activity', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2)] });
+  await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
+  await button(page, 'db-01, On demand').click();
+  await expect(button(page, 'db-01, Connected')).toBeVisible();
+  await saved(page);
+  const count = seen.saves.length;
+  for (let i = 0; i < 10; i++) seen.sockets[0].send({ type: 'data', ch: 'main', data: 'aGVsbG8=' });
+  const api = button(page, 'api-01, Connected');
+  await expect(api).toHaveAccessibleDescription('New output');
+  expect(seen.saves).toHaveLength(count);
+  await api.click();
+  await expect(tab(page, 'Shell')).toHaveAccessibleDescription('New output');
+  await tab(page, 'Shell').click();
+  await expect(api).not.toHaveAttribute('aria-description');
+  await expect(tab(page, 'Shell')).not.toHaveAttribute('aria-description');
+});
+
+test('closing a tab from Files or after disconnection updates the saved layout', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'logs')] });
+  await expect(tab(page, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await button(page, 'New shell on this connection').click();
+  await tab(page, 'logs').click();
+  await button(page, 'Files').click();
+  await expect(button(page, 'Files')).toHaveAttribute('aria-pressed', 'true');
+  expect(seen.files.workspaceServer).toBe(1);
+  await button(page, 'Close Shell 2').click();
+  await expect.poll(() => seen.projects[0].layout.servers[0].tabs.length).toBe(2);
+  expect(seen.projects[0].layout.servers[0].selected).toBe(1);
+  await button(page, 'Files').click();
+  seen.sockets[0].socket.close();
+  await expect(button(page, 'Reconnect')).toBeVisible();
+  await button(page, 'Detach from logs').click();
+  await expect.poll(() => seen.projects[0].layout.servers[0].tabs).toEqual([{ kind: 'shell' }]);
+  await saved(page);
+  await page.reload();
+  await expect(tab(page, 'Shell')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'logs')).toHaveCount(0);
+});
+
+test('keyboard focus cannot stay on the old shell while another pane has a missing session', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1), entry(2, 'missing')] });
+  const api = page.getByRole('region', { name: 'api-01' });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'Split view').click();
+  await page.getByRole('option', { name: /db-01/ }).click();
+  await expect(page.getByText(/was not found on this server/)).toBeVisible();
+  await button(page, 'api-01, Connected').click();
+  await expect(api.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await page.keyboard.press('Control+Shift+ArrowDown');
+  await expect(button(page, 'db-01, Connected')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.type('sentinel');
+  expect(seen.messages.filter((msg) => msg.type === 'data')).toEqual([]);
+
+  await button(api, 'Search the output (Ctrl+Shift+F)').click();
+  const search = api.getByRole('textbox', { name: 'Search the output' });
+  await expect(search).toBeFocused();
+  await button(page, 'db-01, Connected').click();
+  await search.click();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(search).toBeFocused();
+});
+
+test('quick switch and keyboard navigation select the right session after the login shell exits', async ({ page }) => {
+  const server = entry(1, 'deploy');
+  server.tabs.push({ kind: 'tmux', name: 'logs' });
+  const seen = await setup(page, { servers: [server], exitDuringRestore: true });
+  await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => seen.projects[0].layout.servers[0].tabs.length).toBe(2);
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('option', { name: /Shell/ })).toHaveCount(0);
+  await page.getByRole('option', { name: /logs/ }).click();
+  await expect(tab(page, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a failed reconnect allows edits to the last verified layout', async ({ page }) => {
+  const options = { servers: [entry(1, 'logs')] };
+  const seen = await setup(page, options);
+  await expect(tab(page, 'logs')).toHaveAttribute('aria-selected', 'true');
+  options.failConnection = true;
+  seen.sockets[0].socket.close();
+  await button(page, 'Reconnect').click();
+  await expect(page.getByText('Connection failed', { exact: true })).toBeVisible();
+  await button(page, 'Detach from logs').click();
+  await expect.poll(() => seen.projects[0].layout.servers[0].tabs).toEqual([{ kind: 'shell' }]);
+});
+
+test('a failed connection with a different login keeps the original saved tmux tabs', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'logs')], identity: 'a'.repeat(64), failConnection: true });
+  await expect(button(page, 'Reconnect')).toBeVisible();
+  await saved(page);
+  expect(seen.saves).toHaveLength(0);
+  expect(seen.projects[0].layout.servers).toEqual([entry(1, 'logs')]);
 });
