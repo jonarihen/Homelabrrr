@@ -91,3 +91,7 @@ test('a restart soon after a start is noticed, old numbers from the host are not
   assert.deepEqual(watch([[0, 10], [60, 45], [120, 128], [180, 128], [240, 128], [300, 310]]), [null, null, null, null, null, null]);
   assert.deepEqual(watch([[0, 5000], [60, 5000], [180, 5001], [240, 5240]]), [null, null, null, null]);
 });
+
+test('an alarm with a very low limit can end as well', () => {
+  for (const threshold of [1, 2, 3]) assert.deepEqual(run({ threshold, minutes: null }, [[0, 5], [5, 0.2]]).events, ['0:fired', '5:cleared'], `${threshold}%`);
+});

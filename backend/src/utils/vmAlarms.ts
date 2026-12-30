@@ -45,7 +45,8 @@ export function stepLevel(alarm: Pick<AlarmSettings, 'threshold' | 'minutes'>, s
   if (state.firing) {
     // It came back during the quiet time and is still there: now it is news.
     if (!state.told && mayTell && percent >= limit) return { state: { ...state, percent, told: true, lastSent: now }, event: 'fired' };
-    if (percent > limit - CLEAR_BELOW) return { state: { ...state, percent }, event: null };
+    // For very low limits half of it, or it would have to fall below zero.
+    if (percent > Math.max(limit - CLEAR_BELOW, limit / 2)) return { state: { ...state, percent }, event: null };
     // Only say it is over to somebody who heard that it began.
     return { state: { percent, lastSent: state.lastSent }, event: state.told ? 'cleared' : null };
   }
