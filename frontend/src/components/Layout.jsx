@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
+import { MinimizedWorkspace } from '../contexts/MinimizedWorkspace.js';
 import useSupportStatus from '../hooks/useSupportStatus.js';
 import { makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
 import ChangelogPanel from './ChangelogPanel.jsx';
@@ -8,6 +9,7 @@ import { activateModal } from '../utils/modalFocus.js';
 
 const navItem = 'group flex items-center gap-2.5 pr-3 border-l-2 font-mono text-[11px] uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
 const ICONS = {
+  terminal: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5',
   home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   chip: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z',
   plus: 'M12 4.5v15m7.5-7.5h-15',
@@ -35,6 +37,7 @@ function storeOpenSection(id) {
 
 export default function Layout({ children }) {
   const { user, logout } = useAuth();
+  const workspace = useContext(MinimizedWorkspace);
   // Hidden until the owner has at least one support method switched on.
   const { visible: supportVisible } = useSupportStatus();
   const navigate = useNavigate();
@@ -86,7 +89,7 @@ export default function Layout({ children }) {
     { to: '/dashboard', label: 'My VMs', icon: ICONS.chip },
     (user?.isAdmin || user?.canProvision || user?.canCreateVms) && { to: '/provision', label: 'New VM', icon: ICONS.plus },
     { to: '/websites', label: 'Websites', icon: ICONS.globe },
-    { to: '/ssh', label: 'SSH Workspaces', icon: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5' },
+    { to: '/ssh', label: 'SSH Workspaces', icon: ICONS.terminal, workspace },
     { to: '/ssh-keys', label: 'SSH Keys', icon: ICONS.key },
     { to: '/energy', label: 'Energy & Budget', icon: ICONS.bolt },
     supportVisible && { to: '/support', label: 'Support the Lab', icon: ICONS.heart },
@@ -116,6 +119,7 @@ export default function Layout({ children }) {
           <Icon d="M4 6h16M4 12h16M4 18h16" />
         </button>
         <span className="aaris-display text-gray-100 text-sm leading-none">Homelabrrr</span>
+        {workspace && <RestoreWorkspace workspace={workspace} compact />}
       </header>
 
       {/* Backdrop above the console layer (z-40) so console windows cannot
@@ -151,7 +155,9 @@ export default function Layout({ children }) {
         </div>
 
         <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 py-3 space-y-0.5 overflow-y-auto">
-          {mainLinks.map((link) => <NavItem key={link.to} link={link} />)}
+          {mainLinks.map((link) => link.workspace
+            ? <RestoreWorkspace key={link.to} workspace={link.workspace} />
+            : <NavItem key={link.to} link={link} />)}
 
           {/* Admin sections are derived from utils/navSections.js: a section is
               rendered exactly when it still holds a link this user may follow,
@@ -203,6 +209,26 @@ export default function Layout({ children }) {
         {children}
       </main>
     </div>
+  );
+}
+
+function RestoreWorkspace({ workspace, compact }) {
+  const { name, restore, notice } = workspace;
+  const label = 'Restore workspace ' + name;
+  return (
+    <button type="button" onClick={restore}
+      aria-label={label} aria-description={notice || undefined} title={notice ? label + ' · ' + notice : label}
+      className={'flex min-w-0 items-center gap-2 border-orange-500/50 bg-orange-500/10 text-left text-orange-300 hover:bg-orange-500/20 hover:text-white ' +
+        (compact ? 'ml-auto h-9 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
+      <Icon d={ICONS.terminal} />
+      <span className="min-w-0 flex-1">
+        {!compact && <span className="block font-mono text-[11px] uppercase tracking-[0.08em]">Restore SSH</span>}
+        <span className="block truncate text-xs font-medium text-gray-100">{name}</span>
+        {!compact && notice && notice !== 'New output' && <span className="block text-xs text-red-300">{notice}</span>}
+      </span>
+      {notice && <span aria-hidden="true" className={'h-2 w-2 shrink-0 rounded-full ' + (notice === 'New output' ? 'bg-sky-400' : 'bg-red-400')} />}
+      <Icon d="M5 19 19 5M7 5h12v12" />
+    </button>
   );
 }
 

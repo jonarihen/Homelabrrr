@@ -56,6 +56,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const termRef = useRef(null);
   const fitRef = useRef(null);
   const searchRef = useRef(null);
+  const cancelDrag = useRef(null);
   const [ready, setReady] = useState(false);
   const [hovered, setHovered] = useState('');
   const [chip, setChip] = useState(null); // { text, copy? }
@@ -71,7 +72,9 @@ export default function TerminalView({ ref, connection, channel, session, settin
     if (ms) chipTimer.current = setTimeout(() => setChip(null), ms);
   };
   const copyText = async (text, message = 'Copied') => {
-    if (!text) return;
+    // Hidden shells keep processing output, including OSC 52. They must
+    // leave the clipboard alone while the user works elsewhere.
+    if (!text || !live.current.active) return;
     try {
       await navigator.clipboard.writeText(text);
       showChip({ text: message });
@@ -121,7 +124,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   live.current = { connection, channel, session, settings, ended, onReconnect, onTitle, copyText, active, onActivity };
 
   useImperativeHandle(ref, () => ({
-    focus: () => termRef.current?.focus(),
+    focus: () => { if (live.current.active) termRef.current?.focus(); },
     copyPart: (what) => copyPartRef.current(what),
     find: (query, backwards) => {
       const options = { decorations: { matchBackground: '#5c400a', matchOverviewRuler: '#ffb224', activeMatchBackground: '#ff5a1f', activeMatchColorOverviewRuler: '#ff5a1f' } };
@@ -303,6 +306,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
       });
 
       term.attachCustomKeyEventHandler((event) => {
+        if (!live.current.active) return false;
         const action = clipboardShortcut(event, { enabled: live.current.settings.shortcutCopyPaste, mac: IS_MAC, hasSelection: term.hasSelection() });
         if (action === 'copy') {
           event.preventDefault();
@@ -314,6 +318,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
       });
       // Listens on the page: a selection dragged past the edge ends outside.
       let selecting = false;
+      cancelDrag.current = () => { endDrag(); selecting = false; pressed = null; };
       on(box, 'mousedown', (event) => { selecting = event.button === 0; });
       on(document, 'mouseup', () => {
         if (selecting && live.current.settings.copyOnSelect && term.hasSelection()) live.current.copyText(term.getSelection());
@@ -323,7 +328,11 @@ export default function TerminalView({ ref, connection, channel, session, settin
         if (live.current.settings.rightClick !== 'paste' || (mouseReported() && !event.shiftKey)) return;
         event.preventDefault();
         if (term.hasSelection()) { live.current.copyText(term.getSelection()); term.clearSelection(); return; }
-        try { term.paste(await navigator.clipboard.readText()); }
+        try {
+          const connection = live.current.connection;
+          const text = await navigator.clipboard.readText();
+          if (!disposed && live.current.active && live.current.connection === connection) term.paste(text);
+        }
         catch { showChip({ text: 'The browser blocked pasting. Use Ctrl+V, or allow clipboard access for this site.' }, 4000); }
       });
       term.parser.registerOscHandler(52, (payload) => {
@@ -370,6 +379,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
 
     return () => {
       disposed = true;
+      cancelDrag.current = null;
       clearTimeout(chipTimer.current);
       for (const undo of cleanups.reverse()) undo();
       termRef.current = null;
@@ -408,6 +418,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   }, [ready, settings]);
 
   useLayoutEffect(() => {
+    if (!active) cancelDrag.current?.();
     // In split view the old terminal can remain visible. Release its keyboard
     // input immediately, even when the new pane has no ready terminal.
     if ((!focused || !active) && boxRef.current?.contains(document.activeElement)) {
@@ -421,7 +432,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
     // After the layout with this terminal visible has settled.
     const frame = requestAnimationFrame(() => {
       if (boxRef.current?.clientWidth) fitRef.current?.fit();
-      if (!focused || document.querySelector('[role="dialog"]')) return;
+      if (!live.current.active || !focused || document.querySelector('[role="dialog"]')) return;
       const pane = boxRef.current?.closest('[data-workspace-pane]');
       const field = document.activeElement;
       if (pane?.contains(field) && field.matches('input, select, [contenteditable=true], textarea:not(.xterm-helper-textarea)')) return;

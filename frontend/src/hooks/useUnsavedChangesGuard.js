@@ -5,9 +5,9 @@ import { useConfirm } from '../contexts/FeedbackContext.jsx';
 // Guards a dirty draft against being silently discarded: in-app navigation
 // (links, the browser Back button) asks for confirmation through the router,
 // and closing/reloading the tab triggers the browser's own prompt.
-export default function useUnsavedChangesGuard(dirty, message = 'Discard unsaved changes?') {
+export default function useUnsavedChangesGuard(dirty, message = 'Discard unsaved changes?', keepsDraft) {
   const blocker = useBlocker(({ currentLocation, nextLocation }) => (
-    dirty && currentLocation.pathname !== nextLocation.pathname
+    dirty && currentLocation.pathname !== nextLocation.pathname && !keepsDraft?.(nextLocation)
   ));
 
   const confirm = useConfirm();
@@ -23,6 +23,10 @@ export default function useUnsavedChangesGuard(dirty, message = 'Discard unsaved
     });
   }, [blocker, message, confirm]);
 
+  useUnloadGuard(dirty);
+}
+
+export function useUnloadGuard(dirty) {
   useEffect(() => {
     if (!dirty) return undefined;
     const handler = (e) => { e.preventDefault(); e.returnValue = ''; };

@@ -11,7 +11,7 @@ const tab = (page, name) => page.getByRole('tab', { name, exact: true });
 const saved = (page) => expect(page.getByText('✓ Autosaved')).toBeVisible();
 
 async function setup(page, options = {}) {
-  const seen = { saves: [], connects: [], sockets: [], messages: [], projects: [] };
+  const seen = { saves: [], connects: [], sockets: [], closed: 0, messages: [], projects: [] };
   if (options.servers) {
     seen.projects.push({ id: 8, name: 'Storefront', revision: 1, layout: { servers: options.servers, active: 1 } });
   }
@@ -20,6 +20,7 @@ async function setup(page, options = {}) {
     const path = new URL(req.url()).pathname;
     const json = (data) => route.fulfill({ json: data });
     if (path === '/api/auth/me') return json({ id: 7, username: 'operator', isAdmin: !!options.admin, permissions: {}, twoFactorEnabled: true });
+    if (path === '/api/admin/readiness') return json({ checks: [], summary: { ok: 0, warn: 0, missing: 0, total: 0 } });
     if (path === '/api/ssh/workspaces/servers') return json(options.directory ?? hosts);
     if (path === '/api/ssh/workspaces') {
       if (req.method() === 'GET') return json(seen.projects);
@@ -60,6 +61,7 @@ async function setup(page, options = {}) {
     const send = (msg) => socket.send(JSON.stringify(msg));
     const sessions = (options.sessions || ['logs', 'deploy']).map((name, i) => ({ id: '$' + (i + 7), name, windows: 1, activeAt: Date.now(), command: 'bash' }));
     seen.sockets.push({ socket, send });
+    socket.onClose(() => { seen.closed += 1; });
     socket.onMessage((raw) => {
       const msg = JSON.parse(raw);
       seen.messages.push(msg);
@@ -412,4 +414,140 @@ test('a failed connection with a different login keeps the original saved tmux t
   await saved(page);
   expect(seen.saves).toHaveLength(0);
   expect(seen.projects[0].layout.servers).toEqual([entry(1, 'logs')]);
+});
+
+test('minimizing keeps both panes live while browsing home and a VM without capturing shortcuts', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1), entry(2, 'logs')] });
+  const guest = { ...hosts[2], node: 'pve3', type: 'qemu', cpu: 0.1, maxcpu: 2, mem: 2 ** 30, maxmem: 2 ** 32, uptime: 1800 };
+  await page.route('**/api/vms', (route) => route.fulfill({ json: [guest] }));
+  await page.route('**/api/vms/3~pve3/103/status', (route) => route.fulfill({ json: guest }));
+  const api = page.getByRole('region', { name: 'api-01' });
+  const db = page.getByRole('region', { name: 'db-01' });
+  const restore = page.getByRole('button', { name: /Restore workspace Storefront/i });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'Split view').click();
+  await page.getByRole('option', { name: /db-01/ }).click();
+  await expect(tab(db, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([1, 2]);
+  await saved(page);
+  // The terminal keeps processing output, but only visible shells may write to the clipboard via OSC 52.
+  await page.evaluate(() => {
+    window.copied = [];
+    navigator.clipboard.writeText = async (value) => window.copied.push(value);
+  });
+  const print = (text) => {
+    const output = '\x1b]52;c;' + Buffer.from(text).toString('base64') + '\x07' + text + '\r\n';
+    seen.sockets[0].send({ type: 'data', ch: 'main', data: Buffer.from(output).toString('base64') });
+  };
+  print('before minimize');
+  await expect(api.locator('.xterm-rows')).toContainText('before minimize');
+
+  await button(page, 'Minimize workspace').click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(restore).toBeVisible();
+  await expect(api).toBeHidden();
+  await page.keyboard.press('Control+Shift+ArrowUp');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('sentinel');
+  await expect(page.getByRole('combobox', { name: 'Find a server or terminal', includeHidden: true })).toHaveCount(0);
+  print('while minimized');
+  await expect(restore).toHaveAccessibleDescription('New output');
+  await page.getByRole('button', { name: /web-01/ }).click();
+  await expect(page).toHaveURL(/\/vm\/3~pve3\/103$/);
+  await expect(page.getByRole('navigation', { name: 'VM sections' })).toBeVisible();
+  await expect(restore).toHaveAccessibleDescription('New output');
+  await restore.click();
+  await expect(page).toHaveURL(/\/ssh\/8$/);
+  await expect(api.locator('.xterm-rows')).toContainText('before minimize');
+  await expect(api.locator('.xterm-rows')).toContainText('while minimized');
+  expect(await page.evaluate(() => window.copied)).toEqual(['before minimize']);
+  await expect(tab(db, 'logs')).toHaveAttribute('aria-selected', 'true');
+  await expect(db.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  await expect(button(page, 'db-01, Connected')).toHaveAttribute('aria-pressed', 'true');
+  expect(seen.messages.filter((msg) => msg.type === 'data')).toEqual([]);
+  expect(seen.closed).toBe(0);
+  expect(seen.connects).toHaveLength(2);
+  expect(seen.sockets).toHaveLength(2);
+
+  await button(page, 'Minimize workspace').click();
+  await expect(page).toHaveURL(/\/vm\/3~pve3\/103$/);
+  await expect(restore).not.toHaveAttribute('aria-description');
+  await restore.click();
+  await button(page, 'Close workspace').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
+  await expect(page).toHaveURL(/\/ssh$/);
+  await expect.poll(() => seen.closed).toBe(2);
+  await expect(restore).toHaveCount(0);
+});
+
+test('restoring an admin workspace drops a VM unassigned while minimized', async ({ page }) => {
+  const options = { admin: true, servers: [entry(1)], directory: [hosts[0]] };
+  const seen = await setup(page, options);
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  options.directory = [];
+  await page.route('**/api/ssh/workspaces/servers', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.getByRole('button', { name: /Restore workspace Storefront/i }).click();
+  await expect(page.getByText('Could not verify your assigned servers.')).toBeVisible();
+  await expect(button(page, 'api-01, Connected')).toBeHidden();
+  await expect(page.locator('.xterm:visible')).toHaveCount(0);
+  await button(page, 'Retry verification').click();
+  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await expect.poll(() => seen.closed).toBe(1);
+  expect(seen.connects).toHaveLength(1);
+});
+
+test('Back to a former minimize destination cannot discard changes in a reopened workspace', async ({ page }) => {
+  const options = { servers: [entry(1)] };
+  const seen = await setup(page, options);
+  await button(page, 'Minimize workspace').click();
+  await button(page, 'Restore workspace Storefront').click();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'Close workspace').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
+  await expect(page.getByRole('heading', { name: 'SSH Workspaces' })).toBeVisible();
+  await expect.poll(() => seen.closed).toBe(1);
+  await page.goBack();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  expect(seen.connects).toHaveLength(2);
+  options.conflict = true;
+  await button(page, 'New shell on this connection').click();
+  await expect(page.getByText('Changed elsewhere')).toBeVisible();
+  await page.evaluate(() => window.history.back());
+  await expect(button(page, 'Cancel')).toBeFocused();
+  await button(page, 'Cancel').click();
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('minimize preserves unsaved layout edits and closing still asks before discarding them', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1)], conflict: true });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'New shell on this connection').click();
+  await expect(page.getByText('Changed elsewhere')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  const restore = button(page, 'Restore workspace Storefront');
+  await expect(restore).toHaveAccessibleDescription('Layout not saved');
+  await restore.click();
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await button(page, 'Close workspace').click();
+  await button(page, 'Discard').click();
+  await expect.poll(() => seen.closed).toBe(1);
+  await page.getByRole('link', { name: 'Overview' }).click();
+  await expect(restore).toHaveCount(0);
+  expect(seen.connects).toHaveLength(1);
+});
+
+test('logging out with a minimized workspace disconnects SSH and removes the terminal', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  const seen = await setup(page, { servers: [entry(1)] });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  await expect(page.getByRole('button', { name: /Restore workspace Storefront/i })).toBeInViewport();
+  await button(page, 'Open navigation').click();
+  await button(page, 'Logout').click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect.poll(() => seen.closed).toBe(1);
+  await expect(page.locator('.xterm')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Restore workspace/i })).toHaveCount(0);
 });

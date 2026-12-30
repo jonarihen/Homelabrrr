@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api.js';
-import useUnsavedChangesGuard from './useUnsavedChangesGuard.js';
 
 // Send changes immediately, in order. While one save is in flight, only the
 // newest layout needs sending next. Saving a preset takes an exact snapshot.
@@ -17,7 +16,6 @@ export default function useWorkspaceLayout(project, onSaved) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  useUnsavedChangesGuard(saving || !!failure, 'The layout has not finished saving. Leave and lose unsaved changes?');
 
   const flush = useCallback(async () => {
     if (writing.current) return;
