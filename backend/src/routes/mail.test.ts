@@ -104,7 +104,8 @@ Open the **Power** tab to configure your VM.
   assert.match(preview.bodyHtml, /Open the <strong>Power<\/strong> tab/);
   assert.match(preview.bodyHtml, /<ul>\s*<li>Start with the host<\/li>\s*<li>Schedule a reboot<\/li>/);
   assert.ok(preview.bodyHtml.includes('<a href="https://example.com/account/notifications">Notification settings</a>'));
-  assert.ok(preview.mail.html.includes(preview.bodyHtml));
+  // Email has inline styles for clients that strip stylesheets.
+  assert.ok(preview.mail.html.replaceAll(/ style="[^"]*"/g, '').includes(preview.bodyHtml));
   assert.ok(preview.mail.text.includes(`⚡ Power management
 
 Open the Power tab to configure your VM.
@@ -328,6 +329,8 @@ test('confirming, changing and removing an address', async () => {
   const sent = await post('', { address: 'new@example.com' });
   assert.deepEqual([sent.body.mail.address, sent.body.mail.pending], [null, 'new@example.com']);
   const right = code();
+  assert.match(smtp.mails.at(-1)!.text, />Homelabrrr<\/td>/);
+  assert.doesNotMatch(smtp.mails.at(-1)!.text, /notification settings/);
   // Until it is confirmed, the code is all it gets.
   await notify('notice.published', { domain: 'Work', status: 'maintenance' });
   await mail.deliverMail();
