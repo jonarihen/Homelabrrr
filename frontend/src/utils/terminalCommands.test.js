@@ -52,6 +52,14 @@ test('output that contains prompt characters is not mistaken for a prompt', () =
   assert.equal(find('>>> 1+1\n2\n>>> ', ['>>> ']).output, '2');
 });
 
+test('a line that only looks like a prompt does not replace the one typed at', () => {
+  assert.deepEqual(find(`${P}report\ncosts $ 5`), { command: 'report', line: `${P}report`, output: 'costs $ 5' });
+  assert.equal(find(`${P}report\ncosts $ 5\ncosts $ 6`).output, 'costs $ 5\ncosts $ 6');
+  assert.equal(find(`${P}copy\nprogress 44%\nprogress 45%`).output, 'progress 44%\nprogress 45%');
+  // A real prompt nobody typed at yet, on another host: used before, and waiting.
+  assert.equal(find(`${P}ssh db\nop@db:~$ id\nuid=0\nop@db:~$ `).command, 'id');
+});
+
 test('special characters in a prompt are taken literally', () => {
   assert.ok(promptPattern('(a+b) [x]* $ ').test('(a+b) [y]* $ ls'));
   assert.equal(promptPattern('   '), null);

@@ -28,12 +28,16 @@ function choosePattern(lines, hints) {
   // questions a program asked, such as "Continue? [Y/n]".
   const same = known.find(({ pattern }) => pattern.test(here));
   if (same) return same.pattern;
-  const guess = GUESS.exec(here);
-  if (guess) return promptPattern(guess[1]);
+  const wasUsed = (pattern) => lines.some((line) => typedAt(pattern, line));
+  // One nobody typed at here, such as on another host: it waits at the end of the
+  // line and has a command further up. Output may contain such characters too.
+  const found = GUESS.exec(here);
+  const guess = found && promptPattern(found[1]);
+  if (guess && found[1] === here && wasUsed(guess)) return guess;
   // Still running: a prompt counts when something was typed at it that can be
   // seen (a password cannot), and looks like that of a shell first.
-  const used = known.filter(({ pattern }) => lines.some((line) => typedAt(pattern, line)));
-  return (used.find(({ shell }) => shell) || used[0])?.pattern || null;
+  const used = known.filter(({ pattern }) => wasUsed(pattern));
+  return used.find(({ shell }) => shell)?.pattern || guess || used[0]?.pattern || null;
 }
 
 /**
