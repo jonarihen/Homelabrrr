@@ -66,6 +66,8 @@ test('the console learns the login and key, and says when it can connect by itse
   const connect = await request(app).post('/ssh/connect').send({ node, vmid: 101, keyId: added.body.id });
   assert.equal(connect.status, 200);
   assert.ok(connect.body.token);
+  assert.match(connect.body.identity, /^[a-f0-9]{64}$/);
+  await request(app).post('/ssh/connect').send({ node, vmid: 101, keyId: added.body.id, workspaceServer: 9999 }).expect(409);
   const second = (await request(app).get(url)).body;
   assert.deepEqual([second.username, second.complete, second.keyId], ['ubuntu', true, added.body.id]);
 
@@ -88,4 +90,59 @@ test('keys that need a passphrase are recognised in every format', async () => {
   await request(app).post('/ssh/keys').send({ name: 'locked', privateKey: protectedKey, passphrase: 'pw' });
   const keys = (await request(app).get('/ssh/keys')).body;
   assert.equal(keys.find((k) => k.name === 'locked').encrypted, true);
+});
+
+test('workspaces keep presets and revisions private and save no connection data', async () => {
+  const base = '/ssh/workspaces';
+  const server = { id: 8, identity: 'b'.repeat(64), tabs: [{ kind: 'shell' }, { kind: 'tmux', name: 'logs' }], selected: 1 };
+  const layout = { active: 8, servers: [server] };
+  session = me;
+  const { body: created } = await request(app).post(base).send({
+    name: ' Web ', user_id: other, layout: { ...layout, servers: [{ ...server, passphrase: 'secret', token: 'token', host: 'example.com', tabs: [server.tabs[0], { ...server.tabs[1], session: '$7', output: 'password' }] }] },
+  }).expect(201);
+  assert.equal(created.name, 'Web');
+  assert.deepEqual(created.layout, layout);
+  const url = base + '/' + created.id;
+  const save = { revision: 1, layout, savePreset: true };
+  session = other;
+  assert.deepEqual((await request(app).get(base)).body, []);
+  await request(app).put(url).send(save).expect(409);
+  await request(app).delete(url).send({ revision: 1 }).expect(409);
+  session = me;
+  await request(app).post(base).send({ name: 'Web', layout }).expect(409);
+  const saved = await request(app).put(url).send(save).expect(200);
+  assert.equal(saved.body.revision, 2);
+  assert.deepEqual(saved.body.preset, layout);
+  await request(app).put(url).send(save).expect(409);
+  const empty = { active: null, servers: [] };
+  const edit = await request(app).put(url).send({ revision: 2, layout: empty, preset: empty }).expect(200);
+  assert.deepEqual(edit.body.preset, layout);
+  assert.deepEqual(edit.body.layout, empty);
+  await request(app).delete(url).send({ revision: 3 }).expect(204);
+  assert.deepEqual((await request(app).get(base)).body, []);
+});
+
+test('reject invalid server and terminal references before storing a layout', async () => {
+  session = me;
+  const server = { id: 8, tabs: [{ kind: 'shell' }], selected: 0 };
+  for (const servers of [[server, server], [{ ...server, selected: 1 }], [{ ...server, id: '8' }],
+    [{ ...server, tabs: [{ kind: 'tmux', name: 'logs' }] }], [{ ...server, tabs: Array(9).fill({ kind: 'shell' }) }], []]) {
+    await request(app).post('/ssh/workspaces').send({ name: 'Demo', layout: { active: 8, servers } }).expect(400);
+  }
+});
+
+test('the SSH directory uses operate access, full node references and configured servers only for sign-in', async () => {
+  const { serverDirectory } = await import('./sshWorkspaces.ts');
+  const vms = ['1~node', '2~node', '3~node'].map((nodeRef) => ({ nodeRef, vmid: 100, status: 'running' }));
+  const configs = [{ id: 10, node: '1~node', vmid: 100, host: 'host-a', host_fingerprint: 'a' },
+    { id: 11, node: '2~node', vmid: 100, host: 'host-b', host_fingerprint: 'b' }];
+  const assigned = [{ node: '2~node', vmid: 100 }];
+  const viewer = serverDirectory(vms, configs, assigned, { seeAllVms: true });
+  assert.deepEqual(viewer.map((vm) => vm.id), [11]);
+  assert.ok(!('host' in viewer[0]));
+  assert.deepEqual(serverDirectory(vms, configs, [], { operateAllVms: true }).map((vm) => vm.id), [10, 11, null]);
+  const legacy = [{ ...configs[0], node: 'node' }];
+  assert.deepEqual(serverDirectory(vms, legacy, [], { isAdmin: true }).map((vm) => vm.id), [null, null, null]);
+  assert.equal(serverDirectory([vms[0]], legacy, [], { isAdmin: true })[0].id, 10);
+  assert.deepEqual(serverDirectory(vms, configs, [{ node: 'node', vmid: 100 }], {}), []);
 });

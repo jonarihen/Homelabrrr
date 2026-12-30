@@ -11,8 +11,8 @@ import SshSignIn from './ssh/SshSignIn.jsx';
 import TerminalView from './ssh/TerminalView.jsx';
 import TmuxMenu from './ssh/TmuxMenu.jsx';
 import { openConsoleConnection } from './ssh/consoleConnection.js';
+import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
 
-const MAIN = { id: 'main', kind: 'shell', title: 'Shell' };
 const MAX_TERMINALS = 8;
 
 /**
@@ -20,7 +20,7 @@ const MAX_TERMINALS = 8;
  * and a file browser over the same login. `leading` and `trailing` are placed
  * in the toolbar, so a page needs no second bar of its own.
  */
-export default function SSHSessionPanel({ vm, visible = true, leading, trailing }) {
+export default function SSHSessionPanel({ vm, visible = true, leading, trailing, workspace, workspaceId, onLayout, onStatus }) {
   const { settings } = useConsoleSettings();
   const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
   const connectionRef = useRef(null);
@@ -29,8 +29,11 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   const [status, setStatus] = useState(CONNECTING);
   const [problem, setProblem] = useState('');
   const [review, setReview] = useState(false);
-  const [tabs, setTabs] = useState([MAIN]);
-  const [view, setView] = useState('main'); // a terminal id, or 'files'
+  const [initial] = useState(() => restoreTabs(workspace));
+  const [tabs, setTabs] = useState(initial.tabs);
+  const [view, setView] = useState(initial.view); // a terminal id, or 'files'
+  const [restoring, setRestoring] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [tmux, setTmux] = useState({ installed: false, sessions: [] });
   const [sftp, setSftp] = useState({ token: null, connecting: false, error: '' });
@@ -38,9 +41,19 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const terminals = useRef({});
   const nextTab = useRef(1);
-  const nextShell = useRef(2);
+  const nextShell = useRef(initial.tabs.filter((tab) => tab.kind === 'shell').length + 1);
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+
+  useEffect(() => {
+    if (connection) onStatus?.(status, loginRef.current.target);
+  }, [connection, status, onStatus]);
+
+  useEffect(() => {
+    if (status === CONNECTED && connection && !restoring && view !== 'files') {
+      onLayout?.(terminalLayout(tabs, view, loginRef.current.identity));
+    }
+  }, [tabs, view, status, connection, restoring, onLayout]);
 
   const removeTab = useCallback((id) => {
     const rest = tabsRef.current.filter((tab) => tab.id !== id);
@@ -50,9 +63,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     setView((current) => (current === id ? rest[Math.max(0, index - 1)].id : current));
   }, []);
 
-  const start = useCallback((token) => {
+  const start = useCallback((token, firstSession = '', changedLogin = false) => {
     connectionRef.current?.end();
     setStatus(CONNECTING);
+    setRestoring(true);
     setProblem('');
     let next = null;
     next = openConsoleConnection(token, {
@@ -61,9 +75,34 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
         setStatus(value);
         setProblem(message);
         if (value !== CONNECTED) return;
-        // Bring back the other terminals after a reconnect.
-        for (const tab of tabsRef.current) if (tab.id !== 'main') next.open(tab.id, { kind: tab.kind, session: tab.session, mouse: tab.mouse });
-        next.tmux('list').then((reply) => { if (connectionRef.current === next) setTmux(reply); }).catch(() => {});
+        if (changedLogin) setProblem('The host key or account changed. Started a fresh shell without attaching to saved sessions.');
+        for (const tab of tabsRef.current) if (tab.id !== 'main' && tab.kind === 'shell') next.open(tab.id, tab);
+        // tmux can reuse a numeric ID after a restart. Resolve names against
+        // this login before attaching, including on an ordinary reconnect.
+        const restore = async () => {
+          let reply = await next.tmux('list');
+          if (connectionRef.current !== next) return;
+          setTmux(reply);
+          if (firstSession && reply.installed) {
+            if (!reply.sessions.some((s) => s.name === firstSession)) {
+              reply = await next.tmux('create', { name: firstSession });
+              if (connectionRef.current !== next) return;
+              setTmux(reply);
+            }
+            if (reply.sessions.some((s) => s.name === firstSession)) {
+              tabsRef.current = [...tabsRef.current, { id: 'default', kind: 'tmux', title: firstSession }];
+              setView('default');
+            }
+          }
+          const resolved = resolveSessions(tabsRef.current, reply.sessions, settings.tmuxMouse);
+          for (const tab of resolved) if (tab.session) next.open(tab.id, tab);
+          setTabs(resolved);
+        };
+        restore().catch((err) => {
+          if (connectionRef.current !== next) return;
+          setTabs((current) => resolveSessions(current, [], settings.tmuxMouse));
+          if (firstSession || tabsRef.current.some((tab) => tab.kind === 'tmux')) setProblem(err.message);
+        }).finally(() => { if (connectionRef.current === next) setRestoring(false); });
       },
       onClosed: (id, message) => {
         if (connectionRef.current !== next) return;
@@ -73,15 +112,21 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     });
     connectionRef.current = next;
     setConnection(next);
-  }, [removeTab]);
+  }, [removeTab, settings.tmuxMouse]);
 
-  useEffect(() => () => { attempt.current += 1; connectionRef.current?.end(); }, []);
+  useEffect(() => () => { attempt.current += 1; connectionRef.current?.end(); connectionRef.current = null; }, []);
 
   const signedIn = useCallback((token, login) => {
     loginRef.current = login;
     setReview(false);
-    start(token);
-  }, [start]);
+    const changed = !!workspace?.identity && login.identity !== workspace.identity;
+    if (changed) {
+      setTabs([MAIN]);
+      setView('main');
+    }
+    const first = workspace && !workspace.identity && settings.workspaceTmux;
+    start(token, first ? 'workspace-' + workspaceId : '', changed);
+  }, [start, workspace, workspaceId, settings.workspaceTmux]);
 
   const reconnect = useCallback(async () => {
     if (!loginRef.current || reconnecting) return;
@@ -94,7 +139,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
       const token = await loginRef.current.mintToken();
       if (mine === attempt.current) start(token);
     } catch (err) {
-      if (mine === attempt.current) setProblem(err.response?.data?.error || 'Could not reconnect');
+      if (mine === attempt.current) setProblem(err.response?.data?.error || err.message || 'Could not reconnect');
     } finally { setReconnecting(false); }
   }, [reconnecting, start]);
 
@@ -105,10 +150,16 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     connectionRef.current = null;
     setSftp({ token: null, connecting: false, error: '' }); // it belongs to the old login
     setConnection(null);
-    setTabs([MAIN]);
-    setView('main');
+    const saved = restoreTabs(workspace);
+    setTabs(saved.tabs);
+    setView(saved.view);
     setTmux({ installed: false, sessions: [] });
     setReview(true);
+  };
+
+  const closeTab = (tab) => {
+    if (isConnected(status) && (tab.kind === 'shell' || (tab.session && !restoring))) connection.close(tab.id);
+    else removeTab(tab.id);
   };
 
   const openTab = (tab) => {
@@ -118,9 +169,31 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     connection.open(id, { kind: tab.kind, session: tab.session, mouse: tab.mouse });
   };
   const openSession = (session) => {
-    const existing = tabs.find((tab) => tab.session === session.id);
+    const existing = tabs.find((tab) => tab.session === session.id)
+      || tabs.find((tab) => tab.kind === 'tmux' && !tab.session && tab.title === session.name);
+    if (existing && !existing.session) {
+      const restored = { ...existing, session: session.id, mouse: settings.tmuxMouse };
+      setTabs((current) => current.map((tab) => tab.id === restored.id ? restored : tab));
+      connection.open(restored.id, restored);
+    }
+    if (existing?.session && existing.title !== session.name) {
+      setTabs((current) => current.map((tab) => tab.id === existing.id ? { ...tab, title: session.name } : tab));
+    }
     if (existing) setView(existing.id);
     else openTab({ kind: 'tmux', session: session.id, title: session.name, mouse: settings.tmuxMouse });
+  };
+
+  const recreate = async (name) => {
+    setCreating(true);
+    try {
+      const reply = await connection.tmux('create', { name });
+      if (connectionRef.current !== connection) return;
+      setTmux(reply);
+      const made = reply.sessions.find((s) => s.id === reply.created);
+      if (made) openSession(made);
+    } catch (err) {
+      if (connectionRef.current === connection) setProblem(err.message);
+    } finally { setCreating(false); }
   };
 
   const mintSftpToken = async () => {
@@ -147,7 +220,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
     return (
       <div className="flex h-full min-h-0 flex-col">
         {(leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
-        <div className="min-h-0 flex-1"><SshSignIn key={review ? 'review' : 'first'} vm={vm} onConnect={signedIn} review={review} problem={problem} /></div>
+        <div className="min-h-0 flex-1"><SshSignIn key={review ? 'review' : 'first'} vm={vm} workspaceServer={workspace?.id} onStatus={onStatus} onConnect={signedIn} review={review} problem={problem} /></div>
       </div>
     );
   }
@@ -155,7 +228,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
   const connected = isConnected(status);
   const down = canReconnect(status);
   const terminal = terminals.current[view];
-  const full = tabs.length >= MAX_TERMINALS;
+  // A new connection always opens its login shell, even after an explicit exit.
+  const full = tabs.length + Number(!tabs.some((tab) => tab.id === MAIN.id)) >= MAX_TERMINALS;
+  const selected = tabs.find((tab) => tab.id === view);
+  const missing = selected?.kind === 'tmux' && !selected.session;
   const copyItems = [
     { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
     { label: 'Last command and output', icon: 'M5 7l4 4-4 4M12 15h7', onSelect: () => terminals.current[view]?.copyPart('command') },
@@ -174,15 +250,15 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
               <button type="button" role="tab" aria-selected={view === tab.id} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className="max-w-[12rem] truncate px-2.5 text-xs">
                 {tab.title}
               </button>
-              {tabs.length > 1 && (
-                <button type="button" onClick={() => (connected ? connection.close(tab.id) : removeTab(tab.id))} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className="mr-1 p-0.5 text-gray-500 hover:text-white">
+              {tabs.length > 1 && !(workspace && tab.id === MAIN.id) && (
+                <button type="button" onClick={() => closeTab(tab)} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className="mr-1 p-0.5 text-gray-500 hover:text-white">
                   <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
                 </button>
               )}
             </span>
           ))}
         </div>
-        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || full} onClick={() => openTab({ kind: 'shell', title: `Shell ${nextShell.current++}` })} d="M12 5v14M5 12h14" />
+        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || restoring || full} onClick={() => openTab({ kind: 'shell', title: `Shell ${nextShell.current++}` })} d="M12 5v14M5 12h14" />
         <div className="flex-1" />
         <span role="status" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-gray-400" title={loginRef.current?.target}>
           <span className={`aaris-led ${connected ? 'aaris-led--ok' : down ? 'aaris-led--error' : 'aaris-led--warning aaris-led--pulse'}`} />
@@ -191,7 +267,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
         <button type="button" aria-pressed={view === 'files'} onClick={() => (view === 'files' ? setView(tabs[0].id) : openFiles())} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
           {sftp.connecting ? 'Opening…' : 'Files'}
         </button>
-        {connected && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} />}
+        {connected && !restoring && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} full={full} />}
         {view !== 'files' && <ActionMenu label="Copy" items={copyItems} className="flex h-7 items-center gap-1.5 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white" />}
         <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
         <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
@@ -210,6 +286,17 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
       {finding && view !== 'files' && <FindBar terminal={terminal} onClose={() => { setFinding(false); terminal?.endFind(); }} />}
 
       <div className="relative min-h-0 flex-1">
+        {selected?.kind === 'tmux' && !down && (restoring || missing) && (
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-300">
+            {restoring ? 'Finding tmux sessions…' : <>
+              <p>{tmux.installed ? 'Session “' + selected.title + '” was not found on this server.' : 'tmux is unavailable on this server.'}</p>
+              {tmux.installed && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,49}$/.test(selected.title) && (
+                <button type="button" className="btn-primary px-3 py-1.5" disabled={creating} onClick={() => recreate(selected.title)}>Create new session</button>
+              )}
+              {tabs.some((tab) => tab.id === MAIN.id) && <button type="button" className="text-gray-400 hover:text-white" onClick={() => setView('main')}>Back to shell</button>}
+            </>}
+          </div>
+        )}
         {tabs.map((tab) => (
           <TerminalView
             key={tab.id}
@@ -218,7 +305,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing 
             channel={tab.id}
             session={tab.session}
             settings={settings}
-            active={visible && view === tab.id}
+            active={visible && view === tab.id && (down || tab.kind === 'shell' || (!missing && !restoring))}
             ended={down ? problem || 'The session ended.' : ''}
             onReconnect={reconnect}
           />

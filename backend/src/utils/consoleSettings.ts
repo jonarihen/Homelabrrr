@@ -37,6 +37,7 @@ export const CONSOLE_SETTING_RULES: Record<string, Rule> = {
   defaultUsername: { kind: 'username', fallback: '' },
   defaultKeyId: { kind: 'keyId', fallback: null },
   tmuxMouse: { kind: 'flag', fallback: true },
+  workspaceTmux: { kind: 'flag', fallback: false },
 };
 
 // What a Unix account name may look like; it ends up as the SSH user name.

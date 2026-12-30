@@ -86,6 +86,17 @@ export const userPreferences = pgTable('user_preferences', {
   updated_at: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
 
+// Each workspace has its own revision so two projects can be edited independently.
+export const sshWorkspaces = pgTable('ssh_workspaces', {
+  id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+  user_id: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  layout: jsonb('layout').notNull(),
+  preset: jsonb('preset'),
+  revision: integer('revision').notNull().default(1),
+  updated_at: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+}, (t) => [uniqueIndex('ssh_workspaces_user_name').on(t.user_id, t.name)]);
+
 // ─── Sessions (express-session store; not in db.ts — created at runtime) ─────
 
 export const sessions = pgTable(
