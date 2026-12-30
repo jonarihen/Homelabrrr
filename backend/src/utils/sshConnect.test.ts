@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import ssh2 from 'ssh2';
 import { createSshConnection, proxySshShell } from './sshConnect.ts';
+import { HOLD_MS, MAX_HELD_PER_USER, OutputHistory, canResume, endHeldConsoles, registerConsole } from './consoleResume.ts';
+import { closeSessionConsoles, revalidateConsoles, trackConsoleSocket } from './consoleSockets.ts';
 import { fixtureKeyPair } from '../testUtils/sshKeys.ts';
 
 const { Server, utils } = ssh2;
@@ -404,3 +406,144 @@ for (const [type, options] of [['ed25519', {}], ['rsa', { bits: 2048 }]] as cons
     }
   });
 }
+
+// A browser that vanished: no goodbye, so the socket ends with code 1006.
+const login = { ...session(), userId: 7, sessionId: 'sid-7', op: 'vm.ssh.connect', username: 'tester' };
+const vanish = (ws) => { ws.readyState = 3; ws.emit('close', 1006); };
+const heardFrom = (ws, ch = 'main') => ws.sent.filter((m) => m.type === 'data' && m.ch === ch).map((m) => Buffer.from(String(m.data), 'base64').toString()).join('');
+
+async function openHeld(t, who = login) {
+  guestSizes = []; guestCommands = []; guestTerminals = [];
+  const ws = fakeClient();
+  await proxySshShell(ws, who);
+  await until(() => ws.sent.some((m) => m.type === 'opened' && m.ch === 'main'), 'the shell');
+  const resume = ws.sent.find((m) => m.status === 'connected')!.resume;
+  const back = async (as = who) => {
+    const next = fakeClient();
+    t.after(() => next.close());
+    await proxySshShell(next, { ...as, resume });
+    return next;
+  };
+  t.after(() => { ws.close(); endHeldConsoles(); });
+  return { ws, resume, back };
+}
+
+test('a console whose browser vanished is picked up again, with the output it missed', async (t) => {
+  const { ws, back } = await openHeld(t);
+  ws.emit('message', JSON.stringify({ type: 'open', ch: 't1', kind: 'shell' }));
+  await until(() => ws.sent.some((m) => m.type === 'opened' && m.ch === 't1'), 'the second terminal');
+  guestTerminals[0].write('one ');
+  await until(() => heardFrom(ws) === 'one ', 'the first output');
+  // Sent, but the phone never got it.
+  guestTerminals[0].write('two ');
+  await until(() => heardFrom(ws) === 'one two ', 'the output that gets lost');
+  vanish(ws);
+  guestTerminals[0].write('three');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(liveConnections, 1);
+
+  const next = await back();
+  assert.deepEqual(next.sent[0], { type: 'status', status: 'connected', resume: ws.sent[0].resume, resumed: ['main', 't1'] });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(heardFrom(next), '', 'nothing before the browser said what it has');
+  next.emit('message', JSON.stringify({ type: 'resume', received: { main: 4, t1: 0 } }));
+  await until(() => heardFrom(next) === 'two three', 'the missing output');
+
+  const typed: string[] = [];
+  guestTerminals[0].on('data', (d) => typed.push(String(d)));
+  next.emit('message', JSON.stringify({ type: 'data', data: text('ls') }));
+  await until(() => typed.join('') === 'ls', 'input over the new socket');
+  assert.equal(liveConnections, 1);
+  next.close(); // on purpose
+  await waitForConnectionsToClose();
+});
+
+test('a browser that comes back before its old socket is missed takes the console over', async (t) => {
+  const { ws, back } = await openHeld(t);
+  let dropped = false;
+  (ws as any).terminate = () => { dropped = true; vanish(ws); };
+  const next = await back();
+  assert.equal(dropped, true);
+  assert.equal(next.readyState, 1);
+  next.emit('message', JSON.stringify({ type: 'resume', received: { main: 0 } }));
+  guestTerminals[0].write('hello');
+  await until(() => heardFrom(next) === 'hello', 'output');
+  assert.equal(heardFrom(ws), '');
+});
+
+test('only the same login to the same server can pick up a console', async (t) => {
+  const { ws, resume, back } = await openHeld(t);
+  vanish(ws);
+  for (const other of [{ userId: 8 }, { sessionId: 'sid-8' }, { username: 'root' }, { host: '127.0.0.2' }, { vmid: 102 }, { op: 'vm.ssh.workspace' }]) {
+    assert.equal(canResume(resume, { ...login, ...other }), false, JSON.stringify(other));
+    const refused = await back({ ...login, ...other });
+    assert.match(String(refused.sent[0].error), /have ended/);
+    assert.equal(refused.readyState, 3);
+  }
+  assert.equal(canResume('made-up', login), false);
+  assert.equal(canResume({ toString: () => resume }, login), false);
+  assert.equal(canResume(resume, login), true);
+  assert.equal(liveConnections, 1);
+});
+
+test('losing access ends a held console, and a revoked one is never held', async (t) => {
+  const first = await openHeld(t);
+  vanish(first.ws);
+  assert.equal(closeSessionConsoles('someone-else'), 0);
+  assert.equal(await revalidateConsoles(async () => true), 0);
+  assert.equal(await revalidateConsoles(async (userId, { vmid }) => !(userId === 7 && vmid === 101)), 1);
+  await waitForConnectionsToClose();
+  assert.equal(canResume(first.resume, login), false);
+
+  const second = await openHeld(t);
+  vanish(second.ws);
+  assert.equal(closeSessionConsoles('sid-7'), 1);
+  await waitForConnectionsToClose();
+
+  const third = await openHeld(t);
+  (third.ws as any).terminate = () => vanish(third.ws);
+  third.ws.close = () => { /* the close frame, which the peer never answers */ };
+  await trackConsoleSocket(third.ws as any, 'sid-7', 7, { hasLiveSession: async () => true });
+  assert.equal(closeSessionConsoles('sid-7'), 1);
+  await waitForConnectionsToClose();
+  assert.equal(canResume(third.resume, login), false);
+});
+
+test('a held console ends after a while, and when a user leaves too many behind', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ended: string[] = [];
+  const hold = (name: string, userId = 7) => {
+    const entry = registerConsole({ ...login, userId }, { attach() {}, end() { ended.push(name); entry.forget(); } });
+    entry.hold();
+    return entry;
+  };
+  hold('other', 8);
+  for (let i = 0; i < MAX_HELD_PER_USER; i += 1) hold(`c${i}`);
+  assert.deepEqual(ended, []);
+  const last = hold('last');
+  assert.deepEqual(ended, ['c0']);
+  assert.equal(canResume(last.id, login), true);
+  t.mock.timers.tick(HOLD_MS - 1);
+  assert.deepEqual(ended, ['c0']);
+  t.mock.timers.tick(1);
+  assert.equal(ended.length, MAX_HELD_PER_USER + 2);
+  assert.equal(canResume(last.id, login), false);
+});
+
+test('the kept output is bounded and answers nonsense with nothing', () => {
+  const history = new OutputHistory();
+  history.push(Buffer.from('abc')); history.push(Buffer.from('def'));
+  assert.equal(history.since(0).toString(), 'abcdef');
+  assert.equal(history.since(4).toString(), 'ef');
+  for (const bad of [6, 7, -1, 1.5, NaN, '0', null, undefined, {}]) assert.equal(history.since(bad).length, 0);
+  for (let i = 0; i < 100; i += 1) history.push(Buffer.alloc(10_000, i));
+  const kept = history.since(0);
+  assert.ok(kept.length >= 256 * 1024 && kept.length < 280 * 1024, String(kept.length));
+  assert.equal(kept.at(-1), 99);
+});
+
+test('a ping is answered, so a browser can tell a dead connection', async (t) => {
+  const { ws, say } = await openConsole(t);
+  say({ type: 'ping' });
+  assert.deepEqual(ws.sent.at(-1), { type: 'pong' });
+});

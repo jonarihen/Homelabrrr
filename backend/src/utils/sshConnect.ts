@@ -4,6 +4,8 @@ import { assertSafePrivateKey } from './sshKeyGuard.ts';
 import { normalizeSshHostFingerprint, sshHostFingerprint } from './sshHostKey.ts';
 import { sshClientError } from './sshError.ts';
 import { log } from './logger.ts';
+import { OutputHistory, canHold, registerConsole, resumeConsole } from './consoleResume.ts';
+import { wasRevoked } from './consoleSockets.ts';
 import {
   attachCommand, captureCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand, listCommand,
   parseCapture, parseLayout, parseSessions,
@@ -118,7 +120,8 @@ const HISTORY_MAX_OUTPUT = 4 * 1024 * 1024;
 const isChannelId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9-]{1,32}$/.test(value);
 
 interface Size { rows: number; cols: number }
-interface Channel { size: Size; stream: any; closing: boolean }
+interface Channel { size: Size; stream: any; closing: boolean; history: OutputHistory }
+const newChannel = (size: Size): Channel => ({ size, stream: null, closing: false, history: new OutputHistory() });
 
 // Run one command on its own channel and collect its (bounded) output.
 function runCommand(conn, command: string, maxOutput = COMMAND_MAX_OUTPUT): Promise<{ code: number | null; output: string }> {
@@ -173,16 +176,27 @@ async function runTmux(conn, msg) {
  *
  * The client's handlers are registered before the handshake, so a tab closed
  * mid-connect still ends the SSH session.
+ *
+ * A browser that drops off without closing the console can come back to it with
+ * the id from the "connected" message (utils/consoleResume.ts): a sign-in with
+ * `resume` takes over the running connection instead of opening one.
  */
-export async function proxySshShell(clientWs, sshSession) {
+export async function proxySshShell(firstWs, sshSession) {
   const { requestId, node, vmid, port } = sshSession;
+  if (sshSession.resume) {
+    if (resumeConsole(sshSession.resume, sshSession, firstWs)) return;
+    if (firstWs.readyState === 1) firstWs.send(JSON.stringify({ type: 'error', error: 'The shells on this connection have ended' }));
+    firstWs.close();
+    return;
+  }
   let conn = null;
   let clientGone = false;
+  let clientWs = firstWs;
   const channels = new Map<string, Channel>();
   // The browser reports its size as soon as the socket opens, long before there
   // is a shell to resize. Keep the latest one so the PTY starts at that size
   // instead of ssh2's 80x24 default.
-  channels.set(MAIN, { size: { rows: 24, cols: 80 }, stream: null, closing: false });
+  channels.set(MAIN, newChannel({ rows: 24, cols: 80 }));
 
   const send = (payload) => { if (clientWs.readyState === 1) clientWs.send(JSON.stringify(payload)); };
   const failConsole = (err) => {
@@ -195,8 +209,11 @@ export async function proxySshShell(clientWs, sshSession) {
   // output without limit: pause the terminals while the socket is behind, and
   // give up on one that never drains.
   const paused = new Set<any>();
+  // A browser that came back first has to say what it already has.
+  let resuming = false;
   const forward = (id: string, stream) => (data) => {
-    if (clientWs.readyState !== 1) return;
+    channels.get(id)?.history.push(data);
+    if (clientWs.readyState !== 1 || resuming) return;
     clientWs.send(JSON.stringify({ type: 'data', ch: id, data: data.toString('base64') }), () => {
       if (clientWs.bufferedAmount >= SSH_LOW_WATER) return;
       for (const waiting of paused) waiting.resume?.();
@@ -255,10 +272,23 @@ export async function proxySshShell(clientWs, sshSession) {
     finally { tmuxBusy = false; }
   };
 
+  // Send what got lost with the old connection, then let the output flow again.
+  const catchUp = (received) => {
+    if (!resuming) return;
+    resuming = false;
+    for (const [id, { history, stream }] of channels) {
+      const missed = history.since(received?.[id]);
+      if (missed.length) send({ type: 'data', ch: id, data: missed.toString('base64') });
+      stream?.resume?.();
+    }
+  };
+
   let ready = false;
-  clientWs.on('message', (raw) => {
+  const onMessage = (raw) => {
     try {
       const msg = JSON.parse(raw);
+      if (msg?.type === 'ping') { send({ type: 'pong' }); return; }
+      if (msg?.type === 'resume') { catchUp(msg.received); return; }
       if (msg?.type === 'tmux') { if (Number.isInteger(msg.id)) void handleTmux(msg); return; }
       const id = msg.ch === undefined ? MAIN : msg.ch;
       if (!isChannelId(id)) return;
@@ -271,7 +301,7 @@ export async function proxySshShell(clientWs, sshSession) {
           send({ type: 'closed', ch: id, error: attach && channels.size < MAX_CHANNELS ? 'Unknown tmux session' : `At most ${MAX_CHANNELS} terminals per connection` });
           return;
         }
-        channels.set(id, { size: size ?? { rows: 24, cols: 80 }, stream: null, closing: false });
+        channels.set(id, newChannel(size ?? { rows: 24, cols: 80 }));
         try { startChannel(id, attach ? attachCommand(msg.session, msg.mouse !== false) : undefined); }
         catch { channelEnded(id, 'The connection to the server was lost'); }
         return;
@@ -289,14 +319,29 @@ export async function proxySshShell(clientWs, sshSession) {
         channel.stream?.close();
       }
     } catch { /* ignore bad messages */ }
-  });
+  };
   const handshake = new AbortController();
-  clientWs.on('close', () => {
+  let resumable: ReturnType<typeof registerConsole> | null = null;
+  const finish = () => {
     clientGone = true;
+    resumable?.forget();
     handshake.abort();
     for (const { stream } of channels.values()) stream?.close();
     conn?.end();
-  });
+  };
+  const listen = (ws) => {
+    clientWs = ws;
+    ws.on('message', (raw) => { if (ws === clientWs) onMessage(raw); });
+    ws.on('close', (code) => {
+      if (ws !== clientWs) return; // another socket has taken over
+      if (!resumable || !channels.size || !canHold(code) || wasRevoked(ws)) { finish(); return; }
+      paused.clear();
+      for (const { stream } of channels.values()) stream?.pause?.();
+      resumable.hold();
+      log('info', 'ssh_console_held', { requestId, node, vmid });
+    });
+  };
+  listen(clientWs);
 
   try {
     // Keepalives stop firewalls from dropping a terminal that sits idle.
@@ -314,7 +359,19 @@ export async function proxySshShell(clientWs, sshSession) {
   }
 
   log('info', 'ssh_connected', { requestId, node, vmid, port });
-  send({ type: 'status', status: 'connected' });
+  resumable = registerConsole(sshSession, {
+    end: finish,
+    attach(ws) {
+      const old = clientWs;
+      resuming = true;
+      listen(ws);
+      if (old.readyState === 1) old.terminate();
+      for (const { stream } of channels.values()) stream?.pause?.();
+      log('info', 'ssh_console_resumed', { requestId, node, vmid });
+      send({ type: 'status', status: 'connected', resume: resumable!.id, resumed: [...channels.keys()] });
+    },
+  });
+  send({ type: 'status', status: 'connected', resume: resumable.id });
 
   // createSshConnection's own error listener only settles the handshake; a
   // transport failure after ready (e.g. ECONNRESET) is reported here.
@@ -323,6 +380,7 @@ export async function proxySshShell(clientWs, sshSession) {
     failConsole(err);
   });
   conn.on('close', () => {
+    resumable?.forget();
     if (clientWs.readyState === 1) clientWs.close();
   });
 
