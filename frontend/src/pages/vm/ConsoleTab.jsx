@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import SSHSessionPanel from '../../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../../components/VNCSessionPanel.jsx';
-import { Button, Panel } from '../../components/sections.jsx';
+import { Button, Panel, Row, Rows } from '../../components/sections.jsx';
+import { usePhone } from '../../utils/touchDevice.js';
 
 const KINDS = [
   { key: 'vnc', label: 'VNC', about: 'The VM\'s own screen and keyboard. Works without a network.' },
@@ -13,11 +14,12 @@ const KINDS = [
 // address asks for, if any.
 export default function ConsoleTab({ vm, visible, running, onStart, busy, onWindow, page, view, onView }) {
   const asked = KINDS.some((item) => item.key === view) ? view : '';
+  const phone = usePhone();
   const [kind, setKind] = useState(asked || 'vnc');
   useEffect(() => { if (visible && asked) setKind(asked); }, [visible, asked]);
   // Nothing connects before it is looked at for the first time.
   const [opened, setOpened] = useState({});
-  useEffect(() => { if (visible && running) setOpened((current) => (current[kind] ? current : { ...current, [kind]: true })); }, [visible, running, kind]);
+  useEffect(() => { if (visible && running && !phone) setOpened((current) => (current[kind] ? current : { ...current, [kind]: true })); }, [visible, running, phone, kind]);
   useEffect(() => { if (!running) setOpened({}); }, [running]);
 
   if (!running) {
@@ -26,6 +28,17 @@ export default function ConsoleTab({ vm, visible, running, onStart, busy, onWind
         <p className="text-sm text-gray-300">The VM is not running, so there is nothing to connect to.</p>
         <Button kind="primary" onClick={onStart} disabled={busy} className="mt-3">Start VM</Button>
       </Panel>
+    );
+  }
+  // Between the page around it and an on-screen keyboard there would be a few
+  // lines left. One that is already open stays, whichever way the phone is turned.
+  if (phone && !Object.keys(opened).length) {
+    return (
+      <div className={visible ? '' : 'hidden'}>
+        <Rows>
+          {[...KINDS].reverse().map((item) => <Row key={item.key} title={item.label} about={item.about}><Button kind={item.key === 'ssh' ? 'primary' : 'plain'} onClick={() => onWindow(item.key)}>Open {item.label}</Button></Row>)}
+        </Rows>
+      </div>
     );
   }
   return (

@@ -718,7 +718,7 @@ export default function PortForwardingPage() {
                         <button
                           onClick={() => handleDelete(v.name)}
                           disabled={deleting === v.name}
-                          className="text-xs text-red-500/60 hover:text-red-400 disabled:opacity-50 transition-colors opacity-0 group-hover:opacity-100"
+                          className="text-xs text-red-500/60 hover:text-red-400 disabled:opacity-50 transition-colors opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100"
                         >
                           {deleting === v.name ? (
                             <span className="opacity-100">Deleting...</span>

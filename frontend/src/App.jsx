@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams, useMatch, useNavigate, useLocation } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams, useMatch, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import { isValidVmRoute } from './utils/apiPath.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { ConsoleSessionsProvider } from './contexts/ConsoleSessionsContext.jsx';
@@ -125,13 +125,18 @@ function RootLayout() {
 }
 
 // Keep the same component (and its SSH sockets) beside the route outlet.
-// Only an explicit minimize keeps a workspace alive outside /ssh.
+// Only a minimize keeps a workspace alive outside /ssh.
 function WorkspaceRoutes() {
   const match = useMatch(workspacePath);
   const navigate = useNavigate();
   const { pathname, search, hash } = useLocation();
   const [kept, setKept] = useState(null);
   const [notice, setNotice] = useState('');
+  // On a phone, Back minimizes too: it is a swipe from the edge, and easy to do
+  // by accident. The workspace reports itself here while it has connections.
+  const [live, setLive] = useState(null);
+  const action = useNavigationType();
+  if (!match && !kept && live && action === 'POP') setKept({ id: String(live.id), name: live.name });
 
   // Both Close workspace and browser history can take us to the directory.
   // Never bring a closed project's sockets back on a later navigation.
@@ -152,7 +157,7 @@ function WorkspaceRoutes() {
       {(match || kept) && (
         <PrivateRoute>
           <SSHWorkspacesPage workspaceId={match ? match.params.workspaceId : kept.id}
-            minimized={!match} onMinimize={minimize} onNotice={setNotice} />
+            minimized={!match} onMinimize={minimize} onNotice={setNotice} onLive={setLive} />
         </PrivateRoute>
       )}
       {!match && (

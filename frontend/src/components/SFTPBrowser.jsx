@@ -429,13 +429,13 @@ export default function SFTPBrowser({ token, onReconnect }) {
         ) : entries.length === 0 && !loading ? (
           <div className="flex items-center justify-center h-32 text-gray-500 text-sm">Empty directory</div>
         ) : (
-          <table className="w-full text-sm">
+          <table className="w-full text-sm max-sm:table-fixed">
             <thead className="sticky top-0 bg-gray-900 text-gray-500 text-xs">
               <tr>
                 <th className="text-left px-4 py-2 font-medium">Name</th>
-                <th className="text-right px-4 py-2 font-medium w-24">Size</th>
+                <th className="text-right px-4 py-2 font-medium w-24 max-sm:w-20 max-sm:px-1">Size</th>
                 <th className="text-right px-4 py-2 font-medium w-40 hidden sm:table-cell">Modified</th>
-                <th className="text-right px-4 py-2 font-medium w-20">Actions</th>
+                <th className="text-right px-4 py-2 font-medium w-20 max-sm:w-32 max-sm:px-2">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -444,12 +444,13 @@ export default function SFTPBrowser({ token, onReconnect }) {
                   className="border-t border-gray-800 hover:bg-gray-800/50 cursor-pointer transition-colors"
                   onClick={goUp}
                 >
-                  <td className="px-4 py-2 text-gray-300" colSpan="4">
+                  <td className="px-4 py-2 text-gray-300" colSpan="3">
                     <span className="inline-flex items-center gap-2">
                       <FolderIcon />
                       <span>..</span>
                     </span>
                   </td>
+                  <td className="hidden sm:table-cell" />
                 </tr>
               )}
               {entries.map((entry) => (
@@ -462,32 +463,32 @@ export default function SFTPBrowser({ token, onReconnect }) {
                       <button
                         type="button"
                         onClick={() => navigate(entry.name)}
-                        className="inline-flex items-center gap-2 text-blue-400 hover:text-blue-300 transition-colors"
+                        className="inline-flex max-w-full items-center gap-2 text-blue-400 hover:text-blue-300 transition-colors"
                       >
                         <FolderIcon />
                         <span className="truncate max-w-xs">{entry.name}</span>
                       </button>
                     ) : (
-                      <span className="inline-flex items-center gap-2 text-gray-300">
+                      <span className="inline-flex max-w-full items-center gap-2 text-gray-300">
                         <FileIcon />
                         <span className="truncate max-w-xs">{entry.name}</span>
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-right text-gray-500 text-xs font-mono">
+                  <td className="px-4 py-2 text-right text-gray-500 text-xs font-mono max-sm:px-1">
                     {entry.type !== 'directory' ? formatSize(entry.size) : '—'}
                   </td>
                   <td className="px-4 py-2 text-right text-gray-500 text-xs hidden sm:table-cell">
                     {formatDate(entry.modifyTime)}
                   </td>
-                  <td className="px-4 py-2 text-right">
-                    <div className="flex items-center justify-end gap-1">
+                  <td className="px-4 py-2 text-right max-sm:px-2">
+                    <div className="flex items-center justify-end gap-1 pointer-coarse:gap-0">
                       {entry.type !== 'directory' && (
                         <button
                           type="button"
                           onClick={() => downloadFile(entry.name)}
                           disabled={mutationsDisabled || downloading === entry.name}
-                          className="rounded p-1 text-gray-500 hover:bg-gray-700 hover:text-white disabled:opacity-50 transition-colors"
+                          className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-gray-700 hover:text-white disabled:opacity-50 transition-colors"
                           title="Download"
                         >
                           {downloading === entry.name ? (
@@ -503,7 +504,7 @@ export default function SFTPBrowser({ token, onReconnect }) {
                         type="button"
                         onClick={() => renameEntry(entry.name)}
                         disabled={mutationsDisabled}
-                        className="rounded p-1 text-gray-500 hover:bg-gray-700 hover:text-white disabled:opacity-50 transition-colors"
+                        className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-gray-700 hover:text-white disabled:opacity-50 transition-colors"
                         title="Rename"
                       >
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zM19.5 7.125L16.875 4.5M18 14.25v4.125A2.625 2.625 0 0115.375 21H5.625A2.625 2.625 0 013 18.375V8.625A2.625 2.625 0 015.625 6H9.75" /></svg>
@@ -514,12 +515,12 @@ export default function SFTPBrowser({ token, onReconnect }) {
                             type="button"
                             onClick={() => deleteEntry(entry.name, entry.type === 'directory')}
                             disabled={mutationsDisabled}
-                            className="rounded px-1.5 py-0.5 text-[11px] bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white transition-colors"
+                            className="rounded px-1.5 py-0.5 pointer-coarse:px-3 text-[11px] bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white transition-colors"
                           >Yes</button>
                           <button
                             type="button"
                             onClick={() => setDeleteConfirm(null)}
-                            className="rounded px-1.5 py-0.5 text-[11px] bg-gray-700 hover:bg-gray-600 text-gray-300 transition-colors"
+                            className="rounded px-1.5 py-0.5 pointer-coarse:px-3 text-[11px] bg-gray-700 hover:bg-gray-600 text-gray-300 transition-colors"
                           >No</button>
                         </div>
                       ) : (
@@ -527,7 +528,7 @@ export default function SFTPBrowser({ token, onReconnect }) {
                           type="button"
                           onClick={() => setDeleteConfirm(entry.name)}
                           disabled={mutationsDisabled}
-                          className="rounded p-1 text-gray-500 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 transition-colors"
+                          className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 transition-colors"
                           title="Delete"
                         >
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">

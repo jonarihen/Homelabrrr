@@ -29,7 +29,7 @@ export default function Modal({ title, onClose, children, size = 'md' }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 max-sm:items-end max-sm:p-0"
       onClick={(e) => { if (e.target === e.currentTarget && isTopModal(dialogRef.current)) onClose(); }}
     >
       <div
@@ -38,7 +38,7 @@ export default function Modal({ title, onClose, children, size = 'md' }) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`w-full ${sizes[size]} bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col max-h-[90vh]`}
+        className={`w-full ${sizes[size]} bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col max-h-[90dvh] max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0`}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-700 shrink-0">
           <h2 id={titleId} className="aaris-display text-sm text-gray-100">{title}</h2>
@@ -46,7 +46,7 @@ export default function Modal({ title, onClose, children, size = 'md' }) {
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="text-gray-500 hover:text-white transition-colors p-1 rounded hover:bg-gray-700"
+            className="text-gray-500 hover:text-white transition-colors p-1 rounded hover:bg-gray-700 pointer-coarse:-my-2 pointer-coarse:-mr-3 pointer-coarse:p-3"
           >
             <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

@@ -20,6 +20,7 @@ import { logAudit } from '../utils/audit.ts';
 import { httpError, sendError } from '../utils/httpError.ts';
 import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTargetPolicy.ts';
 import { sshClientError } from '../utils/sshError.ts';
+import { canResume } from '../utils/consoleResume.ts';
 import { log } from '../utils/logger.ts';
 import { withVmPolicyWrite } from '../utils/vmMigrationLock.ts';
 import { getVMConfig } from '../proxmox.ts';
@@ -369,14 +370,19 @@ router.post('/connect', async (req, res) => {
     if (v.expires < Date.now()) sshSessions.delete(k);
   }
 
+  const login = { op, userId: req.session.userId, sessionId: req.sessionID, node, vmid, host, port, username, hostFingerprint };
+  // Coming back to a console that lost its connection: every check above ran
+  // again, and it has to be the same login to the same server.
+  const { resume } = req.body;
+  if (resume !== undefined && !canResume(resume, login)) {
+    return res.status(410).json({ error: 'The shells on this connection have ended' });
+  }
+
   const token = uuidv4();
   sshSessions.set(token, {
-    op,
-    userId: req.session.userId,
-    sessionId: req.sessionID,
+    ...login,
+    resume,
     requestId: req.requestId || '',
-    node, vmid,
-    host, port, username, hostFingerprint,
     privateKey: decryptSecret(key.private_key),
     passphrase,
     expires: Date.now() + 120_000,
@@ -385,7 +391,7 @@ router.post('/connect', async (req, res) => {
   if (userRow && userRow.key_id !== key.id) {
     await db.update(vmSshUserConfigs).set({ key_id: key.id }).where(eq(vmSshUserConfigs.id, userRow.id));
   }
-  await logAudit(req, 'ssh_session_created', `${node}/${vmid}`, `port=${port}${target.adminOverride ? '; admin override' : ''}`);
+  await logAudit(req, resume === undefined ? 'ssh_session_created' : 'ssh_session_resumed', `${node}/${vmid}`, `port=${port}${target.adminOverride ? '; admin override' : ''}`);
   // A tmux name only has meaning for one account on one verified host.
   const identity = createHash('sha256').update(JSON.stringify([hostFingerprint, username])).digest('hex');
   res.json({ token, identity });

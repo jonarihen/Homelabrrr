@@ -34,10 +34,10 @@ export default function VMCard({ vm, selected, onSelect }) {
           onClick={(e) => { e.stopPropagation(); onSelect(vm); }}
           aria-label={`Select ${label}`}
           aria-pressed={!!selected}
-          className={`absolute top-2.5 left-2.5 z-10 w-4 h-4 border-[1.5px] flex items-center justify-center transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500 ${
+          className={`absolute top-2.5 left-2.5 z-10 w-4 h-4 border-[1.5px] flex items-center justify-center transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500 pointer-coarse:top-auto pointer-coarse:bottom-5 pointer-coarse:left-5 pointer-coarse:h-5 pointer-coarse:w-5 pointer-coarse:after:absolute pointer-coarse:after:-inset-3 ${
             selected
               ? 'bg-orange-600 border-orange-600 scale-100 opacity-100'
-              : 'border-gray-600 bg-gray-800/80 scale-90 opacity-0 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100'
+              : 'border-gray-600 bg-gray-800/80 scale-90 opacity-0 pointer-coarse:scale-100 pointer-coarse:opacity-100 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100'
           }`}
         >
           {selected && (

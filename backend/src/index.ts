@@ -50,6 +50,7 @@ import { startPaypalAllocationWorker, stopPaypalAllocationWorker } from './servi
 import { startKofiInboxWorker, stopKofiInboxWorker } from './services/kofi.ts';
 import { seedAllFirewalls } from './workflows/store.ts';
 import { proxySshShell } from './utils/sshConnect.ts';
+import { endHeldConsoles } from './utils/consoleResume.ts';
 import { decryptSecret, encryptSecret } from './utils/secrets.ts';
 import { sendableCloseCode } from './utils/wsClose.ts';
 import { decodeNodeRef } from './utils/nodeRef.ts';
@@ -724,6 +725,7 @@ async function shutdown(signal) {
   for (const ws of [...vncWss.clients, ...sshWss.clients]) {
     try { ws.close(1001, 'Server shutting down'); } catch { ws.terminate(); }
   }
+  endHeldConsoles();
   vncSessions.clear();
   sshSessions.clear();
 

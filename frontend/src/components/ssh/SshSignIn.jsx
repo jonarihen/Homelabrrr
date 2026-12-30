@@ -53,10 +53,11 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
         await api.put(`/ssh/config/${base}`, { host, port, username, hostFingerprint });
       }
       const { keyId, passphrase } = details;
-      const request = async () => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase, workspaceServer })).data;
+      const request = async (resume) => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase, workspaceServer, resume })).data;
       const { token, identity } = await request();
-      const mintToken = async () => {
-        const fresh = await request();
+      // `resume` is a console that lost its connection, to go on with its shells.
+      const mintToken = async (resume) => {
+        const fresh = await request(resume);
         if (fresh.identity !== identity) throw new Error('The SSH login changed. Check the sign-in details.');
         return fresh.token;
       };

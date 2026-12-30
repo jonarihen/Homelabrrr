@@ -58,5 +58,5 @@ const BUTTONS = {
 };
 
 export function Button({ kind = 'plain', className = '', ...props }) {
-  return <button type="button" {...props} className={`px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${BUTTONS[kind]} ${className}`} />;
+  return <button type="button" {...props} className={`px-3 py-1.5 text-xs pointer-coarse:min-h-10 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${BUTTONS[kind]} ${className}`} />;
 }

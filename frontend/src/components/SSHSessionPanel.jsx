@@ -2,28 +2,43 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api.js';
 import { useConsoleSettings } from '../contexts/ConsoleSettingsContext.jsx';
 import { routeNode } from '../utils/nodeRef.js';
-import { CONNECTED, CONNECTING, canReconnect, isConnected } from '../utils/consoleStatus.js';
-import ActionMenu from './ActionMenu.jsx';
+import { CONNECTED, CONNECTING, CONNECTION_LOST, DISCONNECTED, canReconnect, isConnected } from '../utils/consoleStatus.js';
+import { isTouch, useKeyboardOpen, usePhone, useTouch } from '../utils/touchDevice.js';
+import ActionMenu, { MoreMenu } from './ActionMenu.jsx';
 import Modal from './Modal.jsx';
 import SFTPBrowser from './SFTPBrowser.jsx';
 import ConsoleSettingsForm from './ssh/ConsoleSettingsForm.jsx';
 import SshSignIn from './ssh/SshSignIn.jsx';
 import TerminalView from './ssh/TerminalView.jsx';
-import TmuxMenu from './ssh/TmuxMenu.jsx';
+import KeyBar from './ssh/KeyBar.jsx';
+import TmuxMenu, { TmuxSessions } from './ssh/TmuxMenu.jsx';
+import WriteSheet from './ssh/WriteSheet.jsx';
 import { openConsoleConnection } from './ssh/consoleConnection.js';
 import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
 import { cycle, moveItem } from '../utils/workspaceLayout.js';
+import useConsoleRecovery from '../hooks/useConsoleRecovery.js';
+import useKeyModifiers from '../hooks/useKeyModifiers.js';
 import useWorkspaceReorder from '../hooks/useWorkspaceReorder.js';
 
 const MAX_TERMINALS = 8;
+const SHELLS_ENDED = 'The shells ended while the connection was gone.';
+// The portal refused, as opposed to not being reachable or having a bad moment.
+const refused = (err) => !err.isAxiosError || (err.response && err.response.status < 500 && err.response.status !== 429);
 
 /**
  * The SSH console of one VM: sign-in, then terminals (shells and tmux sessions)
  * and a file browser over the same login. `leading` and `trailing` are placed
- * in the toolbar, so a page needs no second bar of its own.
+ * in the toolbar, so a page needs no second bar of its own. A phone has room for
+ * a single row: there `trailing` is left out, and `menu` adds to its actions.
  */
-export default function SSHSessionPanel({ vm, visible = true, leading, trailing, workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest }) {
-  const { settings } = useConsoleSettings();
+export default function SSHSessionPanel({ vm, visible = true, leading, trailing, menu = [], workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest }) {
+  const { settings, update: updateSettings } = useConsoleSettings();
+  const touch = useTouch();
+  const phone = usePhone();
+  const keyboard = useKeyboardOpen();
+  const { modifiers, take: takeModifiers, toggle: toggleModifier } = useKeyModifiers();
+  const [writing, setWriting] = useState(false);
+  const [adding, setAdding] = useState(false); // the phone's sheet for shells and tmux
   const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
   const connectionRef = useRef(null);
   const attempt = useRef(0); // outdates a reconnect that is still waiting for its token
@@ -54,12 +69,18 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   }, []);
   const lastTerminal = useRef(initial.view);
   const verifiedIdentity = useRef(workspace?.identity);
+  // { firstSession } until the tmux tabs of a new connection are in place. A
+  // connection that breaks off before that has to do it when it comes back.
+  const unrestored = useRef(null);
   const [unread, setUnread] = useState([]);
   const mark = useCallback((id) => setUnread((ids) => ids.includes(id) ? ids : [...ids, id]), []);
   const reorder = useWorkspaceReorder((id, index) => setTabs((current) => moveItem(current, id, index)));
 
   // A hidden modal would still trap focus and lock scrolling on the next page.
-  useEffect(() => { if (!visible) setSettingsOpen(false); }, [visible]);
+  useEffect(() => {
+    if (visible) return;
+    setSettingsOpen(false); setWriting(false); setAdding(false);
+  }, [visible]);
 
   useEffect(() => {
     if (!tabRequest) return;
@@ -104,15 +125,18 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     setView((current) => (current === id ? rest[Math.max(0, index - 1)].id : current));
   }, [setTabs]);
 
-  const start = useCallback((token, firstSession = '', changedLogin = false) => {
+  const start = useCallback((token, { firstSession = '', notice = '', from = null } = {}) => {
     connectionRef.current?.end();
     setStatus(CONNECTING);
-    setRestoring(true);
+    setRestoring(!from);
     setProblem('');
     let next = null;
+    let alive = false;
     next = openConsoleConnection(token, {
+      from,
       onStatus: (value, message) => {
         if (connectionRef.current !== next) return;
+        alive = value === CONNECTED;
         setStatus(value);
         setProblem(message);
         if (value !== CONNECTED) {
@@ -120,33 +144,51 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
           return;
         }
         verifiedIdentity.current = loginRef.current.identity;
-        if (changedLogin) setProblem('The host key or account changed. Started a fresh shell without attaching to saved sessions.');
-        for (const tab of tabsRef.current) if (tab.id !== 'main' && tab.kind === 'shell') next.open(tab.id, tab);
+        if (from) {
+          // The same shells go on. Some may have ended meanwhile, and others
+          // were asked for when the server could no longer hear it.
+          for (const tab of tabsRef.current) {
+            if ((tab.kind !== 'shell' && !tab.session) || next.resumed.includes(tab.id)) continue;
+            if (from.opened.includes(tab.id)) removeTab(tab.id);
+            else next.open(tab.id, tab);
+          }
+          // Closed here while nobody could tell the server.
+          for (const id of next.resumed) if (!tabsRef.current.some((tab) => tab.id === id)) next.close(id);
+          if (!unrestored.current) return;
+          setRestoring(true);
+        } else {
+          unrestored.current = { firstSession };
+          if (notice) setProblem(notice);
+          for (const tab of tabsRef.current) if (tab.id !== 'main' && tab.kind === 'shell') next.open(tab.id, tab);
+        }
         // tmux can reuse a numeric ID after a restart. Resolve names against
         // this login before attaching, including on an ordinary reconnect.
-        const restore = async () => {
+        const restore = async ({ firstSession: name }) => {
           let reply = await next.tmux('list');
           if (connectionRef.current !== next) return;
           setTmux(reply);
-          if (firstSession && reply.installed) {
-            if (!reply.sessions.some((s) => s.name === firstSession)) {
-              reply = await next.tmux('create', { name: firstSession });
+          if (name && reply.installed) {
+            if (!reply.sessions.some((s) => s.name === name)) {
+              reply = await next.tmux('create', { name });
               if (connectionRef.current !== next) return;
               setTmux(reply);
             }
-            if (reply.sessions.some((s) => s.name === firstSession)) {
-              tabsRef.current = [...tabsRef.current, { id: 'default', kind: 'tmux', title: firstSession }];
+            if (reply.sessions.some((s) => s.name === name)) {
+              tabsRef.current = [...tabsRef.current, { id: 'default', kind: 'tmux', title: name }];
               setView('default');
             }
           }
           const resolved = resolveSessions(tabsRef.current, reply.sessions, settings.tmuxMouse);
           for (const tab of resolved) if (tab.session) next.open(tab.id, tab);
           setTabs(resolved);
+          unrestored.current = null;
         };
-        restore().catch((err) => {
-          if (connectionRef.current !== next) return;
+        const task = unrestored.current;
+        restore(task).catch((err) => {
+          if (connectionRef.current !== next || !alive) return; // broken off: again when it is back
+          unrestored.current = null;
           setTabs((current) => resolveSessions(current, [], settings.tmuxMouse));
-          if (firstSession || tabsRef.current.some((tab) => tab.kind === 'tmux')) setProblem(err.message);
+          if (task.firstSession || tabsRef.current.some((tab) => tab.kind === 'tmux')) setProblem(err.message);
         }).finally(() => { if (connectionRef.current === next) setRestoring(false); });
       },
       onClosed: (id, message) => {
@@ -170,23 +212,46 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
       setView('main');
     }
     const first = workspace && !workspace.identity && settings.workspaceTmux;
-    start(token, first ? 'workspace-' + workspaceId : '', changed);
+    start(token, { firstSession: first ? 'workspace-' + workspaceId : '', notice: changed ? 'The host key or account changed. Started a fresh shell without attaching to saved sessions.' : '' });
   }, [start, workspace, workspaceId, settings.workspaceTmux, setTabs]);
 
   const reconnect = useCallback(async () => {
     if (!loginRef.current || reconnecting) return;
     setReconnecting(true);
-    setSftp({ token: null, connecting: false, error: '' });
-    setTabs((current) => (current.some((tab) => tab.id === 'main') ? current : [MAIN, ...current]));
-    setView((current) => (current === 'files' ? 'main' : current));
     const mine = ++attempt.current;
-    try {
+    const current = () => mine === attempt.current;
+    const fresh = async (notice) => {
+      setSftp({ token: null, connecting: false, error: '' });
+      setTabs((all) => (all.some((tab) => tab.id === 'main') ? all : [MAIN, ...all]));
+      setView((id) => (id === 'files' ? 'main' : id));
       const token = await loginRef.current.mintToken();
-      if (mine === attempt.current) start(token);
+      if (current()) start(token, { notice });
+    };
+    const from = status === CONNECTION_LOST ? connectionRef.current?.handover : null;
+    try {
+      if (!from) { await fresh(); return; }
+      let token;
+      try { token = await loginRef.current.mintToken(from.id); }
+      catch (err) {
+        if (!current() || !refused(err)) return; // still lost, so it tries again
+        // Out of a pocket, a terminal should be ready to use. On a computer the
+        // old output may matter more, so that waits for Enter.
+        if (err.response?.status === 410 && isTouch()) { await fresh(SHELLS_ENDED + ' This is a new one.'); return; }
+        setProblem(err.response?.status === 410 ? SHELLS_ENDED : err.response?.data?.error || err.message);
+        setStatus(DISCONNECTED);
+        return;
+      }
+      if (current()) start(token, { from });
     } catch (err) {
-      if (mine === attempt.current) setProblem(err.response?.data?.error || err.message || 'Could not reconnect');
+      if (!current()) return;
+      setProblem(err.response?.data?.error || err.message || 'Could not reconnect');
+      setStatus(DISCONNECTED);
     } finally { setReconnecting(false); }
-  }, [reconnecting, start, setTabs]);
+  }, [reconnecting, start, setTabs, status]);
+  useConsoleRecovery({ connection, status, reconnecting, reconnect });
+
+  const setFontSize = useCallback((fontSize) => updateSettings({ fontSize }), [updateSettings]);
+  const openWriting = useCallback(() => setWriting(true), []);
 
   const changeDetails = () => {
     attempt.current += 1;
@@ -264,64 +329,98 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   if (!connection) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        {(leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
+        {phone ? (leading || menu.length > 0) && (
+          <div className="flex h-11 shrink-0 items-center border-b border-gray-800 bg-gray-900">
+            {leading}<div className="flex-1" />
+            {menu.length > 0 && <MoreMenu items={menu} />}
+          </div>
+        ) : (leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
         <div className="min-h-0 flex-1"><SshSignIn key={review ? 'review' : 'first'} vm={vm} workspaceServer={workspace?.id} focused={focused && visible} onStatus={onStatus} onConnect={signedIn} review={review} problem={problem} /></div>
       </div>
     );
   }
 
   const connected = isConnected(status);
-  const down = canReconnect(status);
+  // Broken off, but the portal still has the shells and it comes back by itself.
+  const away = status === CONNECTION_LOST;
+  const down = canReconnect(status) && !away;
   const terminal = terminals.current[view];
   // A new connection always opens its login shell, even after an explicit exit.
   const full = tabs.length + Number(!tabs.some((tab) => tab.id === MAIN.id)) >= MAX_TERMINALS;
   const selected = tabs.find((tab) => tab.id === view);
   const missing = selected?.kind === 'tmux' && !selected.session;
+  const newShell = () => {
+    const number = nextShell.current++;
+    openTab({ kind: 'shell', title: `Shell ${number}`, number });
+  };
+  const toggleFiles = () => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles());
   const copyItems = [
     { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
     { label: 'Last command and output', icon: 'M5 7l4 4-4 4M12 15h7', onSelect: () => terminals.current[view]?.copyPart('command') },
     { label: 'Everything', hint: 'All that can still be scrolled back to', icon: 'M8 8h11v11H8zM5 16V5h11', onSelect: () => terminals.current[view]?.copyPart('all') },
   ];
 
+  const tabStrip = (
+    <div role="tablist" aria-label="Terminals" className={phone ? 'flex min-w-0 flex-1 items-center overflow-x-auto' : 'flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full'}>
+      {tabs.map((tab, index) => (
+        <span key={tab.id} {...(workspace && reorder(tab.id, index))} className={`group data-[over]:bg-orange-500/25 flex ${phone ? 'h-11' : 'h-7'} shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+          <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} ref={view === tab.id && phone ? showTab : undefined} className={`max-w-[12rem] truncate px-2.5 text-xs ${phone ? 'h-full min-w-11' : ''}`}>
+            {unread.includes(tab.id) && <span aria-hidden="true" title="New output" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />}
+            {tab.title}
+          </button>
+          {tabs.length > 1 && !(workspace && tab.id === MAIN.id) && (
+            <button type="button" onClick={() => closeTab(tab)} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className={`text-gray-500 hover:text-white ${phone ? `h-full w-9 place-items-center ${view === tab.id ? 'grid' : 'hidden'}` : 'mr-1 p-0.5'}`}>
+              <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+  const phoneItems = [
+    { label: view === 'files' ? 'Back to the terminal' : 'Files', icon: 'M3 6h6l2 2h10v11H3z', disabled: sftp.connecting || !connected, onSelect: toggleFiles },
+    ...(view === 'files' ? [] : [
+      { label: 'Copy last output', icon: copyItems[0].icon, onSelect: copyItems[0].onSelect },
+      { label: 'Copy everything', hint: copyItems[2].hint, icon: copyItems[2].icon, onSelect: copyItems[2].onSelect },
+      { label: 'Write or paste text', icon: 'M4 20l5-1 12-12-4-4L5 15z', disabled: !connected, onSelect: () => setWriting(true) },
+      { label: 'Search the output', icon: SEARCH, onSelect: () => setFinding(true) },
+    ]),
+    { label: 'Console settings', icon: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4', onSelect: () => setSettingsOpen(true) },
+    ...(menu.length ? [null, ...menu] : []),
+  ];
+
   return (
     <div className="@container flex h-full min-h-0 flex-col" onKeyDown={(event) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f' && view !== 'files') { event.preventDefault(); setFinding(true); }
     }}>
+      {phone ? (
+        <div className="flex h-11 shrink-0 items-center border-b border-gray-800 bg-gray-900">
+          {leading}
+          {tabStrip}
+          <span role="status" className="sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
+          <IconButton phone label="New shell or tmux session" disabled={!connected || restoring} onClick={() => setAdding(true)} d="M12 5v14M5 12h14" />
+          {visible && <MoreMenu items={phoneItems} />}
+        </div>
+      ) : (
       <Toolbar>
         {leading}
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full">
-          {tabs.map((tab, index) => (
-            <span key={tab.id} {...(workspace && reorder(tab.id, index))} className={`group data-[over]:bg-orange-500/25 flex h-7 shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
-              <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className="max-w-[12rem] truncate px-2.5 text-xs">
-                {unread.includes(tab.id) && <span aria-hidden="true" title="New output" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />}
-                {tab.title}
-              </button>
-              {tabs.length > 1 && !(workspace && tab.id === MAIN.id) && (
-                <button type="button" onClick={() => closeTab(tab)} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className="mr-1 p-0.5 text-gray-500 hover:text-white">
-                  <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
-                </button>
-              )}
-            </span>
-          ))}
-        </div>
-        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || restoring || full} onClick={() => {
-          const number = nextShell.current++;
-          openTab({ kind: 'shell', title: `Shell ${number}`, number });
-        }} d="M12 5v14M5 12h14" />
+        {tabStrip}
+        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || restoring || full} onClick={newShell} d="M12 5v14M5 12h14" />
         <div className="flex-1" />
         <span role="status" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-gray-400" title={loginRef.current?.target}>
           <span className={`aaris-led ${connected ? 'aaris-led--ok' : down ? 'aaris-led--error' : 'aaris-led--warning aaris-led--pulse'}`} />
           <span className="@max-md:sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
         </span>
-        <button type="button" aria-pressed={view === 'files'} onClick={() => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles())} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
+        <button type="button" aria-pressed={view === 'files'} onClick={toggleFiles} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
           {sftp.connecting ? 'Opening…' : 'Files'}
         </button>
         {visible && connected && !restoring && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} full={full} />}
         {visible && view !== 'files' && <ActionMenu label="Copy" items={copyItems} className="flex h-7 items-center gap-1.5 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white" />}
-        <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d="M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
+        <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d={SEARCH} />
         <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
         {trailing}
       </Toolbar>
+      )}
 
       {(down || problem || sftp.error) && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-300">
@@ -335,7 +434,14 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
       {finding && view !== 'files' && <FindBar terminal={terminal} onClose={() => { setFinding(false); terminal?.endFind(); }} />}
 
       <div className="relative min-h-0 flex-1">
-        {selected?.kind === 'tmux' && !down && (restoring || missing) && (
+        {away && (
+          // Over the terminal, not above it: a short gap must not resize the shell.
+          <div role="alert" className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-yellow-700/50 bg-gray-950/95 px-3 py-1.5 text-xs text-gray-200">
+            <span className="min-w-0 flex-1">Connection lost. The portal keeps your shells for ten minutes.</span>
+            <button type="button" onClick={reconnect} disabled={reconnecting} className="btn-primary px-3 py-1 font-medium pointer-coarse:min-h-10">{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
+          </div>
+        )}
+        {selected?.kind === 'tmux' && !down && !away && (restoring || missing) && (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-300">
             {restoring ? 'Finding tmux sessions…' : <>
               <p>{tmux.installed ? 'Session “' + selected.title + '” was not found on this server.' : 'tmux is unavailable on this server.'}</p>
@@ -356,27 +462,55 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             settings={settings}
             focused={focused}
             onActivity={workspace ? mark : undefined}
-            active={visible && view === tab.id && (down || tab.kind === 'shell' || (!missing && !restoring))}
+            active={visible && view === tab.id && (down || away || tab.kind === 'shell' || (!missing && !restoring))}
             ended={down ? problem || 'The session ended.' : ''}
+            away={away}
             onReconnect={reconnect}
+            takeModifiers={takeModifiers}
+            onFontSize={setFontSize}
+            onWrite={openWriting}
           />
         ))}
         {view === 'files' && sftp.token && <div className="absolute inset-0 bg-gray-950"><SFTPBrowser token={sftp.token} onReconnect={mintSftpToken} /></div>}
       </div>
 
+      {touch && view !== 'files' && !(missing || (restoring && selected?.kind === 'tmux')) && (
+        <KeyBar
+          onKey={(key, held) => terminals.current[view]?.press(key, held)} onPaste={() => terminals.current[view]?.paste()}
+          onKeyboard={() => terminals.current[view]?.toggleKeyboard()} keyboard={keyboard}
+          modifiers={modifiers} onModifier={toggleModifier}
+        />
+      )}
+
+      {visible && writing && <WriteSheet onClose={() => setWriting(false)} onSend={(text, enter) => { setWriting(false); terminals.current[view]?.write(text, enter); }} />}
+      {visible && adding && (
+        <Modal title="New terminal" onClose={() => setAdding(false)}>
+          <button type="button" disabled={full} onClick={() => { setAdding(false); newShell(); }} className="flex min-h-14 w-full items-center justify-between border-b border-gray-800 px-5 text-left text-sm text-gray-100 active:bg-gray-800 disabled:opacity-40">
+            New shell <span className="text-xs text-gray-400">{full ? `At most ${MAX_TERMINALS} terminals` : 'Ends when you close it'}</span>
+          </button>
+          {tmux.installed
+            ? <TmuxSessions connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={(session) => { setAdding(false); openSession(session); }} full={full} />
+            : <p className="p-5 text-xs text-gray-400">Install tmux on this server to keep programs running while the console is closed.</p>}
+        </Modal>
+      )}
       {visible && settingsOpen && <Modal title="Console settings" size="lg" onClose={() => { setSettingsOpen(false); terminal?.focus(); }}><div className="p-4"><ConsoleSettingsForm /></div></Modal>}
     </div>
   );
 }
 
+const SEARCH = 'M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z';
+const PHONE_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center text-gray-300 active:bg-gray-800';
+// Keep the open terminal's tab in view in a strip that scrolls.
+const showTab = (element) => { element?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
+
 function Toolbar({ children }) {
   return <div className="relative flex min-h-9 shrink-0 items-center gap-1 border-b border-gray-800 bg-gray-900 px-2 @max-xl:flex-wrap">{children}</div>;
 }
 
-function IconButton({ label, onClick, disabled, d }) {
+function IconButton({ label, onClick, disabled, d, phone }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label} className="flex h-7 w-7 shrink-0 items-center justify-center text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent">
-      <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={d} /></svg>
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label} className={phone ? `${PHONE_BUTTON} disabled:opacity-40` : 'flex h-7 w-7 shrink-0 items-center justify-center text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent'}>
+      <svg aria-hidden="true" className={phone ? 'h-5 w-5' : 'h-3.5 w-3.5'} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={d} /></svg>
     </button>
   );
 }

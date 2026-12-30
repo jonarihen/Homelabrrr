@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-30 — Homelabrrr on your phone
+
+- Install the portal as an app. Open the menu on your phone and choose **Install app**, which shows the steps for Firefox or Chrome. It opens without an address bar, so there is more room for a terminal.
+- The SSH console now works with fingers. A key bar has Esc, Tab, Ctrl, Alt and the arrows, with more keys behind **···**. Everything you type arrives letter by letter, also with suggestions and swiping.
+- Drag to scroll, hold a word to select and copy, and pinch to change the text size. Your phone keeps its own size.
+- An SSH workspace has one bar on a phone. Tap the server name to switch servers, **+** for a shell or tmux session, and **⋮** for files, copying and settings. Back minimizes the workspace instead of closing it.
+- VNC has the same key bar, and a button for your phone's keyboard.
+- Buttons, menus and file actions across the portal are big enough to tap.
+
+![An SSH workspace on a phone with the key bar below the terminal](docs/screenshots/changelog/2026-12-30-phone-ssh.png)
+![A word selected by holding it, with grips to extend the selection](docs/screenshots/changelog/2026-12-30-phone-select.png)
+![The servers of a workspace, opened from the name at the top](docs/screenshots/changelog/2026-12-30-phone-servers.png)
+![Steps to install the portal from Firefox](docs/screenshots/changelog/2026-12-30-phone-install.png)
+
+## 2026-12-30 — SSH shells survive a lost connection
+
+- If your connection drops, your shells keep running on the server for ten minutes. The console comes back by itself and shows the output you missed. This works on computers too, for example after a short sleep or a change of network.
+- Closing a console, signing out or losing access to a VM still ends its shells at once. Use tmux for anything that has to run longer.
+
 ## 2026-12-30 — Minimize an SSH workspace
 
 - Choose **Minimize** to visit Overview or check a VM while your terminals keep running in the same browser tab.

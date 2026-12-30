@@ -39,10 +39,15 @@ const REVOKED = [4001, 'Session revoked'] as const;
 // close() alone waits up to 30s for a peer that never acknowledges, and the
 // proxy keeps forwarding its input meanwhile. The close frame is a courtesy;
 // terminate() drops the connection now and fires 'close', which ends upstream.
+const revoked = new WeakSet<ConsoleSocket>();
 function revoke(ws: ConsoleSocket): void {
+  revoked.add(ws);
   try { ws.close(...REVOKED); } catch { /* the close frame is best-effort */ }
   ws.terminate();
 }
+
+/** Closed because access ended, so the console behind it must not be kept. */
+export const wasRevoked = (ws: ConsoleSocket): boolean => revoked.has(ws);
 
 // Register first, then re-read the session: a revocation that swept before the
 // registration has already deleted the row, and one that sweeps after it finds
@@ -67,6 +72,17 @@ export async function trackConsoleSocket(
   consoles.delete(ws);
   revoke(ws);
   return false;
+}
+
+/**
+ * Keep an SSH console without a socket (utils/consoleResume.ts) under the same
+ * checks as an open one: whatever would close its socket ends it. Returns how to
+ * take it out again.
+ */
+export function holdConsole(owner: ConsoleOwner, end: () => void): () => void {
+  const held: ConsoleSocket = { readyState: OPEN, close() {}, terminate: end, once() {}, on() {} };
+  consoles.set(held, owner);
+  return () => { consoles.delete(held); };
 }
 
 function closeWhere(match: (owner: ConsoleOwner) => boolean): number {

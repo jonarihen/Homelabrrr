@@ -4,10 +4,12 @@ import { useConfirm } from '../contexts/FeedbackContext.jsx';
 
 // Guards a dirty draft against being silently discarded: in-app navigation
 // (links, the browser Back button) asks for confirmation through the router,
-// and closing/reloading the tab triggers the browser's own prompt.
+// and closing/reloading the tab triggers the browser's own prompt. `message` can
+// also be all the options of the question. `keepsDraft(next, action)` lets a
+// navigation pass; `action` is 'POP' for Back and Forward.
 export default function useUnsavedChangesGuard(dirty, message = 'Discard unsaved changes?', keepsDraft) {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => (
-    dirty && currentLocation.pathname !== nextLocation.pathname && !keepsDraft?.(nextLocation)
+  const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => (
+    dirty && currentLocation.pathname !== nextLocation.pathname && !keepsDraft?.(nextLocation, historyAction)
   ));
 
   const confirm = useConfirm();
@@ -16,7 +18,7 @@ export default function useUnsavedChangesGuard(dirty, message = 'Discard unsaved
     // The blocker object is recreated on re-render; ask once per blocked navigation.
     if (blocker.state !== 'blocked' || asking.current) return;
     asking.current = true;
-    confirm({ message, confirmLabel: 'Discard', danger: true }).then((ok) => {
+    confirm(typeof message === 'string' ? { message, confirmLabel: 'Discard', danger: true } : message).then((ok) => {
       asking.current = false;
       if (ok) blocker.proceed();
       else blocker.reset();

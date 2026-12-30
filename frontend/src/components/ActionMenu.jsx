@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 // A button that opens a list of actions (ARIA menu button pattern). `items` is
 // a list of { label, icon, onSelect, disabled, hint, danger } with null for a
-// separator; `hint` is a second line, e.g. why an entry is unavailable.
-export default function ActionMenu({ label, icon, items, className }) {
+// separator; `hint` is a second line, e.g. why an entry is unavailable. `name`
+// names the menu when `label` is not plain text.
+export default function ActionMenu({ label, icon, items, className, name = label, caret = true }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const rootRef = useRef(null);
@@ -51,12 +52,12 @@ export default function ActionMenu({ label, icon, items, className }) {
         className={className}
       >
         {icon}{label}
-        <svg aria-hidden="true" className={`w-3 h-3 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+        {caret && <svg aria-hidden="true" className={`w-3 h-3 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
-        </svg>
+        </svg>}
       </button>
       {open && (
-        <div ref={menuRef} id={menuId} role="menu" aria-label={label} className="absolute right-0 top-full z-30 mt-1 w-64 max-w-[calc(100vw-3rem)] border border-gray-700 bg-gray-900 py-1">
+        <div ref={menuRef} id={menuId} role="menu" aria-label={name} className="absolute right-0 top-full z-30 mt-1 max-h-[calc(100dvh-5rem)] w-64 max-w-[calc(100vw-3rem)] overflow-y-auto border border-gray-700 bg-gray-900 py-1 pointer-coarse:w-72">
           {items.map((item, index) => (item === null
             ? <div key={`separator-${index}`} role="separator" className="my-1 border-t border-gray-800" />
             : (
@@ -72,7 +73,7 @@ export default function ActionMenu({ label, icon, items, className }) {
                   close();
                   item.onSelect();
                 }}
-                className={`flex w-full items-start gap-2.5 px-3 py-2 text-left text-xs outline-none transition-colors ${
+                className={`flex w-full items-start gap-2.5 px-3 py-2 text-left text-xs outline-none pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:text-sm transition-colors ${
                   item.disabled ? 'cursor-not-allowed text-gray-500 focus:bg-gray-800'
                     : item.danger ? 'text-red-400 hover:bg-red-900/20 focus:bg-red-900/20'
                       : 'text-gray-200 hover:bg-gray-800 hover:text-white focus:bg-gray-800 focus:text-white'
@@ -90,5 +91,16 @@ export default function ActionMenu({ label, icon, items, className }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** The same behind three dots, for a phone's toolbar. */
+export function MoreMenu({ items }) {
+  return (
+    <ActionMenu
+      label={<span className="sr-only">More actions</span>} name="More actions" caret={false} items={items}
+      icon={<svg aria-hidden="true" className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>}
+      className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-300 active:bg-gray-800"
+    />
   );
 }

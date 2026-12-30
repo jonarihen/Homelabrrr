@@ -10,6 +10,9 @@ export const CONSOLE_DEFAULTS = {
 };
 
 export const FONT_SIZE = { min: 9, max: 28 };
+// A phone keeps its own size, on the phone: what suits a monitor leaves room for
+// some forty characters there.
+export const TOUCH_FONT_SIZE = { min: 7, max: 28, fallback: 12 };
 
 // Fonts other than IBM Plex Mono are used when they are installed on the
 // viewer's computer; the fallback keeps the grid monospaced.

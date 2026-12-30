@@ -71,6 +71,14 @@ test('the console learns the login and key, and says when it can connect by itse
   assert.ok(connect.body.token);
   assert.match(connect.body.identity, /^[a-f0-9]{64}$/);
   await request(app).post('/ssh/connect').send({ node, vmid: 101, keyId: added.body.id, workspaceServer: 9999 }).expect(409);
+  // A console that is no longer held cannot be picked up again.
+  await request(app).post('/ssh/connect').send({ node, vmid: 101, keyId: added.body.id, resume: 'gone' }).expect(410);
+  const { sshSessions } = await import('./ssh.ts');
+  const { registerConsole } = await import('../utils/consoleResume.ts');
+  const held = registerConsole(sshSessions.get(connect.body.token), { attach() {}, end() {} });
+  const back = await request(app).post('/ssh/connect').send({ node, vmid: 101, keyId: added.body.id, resume: held.id }).expect(200);
+  assert.equal(sshSessions.get(back.body.token).resume, held.id);
+  held.forget();
   const second = (await request(app).get(url)).body;
   assert.deepEqual([second.username, second.complete, second.keyId], ['ubuntu', true, added.body.id]);
 

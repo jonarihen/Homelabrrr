@@ -249,8 +249,11 @@ test('split view keeps both connections, persists the focused pane and shows jus
   await page.setViewportSize({ width: 375, height: 760 });
   await button(page, 'From preset').click();
   await expect(tab(api, 'Shell')).toBeVisible();
+  await button(page, 'Servers, api-01').click();
   await expect(button(page, 'db-01, On demand')).toBeVisible();
-  await api.getByRole('button', { name: /Close server/ }).click();
+  await page.keyboard.press('Escape');
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Close server' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close server' }).click();
   await expect.poll(() => seen.projects[0].layout.active).toBeNull();
   await expect(page.getByRole('heading', { name: /My servers/ })).toBeVisible();
@@ -541,8 +544,9 @@ test('minimize preserves unsaved layout edits and closing still asks before disc
 test('logging out with a minimized workspace disconnects SSH and removes the terminal', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
   const seen = await setup(page, { servers: [entry(1)] });
-  await expect(button(page, 'api-01, Connected')).toBeVisible();
-  await button(page, 'Minimize workspace').click();
+  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toHaveCount(1);
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: 'Minimize workspace' }).click();
   await expect(page.getByRole('button', { name: /Restore workspace Storefront/i })).toBeInViewport();
   await button(page, 'Open navigation').click();
   await button(page, 'Logout').click();
