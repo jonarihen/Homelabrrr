@@ -1,8 +1,10 @@
-import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams, useMatch, useNavigate, useLocation } from 'react-router-dom';
 import { isValidVmRoute } from './utils/apiPath.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { ConsoleSessionsProvider } from './contexts/ConsoleSessionsContext.jsx';
 import { ConsoleSettingsProvider } from './contexts/ConsoleSettingsContext.jsx';
+import { MinimizedWorkspace, workspacePath } from './contexts/MinimizedWorkspace.js';
 import { FeedbackProvider } from './contexts/FeedbackContext.jsx';
 import ReauthPrompt from './components/account/ReauthPrompt.jsx';
 import Login from './pages/Login.jsx';
@@ -112,12 +114,53 @@ function RootRedirect() {
 // A data router (rather than <BrowserRouter>) so pages can block in-app
 // navigation while they hold unsaved changes (useBlocker).
 function RootLayout() {
+  const { user } = useAuth();
   return (
     <ConsoleSettingsProvider>
       <ConsoleSessionsProvider>
-        <Outlet />
+        <WorkspaceRoutes key={user?.id} />
       </ConsoleSessionsProvider>
     </ConsoleSettingsProvider>
+  );
+}
+
+// Keep the same component (and its SSH sockets) beside the route outlet.
+// Only an explicit minimize keeps a workspace alive outside /ssh.
+function WorkspaceRoutes() {
+  const match = useMatch(workspacePath);
+  const navigate = useNavigate();
+  const { pathname, search, hash } = useLocation();
+  const [kept, setKept] = useState(null);
+  const [notice, setNotice] = useState('');
+
+  // Both Close workspace and browser history can take us to the directory.
+  // Never bring a closed project's sockets back on a later navigation.
+  useEffect(() => {
+    if (kept && match && match.params.workspaceId !== kept.id) setKept(null);
+  }, [match, kept]);
+
+  const minimize = (project) => {
+    setKept({ ...kept, id: String(project.id), name: project.name });
+    navigate(kept?.returnTo || '/welcome');
+  };
+  const restore = () => {
+    setKept({ ...kept, returnTo: { pathname, search, hash } });
+    navigate('/ssh/' + kept.id);
+  };
+  return (
+    <>
+      {(match || kept) && (
+        <PrivateRoute>
+          <SSHWorkspacesPage workspaceId={match ? match.params.workspaceId : kept.id}
+            minimized={!match} onMinimize={minimize} onNotice={setNotice} />
+        </PrivateRoute>
+      )}
+      {!match && (
+        <MinimizedWorkspace.Provider value={kept && { name: kept.name, restore, notice }}>
+          <Outlet />
+        </MinimizedWorkspace.Provider>
+      )}
+    </>
   );
 }
 
@@ -137,7 +180,8 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/vm/:node/:vmid/:tab?/:view?" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />
     <Route path="/vnc/:node/:vmid" element={<PrivateRoute><VmRoute><VNCPage /></VmRoute></PrivateRoute>} />
     <Route path="/ssh/:node/:vmid" element={<PrivateRoute><VmRoute><SSHPage /></VmRoute></PrivateRoute>} />
-    <Route path="/ssh/:workspaceId?" element={<PrivateRoute><SSHWorkspacesPage /></PrivateRoute>} />
+    {/* WorkspaceRoutes renders this page across route changes. */}
+    <Route path={workspacePath} element={null} />
     <Route path="/provision" element={<PrivateRoute><ProvisionPage /></PrivateRoute>} />
     <Route path="/websites" element={<PrivateRoute><WebsitesPage /></PrivateRoute>} />
     <Route path="/ssh-keys" element={<PrivateRoute><SSHKeysPage /></PrivateRoute>} />

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useEffectEvent, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { matchPath, useNavigate } from 'react-router-dom';
+import { workspacePath } from '../../contexts/MinimizedWorkspace.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
 import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
+import useUnsavedChangesGuard, { useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
 import { EditServer, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
@@ -38,11 +40,29 @@ function StatusDot({ value }) {
   return <span aria-hidden="true" className={'aaris-led ' + color} />;
 }
 
-export default function Workspace({ project, onSaved, directory }) {
+// React Router supports a single blocker. Leave it to the foreground page
+// while the workspace is minimized, even if a save is still running.
+function SaveGuard({ dirty, keepAlive }) {
+  useUnsavedChangesGuard(dirty, 'The layout has not finished saving. Leave and lose unsaved changes?',
+    (next) => keepAlive.current && !matchPath(workspacePath, next.pathname));
+  return null;
+}
+
+export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
   const { layout, update, saving, failure, retry, savePreset } = useWorkspaceLayout(project, onSaved);
+  const dirty = saving || !!failure;
+  useUnloadGuard(minimized && dirty);
+  // Only this mounted instance survives a minimize. A browser history entry
+  // from an earlier visit must never bypass the unsaved-changes prompt.
+  const keepAlive = useRef(false);
+  const minimize = () => {
+    keepAlive.current = true;
+    onMinimize();
+  };
+  const hidden = minimized || !directory.verified;
   const { active, servers, split } = layout;
   const [wide, setWide] = useState(() => window.matchMedia(desktop).matches);
   const [launched, setLaunched] = useState(() => new Set(active ? [active] : []));
@@ -57,6 +77,10 @@ export default function Workspace({ project, onSaved, directory }) {
   const report = useCallback((id, change) => {
     setStates((all) => ({ ...all, [id]: { ...all[id], ...change } }));
   }, []);
+  const notice = failure ? 'Layout not saved'
+    : servers.some(({ id }) => byId.has(id) && canReconnect(states[id]?.status)) ? 'Check connection'
+    : servers.some(({ id }) => byId.has(id) && states[id]?.unread) ? 'New output' : '';
+  useEffect(() => { onNotice(minimized ? notice : ''); }, [minimized, notice, onNotice]);
 
   useEffect(() => {
     const media = window.matchMedia(desktop);
@@ -68,8 +92,8 @@ export default function Workspace({ project, onSaved, directory }) {
   // Restore both visible panes on desktop. A narrow screen initially opens
   // only the focused server and never discards a saved desktop split.
   useEffect(() => {
-    if (wide && split) setLaunched((ids) => split.every((id) => ids.has(id)) ? ids : new Set([...ids, ...split]));
-  }, [wide, split]);
+    if (!hidden && wide && split) setLaunched((ids) => split.every((id) => ids.has(id)) ? ids : new Set([...ids, ...split]));
+  }, [hidden, wide, split]);
 
   const open = (id, tab, beside = false) => {
     if (servers.length >= 24 && !servers.some((s) => s.id === id)) return toast.error('At most 24 servers per workspace.');
@@ -119,10 +143,14 @@ export default function Workspace({ project, onSaved, directory }) {
     event.stopPropagation();
   });
   useEffect(() => {
+    if (hidden) {
+      setDialog(null);
+      return;
+    }
     // Capture before xterm can forward a shortcut to the remote shell.
     window.addEventListener('keydown', onShortcut, true);
     return () => window.removeEventListener('keydown', onShortcut, true);
-  }, []);
+  }, [hidden]);
 
   const leave = async () => {
     if (launched.size && !failure && !await confirm({ title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' })) return;
@@ -136,17 +164,18 @@ export default function Workspace({ project, onSaved, directory }) {
   const waiting = servers.filter((s) => !launched.has(s.id) && byId.has(s.id) && byId.get(s.id).status !== 'stopped');
   const connectAll = () => setLaunched(new Set([...launched, ...waiting.map((s) => s.id)]));
   return (
-    <div className="flex h-dvh flex-col bg-gray-950 text-gray-100">
+    <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} inert={minimized}>
+      {!minimized && <SaveGuard dirty={dirty} keepAlive={keepAlive} />}
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
         <button type="button" className={control} disabled={saving} onClick={leave} aria-label="Close workspace" title="Close workspace">
           <span aria-hidden="true" className="text-base">←</span> Workspaces
         </button>
         <h1 className="mr-auto max-w-[50vw] truncate border-l border-gray-700 pl-4 text-sm font-medium" title={project.name}>{project.name}</h1>
-        <button type="button" className={control + ' border border-gray-700'} onClick={() => setDialog({ switcher: true })} aria-label="Quick switch" aria-keyshortcuts="Control+k">
+        <button type="button" disabled={hidden} className={control + ' border border-gray-700'} onClick={() => setDialog({ switcher: true })} aria-label="Quick switch" aria-keyshortcuts="Control+k">
           <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
           Quick switch <kbd className="hidden text-[11px] text-gray-400 sm:inline">Ctrl K</kbd>
         </button>
-        {wide && !browsing && active && (
+        {!hidden && wide && !browsing && active && (
           <button type="button" className={control} disabled={!split && !byId.has(active)} onClick={() => split
             ? update((current) => ({ active: current.active, servers: current.servers }))
             : setDialog({ switcher: true, beside: active })}>
@@ -156,7 +185,12 @@ export default function Workspace({ project, onSaved, directory }) {
         )}
         <button type="button" className={control} aria-label="Workspace shortcuts" title="Keyboard shortcuts" onClick={() => setDialog({ help: true })}>?</button>
         <span role="status" className="text-xs text-gray-400">{failure ? 'Not saved' : saving ? 'Saving…' : '✓ Autosaved'}</span>
-        <button type="button" disabled={saving || !!failure || !servers.length} onClick={preset} className={control + ' border border-gray-700'}>{project.preset ? 'Update preset' : 'Save preset'}</button>
+        <button type="button" disabled={hidden || saving || !!failure || !servers.length} onClick={preset} className={control + ' border border-gray-700'}>{project.preset ? 'Update preset' : 'Save preset'}</button>
+        <button type="button" className={control + ' border border-orange-500/50 bg-orange-500/10 !text-orange-300 hover:!bg-orange-500/20'}
+          onClick={minimize} aria-label="Minimize workspace" title="Minimize and keep SSH sessions open">
+          <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 17h16" /></svg>
+          Minimize
+        </button>
       </header>
       {failure && (
         <div role="alert" className="flex flex-wrap items-center gap-4 border-b border-red-900 bg-red-950/40 px-4 py-2 text-xs text-red-200">
@@ -164,7 +198,15 @@ export default function Workspace({ project, onSaved, directory }) {
           <button type="button" className="underline" onClick={failure.conflict ? () => window.location.reload() : retry}>{failure.conflict ? 'Reload' : 'Retry'}</button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {!minimized && !directory.verified && (
+        <div role="status" className="m-auto p-5 text-center text-sm text-gray-300">
+          {directory.refreshing ? 'Checking assigned servers…' : <>
+            <p>Could not verify your assigned servers.</p>
+            <button type="button" className={control + ' mt-3 border border-gray-700'} onClick={directory.refresh}>Retry verification</button>
+          </>}
+        </div>
+      )}
+      <div className={hidden ? 'hidden' : 'flex min-h-0 flex-1 flex-col md:flex-row'} inert={hidden}>
         <aside className={'flex shrink-0 border-gray-800 bg-gray-900 max-md:max-h-[30dvh] max-md:flex-col max-md:border-b md:flex-col md:border-r ' + (collapsed ? 'md:w-12' : 'md:w-56')}>
           <div className="flex shrink-0 items-center border-b border-gray-800">
             <button type="button" onClick={() => setBrowsing(true)} aria-pressed={browsing} className={control + ' h-11 flex-1 !justify-start !px-4 ' + (browsing ? 'bg-gray-800 text-white' : '')} title="My servers">
@@ -213,8 +255,8 @@ export default function Workspace({ project, onSaved, directory }) {
             {servers.map((server) => {
               const { id, label, color } = server;
               const vm = byId.get(id);
-              const visible = !browsing && panes.includes(id);
-              const focused = active === id;
+              const visible = !hidden && !browsing && panes.includes(id);
+              const focused = !hidden && active === id;
               const focus = () => { if (visible && !focused) open(id); };
               if (!visible && !launched.has(id)) return null;
               return (
@@ -251,9 +293,9 @@ export default function Workspace({ project, onSaved, directory }) {
           </div>
         </main>
       </div>
-      {dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onClose={() => setDialog(null)} />}
-      {dialog?.help && <WorkspaceHelp onClose={() => setDialog(null)} />}
-      {edit && byId.has(edit.id) && <EditServer server={edit} name={byId.get(edit.id).name} onClose={() => setDialog(null)}
+      {!hidden && dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onClose={() => setDialog(null)} />}
+      {!minimized && dialog?.help && <WorkspaceHelp onClose={() => setDialog(null)} />}
+      {!hidden && edit && byId.has(edit.id) && <EditServer server={edit} name={byId.get(edit.id).name} onClose={() => setDialog(null)}
         onSave={(details) => update((current) => ({ ...current, servers: current.servers.map((s) => s.id === edit.id ? { ...s, ...details } : s) }))} />}
     </div>
   );

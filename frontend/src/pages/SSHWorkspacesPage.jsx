@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import api from '../api.js';
 import Layout from '../components/Layout.jsx';
 import Modal from '../components/Modal.jsx';
 import ServerDirectory from '../components/ssh/ServerDirectory.jsx';
 import Workspace from '../components/ssh/Workspace.jsx';
-import { useAuth } from '../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { showServer } from '../utils/workspaceLayout.js';
@@ -13,44 +12,56 @@ import { isValidVmRoute } from '../utils/apiPath.js';
 
 const base = '/ssh/workspaces';
 
-export default function SSHWorkspacesPage() {
-  const { user } = useAuth();
-  return <Workspaces key={user.id} />;
-}
-
-function Workspaces() {
-  const { workspaceId } = useParams();
+export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, onNotice }) {
   const navigate = useNavigate();
   const [projects, setProjects] = useState(null);
   const [vms, setVms] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [directoryState, setDirectoryState] = useState('checking');
+  const request = useRef(null);
   const [error, setError] = useState('');
   const [name, setName] = useState(null);
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
   const current = projects?.find((p) => String(p.id) === workspaceId);
-  useDocumentTitle(current ? current.name + ' · SSH' : 'SSH Workspaces');
+  useDocumentTitle(current ? current.name + ' · SSH' : 'SSH Workspaces', !minimized);
 
-  const refresh = useCallback(async (signal) => {
-    setLoading(true);
+  const refresh = useCallback(async (verify) => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setDirectoryState(verify ? 'checking' : 'refreshing');
     try {
       const { data } = await api.get(base + '/servers', { signal });
-      if (!signal?.aborted) setVms(data.filter((vm) => isValidVmRoute(vm.nodeRef, vm.vmid))
+      if (signal.aborted) return;
+      setVms(data.filter((vm) => isValidVmRoute(vm.nodeRef, vm.vmid))
         .sort((a, b) => Number(!!b.id) - Number(!!a.id) || a.name.localeCompare(b.name, undefined, { numeric: true })));
+      setDirectoryState('ready');
     } catch {
-      if (!signal?.aborted) toast.error('Could not load the SSH servers.');
-    } finally { if (!signal?.aborted) setLoading(false); }
+      if (signal.aborted) return;
+      setDirectoryState(verify ? 'failed' : 'ready');
+      if (!verify) toast.error('Could not load the SSH servers.');
+    }
   }, [toast]);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    refresh(signal);
     api.get(base, { signal }).then(({ data }) => { if (!signal.aborted) setProjects(data); })
       .catch(() => { if (!signal.aborted) setError('Could not load your workspaces.'); });
     return () => controller.abort();
-  }, [refresh]);
+  }, []);
+
+  // Recheck assignments on restore without replacing the live layout.
+  useEffect(() => {
+    if (minimized) {
+      setDirectoryState('checking');
+      return;
+    }
+    refresh(true);
+    return () => request.current?.abort();
+  }, [minimized, refresh]);
 
   const saved = useCallback((project) => {
     setProjects((list) => [project, ...list.filter((p) => p.id !== project.id)]);
@@ -90,10 +101,15 @@ function Workspaces() {
     });
   };
 
-  if (error || (!vms && !loading && projects)) return <Layout><div role="alert" className="p-6 text-gray-300">{error || 'Could not load the SSH servers.'} <button type="button" className="text-orange-400" onClick={() => window.location.reload()}>Reload</button></div></Layout>;
-  if (!projects || !vms) return <div role="status" className="p-6 text-sm text-gray-400">Loading SSH workspaces…</div>;
-  const directory = { vms, refresh: () => refresh(), refreshing: loading };
-  if (current) return <Workspace key={current.id} project={current} onSaved={saved} directory={directory} />;
+  const verified = directoryState === 'ready' || directoryState === 'refreshing';
+  const refreshing = directoryState === 'checking' || directoryState === 'refreshing';
+  // Only an already mounted workspace may keep the previous directory while
+  // checking access. Never expose those cached entries on the project list.
+  if (error || (directoryState === 'failed' && (!vms || !current))) return <Layout><div role="alert" className="p-6 text-gray-300">{error || 'Could not load the SSH servers.'} <button type="button" className="text-orange-400" onClick={() => window.location.reload()}>Reload</button></div></Layout>;
+  if (!projects || !vms || (!current && !verified)) return <div role="status" className="p-6 text-sm text-gray-400">Loading SSH workspaces…</div>;
+  const directory = { vms, refresh: () => refresh(!verified), refreshing, verified };
+  if (current) return <Workspace key={current.id} project={current} onSaved={saved} directory={directory}
+    minimized={minimized} onMinimize={() => onMinimize(current)} onNotice={onNotice} />;
 
   return (
     <Layout>

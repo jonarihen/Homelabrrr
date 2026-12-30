@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-30 — Minimize an SSH workspace
+
+- Choose **Minimize** to visit Overview or check a VM while your terminals keep running in the same browser tab.
+- Select **Restore SSH** in the sidebar or the workspace name at the top of your phone. A dot marks new output. Your split, selected tabs and scrollback stay in place.
+- Restore from a VM page and the next **Minimize** takes you back to that page. Use **← Workspaces** to disconnect and return to the workspace list.
+
+![Minimize in the toolbar above two SSH terminals](docs/screenshots/changelog/2026-12-30-ssh-minimize.png)
+![Restore SSH in the Overview sidebar with new output in the Storefront workspace](docs/screenshots/changelog/2026-12-30-ssh-restore.png)
+
 ## 2026-12-30 — Side-by-side SSH terminals and quick switching
 
 - Choose **Split view** to work on two servers at once. The orange line marks the focused pane. Switching to a third server replaces that pane and keeps the others connected.
