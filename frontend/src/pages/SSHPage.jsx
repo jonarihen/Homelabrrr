@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
-import useUnsavedChangesGuard from '../hooks/useUnsavedChangesGuard.js';
+import useUnsavedChangesGuard, { UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
 import useVmName from '../hooks/useVmName.js';
 import SSHSessionPanel from '../components/SSHSessionPanel.jsx';
 import { isConnected } from '../utils/consoleStatus.js';
@@ -19,8 +19,10 @@ export default function SSHPage() {
   const uncovered = useUncovered();
   const [connected, setConnected] = useState(false);
   const onStatus = useCallback((status) => setConnected(isConnected(status)), []);
+  const [unsaved, setUnsaved] = useState(false);
   // On a phone, Back is a swipe from the edge: too easy to end a session with.
-  useUnsavedChangesGuard(phone && connected, LEAVE);
+  useUnsavedChangesGuard((phone && connected) || unsaved, unsaved ? UNSAVED_FILE : LEAVE);
+  const [search] = useSearchParams();
 
   const vm = { node, vmid: Number(vmid), nodeRef: node, name: vmName };
   const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
@@ -30,6 +32,8 @@ export default function SSHPage() {
       <SSHSessionPanel
         vm={vm}
         onStatus={onStatus}
+        files={search.get('view') === 'files'}
+        onUnsaved={setUnsaved}
         menu={document.fullscreenEnabled ? [{ label: 'Fullscreen', icon: FULLSCREEN, onSelect: fullscreen }] : []}
         leading={(
           <div className={phone ? 'flex h-11 max-w-[45vw] shrink-0 items-center border-r border-gray-800 pr-3' : 'mr-2 flex shrink-0 items-center gap-2 border-r border-gray-800 pr-3'}>

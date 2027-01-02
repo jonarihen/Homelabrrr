@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { createHash } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import Busboy from 'busboy';
 import ssh2 from 'ssh2';
@@ -16,10 +17,10 @@ import { createSshConnection } from '../utils/sshConnect.ts';
 import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTargetPolicy.ts';
 import { logAudit } from '../utils/audit.ts';
 import { sftpClientError } from '../utils/sftpError.ts';
-import { readDirectory } from '../utils/sftpList.ts';
+import { readDirectory, readLinks, readSmallFile } from '../utils/sftpList.ts';
 import { log } from '../utils/logger.ts';
 import { boundedString } from '../utils/validation.ts';
-import { sftpSessions, revokeUserSftpSessions } from '../utils/sftpSessions.ts';
+import { keepConnection, sftpSessions, revokeUserSftpSessions, takeConnection, type OpenSftp } from '../utils/sftpSessions.ts';
 import { getGlobalSshConfig, getUserSshConfig } from '../utils/sshConfigLookup.ts';
 
 export { sftpSessions } from '../utils/sftpSessions.ts';
@@ -115,8 +116,8 @@ async function resolveSession(req, token, deny) {
 /** Open an SSH connection and start the SFTP subsystem, returning both. */
 // `signal` (optional) aborts the handshake and the subsystem request when the
 // caller's client goes away before the SFTP channel is ready.
-async function openSftp(sess, signal?: AbortSignal) {
-  const conn = await createSshConnection({
+async function openSftp(sess, signal?: AbortSignal): Promise<OpenSftp> {
+  const conn: any = await createSshConnection({
     host: sess.host,
     port: sess.port,
     username: sess.username,
@@ -131,6 +132,8 @@ async function openSftp(sess, signal?: AbortSignal) {
         conn.end();
         return reject(err);
       }
+      // A connection that is kept can end before the next operation wants it.
+      for (const source of [conn, sftp]) source.on('close', () => { if (sess.kept?.conn === conn) takeConnection(sess)?.conn.end(); });
       resolve({ conn, sftp });
     });
   });
@@ -139,31 +142,37 @@ async function openSftp(sess, signal?: AbortSignal) {
 // The server is the member's own guest, so no reply from it can be counted on.
 // Each short operation (connect, subsystem and command) is raced against one
 // deadline that also drops the connection; it ends early if the client leaves.
+// One that succeeds leaves its connection for the next (utils/sftpSessions.ts).
 // Listings are additionally capped in utils/sftpList.ts.
 const SFTP_OP_TIMEOUT_MS = 60_000;
 
 async function runSftpOperation<T>(sess, res, operation: (sftp) => Promise<T>): Promise<T> {
   const abort = new AbortController();
-  let conn;
+  let opened: OpenSftp | undefined;
   let timer;
-  res.on('close', () => { abort.abort(); conn?.end(); });
+  const hangUp = () => { abort.abort(); opened?.conn.end(); };
+  res.on('close', hangUp);
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      abort.abort();
-      conn?.end();
+      hangUp();
       reject(Object.assign(new Error('SFTP operation timed out'), { code: 'ETIMEDOUT' }));
     }, SFTP_OP_TIMEOUT_MS);
     timer.unref?.();
   });
   try {
-    return await Promise.race([expired, (async () => {
-      const opened = await openSftp(sess, abort.signal);
-      conn = opened.conn;
+    const result = await Promise.race([expired, (async () => {
+      opened = takeConnection(sess) ?? await openSftp(sess, abort.signal);
       return operation(opened.sftp);
     })()]);
+    if (!abort.signal.aborted) {
+      keepConnection(sess, opened!);
+      opened = undefined;
+    }
+    return result;
   } finally {
     clearTimeout(timer);
-    conn?.end();
+    res.off('close', hangUp);
+    opened?.conn.end();
   }
 }
 
@@ -243,7 +252,7 @@ router.post('/ls', async (req, res) => {
   if (!sess) return;
 
   try {
-    const { resolvedPath, list, truncated } = await runSftpOperation(sess, res, async (sftp) => {
+    const { resolvedPath, list, links, truncated } = await runSftpOperation(sess, res, async (sftp) => {
       // Resolve '.' or '~' to the actual absolute path. This one deliberately has
       // no `reject`: a server that cannot realpath still gets the listing attempt
       // against the path as given, and readdir below reports the real failure.
@@ -251,15 +260,22 @@ router.post('/ls', async (req, res) => {
         sftp.realpath(dirPath, (err, absPath) => (err ? resolve(dirPath) : resolve(absPath)));
       });
       const listing = await readDirectory(sftp, resolvedPath as string);
-      return { resolvedPath, list: listing.entries, truncated: listing.truncated };
+      const links = await readLinks(sftp, resolvedPath as string, listing.entries);
+      return { resolvedPath, list: listing.entries, links, truncated: listing.truncated };
     });
 
-    const entries = list.map((e) => ({
-      name: e.filename,
-      type: e.attrs.isDirectory() ? 'directory' : e.attrs.isSymbolicLink() ? 'symlink' : 'file',
-      size: e.attrs.size,
-      modifyTime: e.attrs.mtime * 1000,
-    }));
+    const entries = list.map((e) => {
+      const target = links.get(e.filename);
+      const { size, mtime } = target || e.attrs;
+      return {
+        name: e.filename,
+        type: e.attrs.isDirectory() ? 'directory' : e.attrs.isSymbolicLink() ? 'symlink' : 'file',
+        // Where a link leads, so it can be opened like what it stands for.
+        ...(target ? { target: target.isDirectory() ? 'directory' : 'file' } : {}),
+        size,
+        modifyTime: mtime * 1000,
+      };
+    });
 
     // Sort: directories first, then alphabetical
     entries.sort((a, b) => {
@@ -343,18 +359,53 @@ router.get('/download', async (req, res) => {
   }
 });
 
+const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+
+// What the browser shows is held in memory on the way: text up to 1 MB and
+// photos. Anything bigger is a download, which is streamed.
+const READ_MAX_BYTES = 16 * 1024 * 1024;
+
+/** The content of a small file, with the hash that /save wants to see again. */
+router.post('/read', async (req, res) => {
+  const { token, path: filePath } = req.body;
+  const sess = await resolveSession(req, token, (status, body) => res.status(status).json(body));
+  if (!sess) return;
+  if (!filePath) return res.status(400).json({ error: 'path is required' });
+  const max = Math.min(Number.parseInt(req.body.max, 10) || READ_MAX_BYTES, READ_MAX_BYTES);
+
+  try {
+    const data = await runSftpOperation(sess, res, async (sftp) => {
+      const attrs = await new Promise<any>((resolve, reject) => {
+        sftp.stat(filePath, (err, found) => (err ? reject(err) : resolve(found)));
+      });
+      // A pipe or a device would never end.
+      if (!attrs.isFile()) throw Object.assign(new Error('Only regular files can be opened'), { status: 400, code: 'SFTP_NOT_A_FILE' });
+      return attrs.size > max ? null : readSmallFile(sftp, filePath, max);
+    });
+    if (!data) return res.status(413).json({ error: 'This file is too large to open here', code: 'SFTP_FILE_TOO_LARGE' });
+    res.set({ 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'X-File-Hash': sha256(data) });
+    res.send(data);
+  } catch (err) {
+    sendSftpError(req, res, err);
+  }
+});
+
 /**
- * Upload a file to a remote directory.
+ * Receive one file: an upload, or a text file from the editor.
  *
  * The multipart body is piped straight into the SFTP write stream, so an upload
  * never lands in this process's memory and the only ceiling on its size is free
  * space on the remote host. `token` and `path` are sent ahead of the file part,
  * which lets the session be checked before any bytes reach the guest.
+ *
+ * A file that exists is replaced only with `replace`. An upload names a folder in
+ * `path`, the editor the file itself. The editor can also send `hash`, the
+ * SHA-256 of what it opened: then a file that is different by now is left alone.
  */
-router.post('/upload', (req, res) => {
+function receiveFile(req, res, saving: boolean) {
   let bb;
   try {
-    // 'token', 'path' and 'replace' come before the one file. Without limits
+    // 'token', 'path' and 'replace' or 'hash' come before the one file. Without limits
     // busboy buffers unlimited fields of up to 1 MiB each before any token check.
     // (partsLimit fires on reaching the number, hence one more than needed.)
     bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 3, parts: 5, fieldSize: 8192 } });
@@ -386,7 +437,7 @@ router.post('/upload', (req, res) => {
     // Fire-and-forget: the upload has already completed and the response is
     // being sent from a non-async stream callback, so the audit write cannot be
     // awaited — never let an audit failure disrupt the reply (M13).
-    if (sess) logAudit(req, 'sftp_upload', `${sess.node}/${sess.vmid}`, `${pathAuditMetadata(body.path)}; bytes=${body.size}`)
+    if (sess) logAudit(req, saving ? 'sftp_save' : 'sftp_upload', `${sess.node}/${sess.vmid}`, `${pathAuditMetadata(body.path)}; bytes=${body.size}`)
       .catch((err) => log('warn', 'sftp_upload_audit_failed', { requestId: req.requestId, error: err?.message }));
     if (!res.headersSent && res.writable) res.json(body);
   });
@@ -405,7 +456,7 @@ router.post('/upload', (req, res) => {
   });
 
   bb.on('field', (name, value, info) => {
-    if (!['token', 'path', 'replace'].includes(name) || info?.valueTruncated) return fail(400, 'Unexpected form field');
+    if (!['token', 'path', 'replace', ...(saving ? ['hash'] : [])].includes(name) || info?.valueTruncated) return fail(400, 'Unexpected form field');
     fields[name] = value;
   });
   bb.on('fieldsLimit', () => fail(400, 'Too many form fields'));
@@ -418,10 +469,9 @@ router.post('/upload', (req, res) => {
     if (settled || sawFile || name !== 'file') return fileStream.resume();
     sawFile = true;
 
-    const filename = basename(info.filename || '');
+    const filename = basename((saving ? fields.path : info.filename) || '');
     if (!filename) return fail(400, 'No file uploaded');
-    const remotePath = posix.join(fields.path || '/', filename);
-    const tempPath = posix.join(posix.dirname(remotePath), `.homelabrrr-upload-${uuidv4()}.tmp`);
+    let remotePath = saving ? fields.path : posix.join(fields.path || '/', filename);
 
     // Hold the part until the SSH channel is up; backpressure keeps the client
     // from running ahead of us.
@@ -433,6 +483,10 @@ router.post('/upload', (req, res) => {
       const { conn: sshConn, sftp } = await openSftp(sess);
       if (settled) return sshConn.end();
       conn = sshConn;
+      // Like other editors, this one follows a link: the file behind it is
+      // replaced and the link stays.
+      if (saving) remotePath = await new Promise((resolve) => sftp.realpath(fields.path, (err, real) => resolve(err ? fields.path : real)));
+      const tempPath = posix.join(posix.dirname(remotePath), `.homelabrrr-upload-${uuidv4()}.tmp`);
 
       const readDestination = () => new Promise((resolve, reject) => {
         sftp.lstat(remotePath, (err, attrs) => {
@@ -461,9 +515,14 @@ router.post('/upload', (req, res) => {
       };
       const destination = await readDestination();
       if (settled || !canReplace(destination)) return;
+      const changed = () => fail(409, {
+        error: saving ? 'The file changed on the server since it was opened' : 'The destination changed during the upload; retry the upload',
+        code: 'SFTP_DESTINATION_CHANGED', requestId: req.requestId,
+      });
+      if (fields.hash && !destination) return changed();
       // The browser asks before it replaces a file it can see. This catches one
       // that appeared since, so an upload never replaces anything unasked.
-      if (destination && fields.replace !== '1') {
+      if (destination && !fields.hash && fields.replace !== '1') {
         return fail(409, { error: `${filename} already exists in this folder`, code: 'SFTP_DESTINATION_EXISTS', requestId: req.requestId });
       }
       const destinationUnchanged = async () => {
@@ -472,7 +531,7 @@ router.post('/upload', (req, res) => {
         if (settled || !canReplace(current)) return false;
         if (Boolean(current) !== Boolean(destination)
           || (current && ['uid', 'gid', 'mode', 'size', 'mtime'].some((key) => current[key] !== destination[key]))) {
-          fail(409, { error: 'The destination changed during the upload; retry the upload', code: 'SFTP_DESTINATION_CHANGED', requestId: req.requestId });
+          changed();
           return false;
         }
         return true;
@@ -493,6 +552,7 @@ router.post('/upload', (req, res) => {
       if (settled) return;
 
       const writeStream = sftp.createWriteStream(tempPath, { handle, autoClose: false });
+      const written = saving ? createHash('sha256') : null;
       let prepared = false;
       let bytes = 0;
       let touched = Date.now();
@@ -504,6 +564,7 @@ router.post('/upload', (req, res) => {
 
       fileStream.on('data', (chunk) => {
         bytes += chunk.length;
+        written?.update(chunk);
         // A transfer measured in gigabytes can outlive TOKEN_TTL, which would
         // then reject every remaining file in the batch. Keep it warm.
         const now = Date.now();
@@ -554,7 +615,7 @@ router.post('/upload', (req, res) => {
         if (!prepared || !writeStream.writableFinished) return fail(500, 'Upload did not complete');
         const renamed = (err) => {
           if (err) return fail(500, uploadFailure(req, err));
-          succeed({ ok: true, path: remotePath, size: bytes });
+          succeed({ ok: true, path: remotePath, size: bytes, ...(written ? { hash: written.digest('hex') } : {}) });
         };
         const commit = async () => {
           const rename = () => {
@@ -562,6 +623,12 @@ router.post('/upload', (req, res) => {
               if (unchanged) sftp.rename(tempPath, remotePath, renamed);
             }).catch((err) => fail(500, uploadFailure(req, err)));
           };
+          // Size and time can look the same after a quick edit; the content cannot.
+          // Compared last, right before the rename.
+          if (fields.hash) {
+            const now = await readSmallFile(sftp, remotePath, READ_MAX_BYTES);
+            if (!now || sha256(now) !== fields.hash) return changed();
+          }
           if (!await destinationUnchanged()) return;
           if (typeof sftp.ext_openssh_rename !== 'function') return rename();
           try {
@@ -591,7 +658,13 @@ router.post('/upload', (req, res) => {
   res.on('close', () => fail(499, 'Upload aborted'));
 
   req.pipe(bb);
-});
+}
+
+/** Upload a file to a remote directory. */
+router.post('/upload', (req, res) => receiveFile(req, res, false));
+
+/** Save a text file that was opened in the editor. */
+router.post('/save', (req, res) => receiveFile(req, res, true));
 
 const lstat = (sftp, path) => new Promise<any>((resolve) => {
   sftp.lstat(path, (err, attrs) => resolve(err ? null : attrs));

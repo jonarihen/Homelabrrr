@@ -7,7 +7,7 @@ import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
 import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
-import useUnsavedChangesGuard, { useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
+import useUnsavedChangesGuard, { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
 import { EditServer, ServerSheet, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
@@ -23,6 +23,7 @@ function LiveServer({ vm, server, workspaceId, visible, focused, update, report,
   const { id } = server;
   const status = useCallback((value, target) => report(id, { status: value, target }), [id, report]);
   const activity = useCallback((unread) => report(id, { unread }), [id, report]);
+  const noteUnsaved = useCallback((unsaved) => report(id, { unsaved }), [id, report]);
   const snapshot = useCallback((terminals) => {
     update((layout) => {
       const current = layout.servers.find((s) => s.id === id);
@@ -34,7 +35,7 @@ function LiveServer({ vm, server, workspaceId, visible, focused, update, report,
 
   return (
     <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} focused={focused}
-      onLayout={snapshot} onStatus={status} onActivity={activity} tabRequest={tabRequest} leading={leading} menu={menu} />
+      onLayout={snapshot} onStatus={status} onActivity={activity} onUnsaved={noteUnsaved} tabRequest={tabRequest} leading={leading} menu={menu} />
   );
 }
 
@@ -45,11 +46,11 @@ function StatusDot({ value }) {
 
 // React Router supports a single blocker. Leave it to the foreground page
 // while the workspace is minimized, even if a save is still running.
-function SaveGuard({ dirty, keepAlive, live }) {
+function SaveGuard({ dirty, unsaved, keepAlive, live }) {
   // A phone's Back is too easy to hit to let it end a session without a word.
   // To another page it minimizes the workspace instead (WorkspaceRoutes).
-  const leaving = live && !dirty;
-  useUnsavedChangesGuard(dirty || leaving, leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
+  const leaving = live && !dirty && !unsaved;
+  useUnsavedChangesGuard(dirty || unsaved || leaving, unsaved ? UNSAVED_FILE : leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
     (next, action) => ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
   return null;
 }
@@ -82,6 +83,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   // A tablet counts as a phone while its keyboard takes half the screen.
   const panes = wide && split && !phone ? split : [active];
   const uncovered = useUncovered();
+  // A file open in the editor of one of the servers.
+  const unsaved = servers.some(({ id }) => states[id]?.unsaved);
   const edit = servers.find((s) => s.id === dialog?.edit);
   const report = useCallback((id, change) => {
     setStates((all) => ({ ...all, [id]: { ...all[id], ...change } }));
@@ -125,7 +128,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
 
   const close = async (id) => {
     const vm = byId.get(id);
-    if (vm && !await confirm({ title: 'Close ' + vm.name + '?', message: 'Remove this server from the layout and disconnect its shells. Remote tmux sessions keep running.', confirmLabel: 'Close server' })) return;
+    if (states[id]?.unsaved) { if (!await confirm(UNSAVED_FILE)) return; }
+    else if (vm && !await confirm({ title: 'Close ' + vm.name + '?', message: 'Remove this server from the layout and disconnect its shells. Remote tmux sessions keep running.', confirmLabel: 'Close server' })) return;
     update((current) => removeServer(current, id, launched));
     setLaunched((ids) => { const changed = new Set(ids); changed.delete(id); return changed; });
     setStates((all) => { const next = { ...all }; delete next[id]; return next; });
@@ -168,7 +172,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   }, [hidden]);
 
   const leave = async () => {
-    if (launched.size && !failure && !await confirm(CLOSE)) return;
+    // The guard asks about an unsaved file, and one question is enough.
+    if (launched.size && !failure && !unsaved && !await confirm(CLOSE)) return;
     navigate('/ssh');
   };
 
@@ -218,7 +223,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   );
   return (
     <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} style={uncovered} inert={minimized}>
-      {!minimized && <SaveGuard dirty={dirty} keepAlive={keepAlive} live={backMinimizes} />}
+      {!minimized && <SaveGuard dirty={dirty} unsaved={unsaved} keepAlive={keepAlive} live={backMinimizes} />}
       {!phone && <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
         <button type="button" className={control} disabled={saving} onClick={leave} aria-label="Close workspace" title="Close workspace">
           <span aria-hidden="true" className="text-base">←</span> Workspaces

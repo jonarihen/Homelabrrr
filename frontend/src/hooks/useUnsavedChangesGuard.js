@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
 
+/** The question about a file in the editor of the file browser. */
+export const UNSAVED_FILE = { title: 'Close without saving?', message: 'The file you are editing has changes that are not saved yet.', confirmLabel: 'Discard changes', danger: true };
+
 // Guards a dirty draft against being silently discarded: in-app navigation
 // (links, the browser Back button) asks for confirmation through the router,
 // and closing/reloading the tab triggers the browser's own prompt. `message` can

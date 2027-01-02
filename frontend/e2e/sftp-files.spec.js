@@ -39,11 +39,16 @@ async function openFiles(page, url = '/ssh/1~pve/101') {
   await page.getByLabel('Key passphrase').fill('test-passphrase');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  // The VM page has a Files button of its own, above the one of the console.
+  await page.getByRole('button', { name: 'Files', exact: true }).last().click();
   await expect(page.getByText('x.txt', { exact: true })).toBeVisible();
   return { files, listed, uploads };
 }
 
+async function act(page, name, action) {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
 const text = (name, content = name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(content) });
 async function pick(page, ...picked) {
   const chooser = page.waitForEvent('filechooser');
@@ -155,36 +160,35 @@ test('renames in the row and deletes only after a question that names the file',
   for (const action of ['rename', 'delete']) {
     await page.route(`**/api/sftp/${action}`, route => { calls.push([action, route.request().postDataJSON()]); return route.fulfill({ json: { ok: true } }); });
   }
-  const row = page.getByRole('row').filter({ hasText: 'keep.txt' });
-  await row.getByRole('button', { name: 'Rename' }).click();
+  await act(page, 'keep.txt', 'Rename');
   const field = page.getByLabel('New name for keep.txt');
   await expect(field).toBeFocused();
   await field.press('Escape');
   await expect(field).toHaveCount(0);
-  await row.getByRole('button', { name: 'Rename' }).click();
+  await act(page, 'keep.txt', 'Rename');
   await field.fill('kept.txt');
   await field.press('Enter');
   await expect.poll(() => calls.at(-1)?.[1].name).toBe('kept.txt');
 
-  await row.getByRole('button', { name: 'Delete' }).click();
+  await act(page, 'keep.txt', 'Delete');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('keep.txt is deleted from the server for good');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(calls).toHaveLength(1);
-  await row.getByRole('button', { name: 'Delete' }).click();
+  await act(page, 'keep.txt', 'Delete');
   await dialog.getByRole('button', { name: 'Delete' }).click();
   await expect.poll(() => calls.at(-1)).toEqual(['delete', { token: 'sftp-token', path: '/home/operator/keep.txt', isDirectory: false }]);
 });
 
 test('the folder is still open after a look at the terminal, with a fresh list', async ({ page }) => {
   const { files, listed } = await openFiles(page);
-  await page.getByRole('button', { name: 'photos' }).click();
+  await page.getByRole('button', { name: 'photos', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Folder' })).toContainText('photos');
   await page.getByRole('tab', { name: /Shell/ }).click();
   await expect(page.getByRole('navigation', { name: 'Folder' })).toBeHidden();
   files.set('made-in-the-shell.txt', '');
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Folder' })).toContainText('photos');
-  await expect(page.getByText('made-in-the-shell.txt')).toBeVisible();
+  await expect(page.getByText('made-in-the-shell.txt', { exact: true })).toBeVisible();
   expect(listed.at(-1)).toBe('/home/operator/photos');
 });

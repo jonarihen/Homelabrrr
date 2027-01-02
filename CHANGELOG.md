@@ -1,5 +1,18 @@
 # Changelog
 
+## 2027-01-02 — Type a path, edit files and select several in Files
+
+- Click the path, or press `/` or Ctrl+L, to type where you want to go. Names are suggested as you type, Tab completes them, and `~`, `..` and pasted paths work. Recent folders are offered first.
+- Click a text file (up to 1 MB) to edit it. Saving keeps its owner, permissions and line endings, and asks first if the file changed on the server. Images open in a preview.
+- Sort by name, date or size, filter the folder, and download or delete several files at once. Shift+click selects a range.
+- The VM page has a Files button beside SSH and VNC.
+- Folders open faster, and keys in the SSH terminal are sent without a delay.
+
+![Typing a path with suggestions](docs/screenshots/changelog/2027-01-02-files-path.png)
+![Editing a file on a phone](docs/screenshots/changelog/2027-01-02-files-editor.png)
+![Selecting photos on a phone](docs/screenshots/changelog/2027-01-02-files-phone.png)
+![The Files button on the VM page](docs/screenshots/changelog/2027-01-02-vm-files-button.png)
+
 ## 2027-01-02 — The portal looks after your VMs
 
 - **Needs attention** on the overview lists full disks, missing backups and leases that end soon, without any setup. Each line leads to the tab that solves it, and the cards in My VMs show the same.
