@@ -340,7 +340,7 @@ export const hostPost = (host, path, body) => makeRequest(host, 'POST', path, bo
 export const hostDelete = (host, path) => makeRequest(host, 'DELETE', path);
 
 // Short-lived cache for getAllVMs — avoids hammering Proxmox on every poll
-let _vmCache = { data: null, expires: 0 };
+let _vmCache = { data: null, unreachable: new Set<number>(), expires: 0 };
 const VM_CACHE_TTL = 5000; // 5 seconds
 const _vmConfigCache = new Map();
 const VM_CONFIG_CACHE_TTL = 5000;
@@ -370,11 +370,17 @@ function clearCachedVmConfig(nodeRef, vmid, type = 'qemu') {
 }
 
 export async function getAllVMs() {
+  return (await getVmInventory()).vms;
+}
+
+/** The same, with the ids of the hosts that did not answer: a VM missing there may well exist. */
+export async function getVmInventory(): Promise<{ vms: any[]; unreachable: Set<number> }> {
   const now = Date.now();
-  if (_vmCache.data && now < _vmCache.expires) return _vmCache.data;
+  if (_vmCache.data && now < _vmCache.expires) return { vms: _vmCache.data, unreachable: _vmCache.unreachable };
 
   const hosts = await getHosts();
   const allVms = [];
+  const unreachable = new Set<number>();
   for (const h of hosts) {
     try {
       const resources = await makeRequest(h, 'GET', '/cluster/resources?type=vm');
@@ -387,11 +393,12 @@ export async function getAllVMs() {
           nodeRef: encodeNodeRef(h.id, r.node),
         })));
     } catch (err) {
+      unreachable.add(h.id);
       console.warn(`Failed to fetch VMs from ${h.name} (${h.host}): ${err.message}`);
     }
   }
-  _vmCache = { data: allVms, expires: now + VM_CACHE_TTL };
-  return allVms;
+  _vmCache = { data: allVms, unreachable, expires: now + VM_CACHE_TTL };
+  return { vms: allVms, unreachable };
 }
 
 export async function getVMStatus(node, vmid) {
@@ -976,7 +983,7 @@ export async function deleteVM(node, vmid, { allowMissing = false } = {}, databa
   await waitForTaskCompletion(host, nodeName, upid);
 
   clearCachedVmConfig(node, vmid, vmtype);
-  _vmCache = { data: null, expires: 0 };
+  _vmCache = { data: null, unreachable: new Set(), expires: 0 };
   return { vmtype };
 }
 
@@ -1142,7 +1149,7 @@ export async function remoteMigrateVm(sourceNode, vmid, vmtype, targetHost, opts
   const upid = await makeRequest(host, 'POST', `${guestPath(nodeName, vmtype, vmid)}/remote_migrate`, body);
   if (typeof upid !== 'string' || !upid.startsWith('UPID:')) throw new Error('Proxmox migration response did not contain a task identifier');
   clearCachedVmConfig(sourceNode, vmid, vmtype);
-  _vmCache = { data: null, expires: 0 };
+  _vmCache = { data: null, unreachable: new Set(), expires: 0 };
   return upid;
 }
 
