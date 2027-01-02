@@ -224,10 +224,10 @@ export async function pinLegacyAssignments(): Promise<void> {
 
 // Every user an assignment for this guest belongs to, under either spelling of
 // its node ref (bare legacy name or "<hostId>~<node>").
-export async function vmAssignees(node: string, vmid: number): Promise<{ userId: number; isAdmin: boolean }[]> {
+export async function vmAssignees(node: string, vmid: number): Promise<{ userId: number; username: string; isAdmin: boolean }[]> {
   const { hostId, nodeName } = decodeNodeRef(node);
   const rows = await db
-    .select({ userId: users.id, isAdmin: users.is_admin, node: vmAssignments.node })
+    .select({ userId: users.id, username: users.username, isAdmin: users.is_admin, node: vmAssignments.node })
     .from(vmAssignments)
     .innerJoin(users, eq(users.id, vmAssignments.user_id))
     .where(eq(vmAssignments.vmid, vmid));
@@ -236,7 +236,7 @@ export async function vmAssignees(node: string, vmid: number): Promise<{ userId:
       const existing = decodeNodeRef(row.node);
       return existing.nodeName === nodeName && (existing.hostId === null || hostId === null || existing.hostId === hostId);
     })
-    .map((row) => ({ userId: row.userId, isAdmin: row.isAdmin === true }));
+    .map((row) => ({ userId: row.userId, username: row.username, isAdmin: row.isAdmin === true }));
 }
 
 // Resolve the facts canPerformVmOp needs, with one user lookup rather than one

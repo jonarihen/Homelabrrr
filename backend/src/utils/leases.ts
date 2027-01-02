@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import { vmLeases, provisionedVms, vmAssignments, pveHosts } from '../db/schema/index.ts';
 import { getSetting, setSetting } from '../db/settings.ts';
@@ -6,6 +6,8 @@ import { withVmMigrationLock, vmMigrationPending, withVmPolicyWrite, type Policy
 import { logSystemAudit } from './audit.ts';
 import { getAllVMs, vmAction, lxcAction, guestPresence, setAutostart } from '../proxmox.ts';
 import { decodeNodeRef, nodeLookupCandidates } from './nodeRef.ts';
+import { notifyVmOwner } from './notifyVmOwner.ts';
+import { portalLink } from './portalLink.ts';
 
 // ─── VM leases (per-VM TTL / expiry) ─────────────────────────────────────────
 // A lease is a row in `vm_leases` keyed on (node, vmid). It starts at
@@ -262,11 +264,49 @@ async function retryAutostartOff() {
   }
 }
 
-// Background sweep: find leases past their expiry (not exempt, not already
-// flagged), gracefully shut down any that are still running, and flag them
-// expired. Never deletes. Safe to call repeatedly.
+const findLive = (vms: any[], node: string, vmid: number) => {
+  const candidates = nodeLookupCandidates(node);
+  return vms.find(v => Number(v.vmid) === vmid
+    && (candidates.includes(v.nodeRef) || (decodeNodeRef(node).hostId === null && candidates.includes(v.node))));
+};
+
+async function tellOwner(node: string, vmid: number, live: any, happened: string, detail: string) {
+  const vm = live.name || `VM ${vmid}`;
+  await notifyVmOwner('lease.expiring', node, vmid, { vm, title: `${vm} ${happened}`, detail, url: portalLink(`/vm/${live.nodeRef}/${vmid}`) });
+}
+
+// One notice per expiry date, a few days ahead. The row is claimed before the
+// notice goes out, so neither the next sweep nor a restart repeats it.
+async function warnBeforeExpiry() {
+  const soon = and(
+    eq(vmLeases.exempt, false),
+    eq(vmLeases.expired, false),
+    gt(vmLeases.expires_at, sql`now()`),
+    lt(vmLeases.expires_at, sql`now() + make_interval(days => ${LEASE_EXPIRING_SOON_DAYS})`),
+    sql`${vmLeases.warned_for} IS DISTINCT FROM ${vmLeases.expires_at}`,
+  );
+  const due = await db.select().from(vmLeases).where(soon);
+  if (due.length === 0) return;
+  const vms = await getAllVMs();
+  for (const { id, node, vmid } of due) {
+    const live = findLive(vms, node, vmid);
+    if (!live) continue; // its host is away, or the VM is gone
+    const [lease] = await db.update(vmLeases).set({ warned_for: sql`${vmLeases.expires_at}` as unknown as Date })
+      .where(and(eq(vmLeases.id, id), soon)).returning();
+    if (!lease) continue;
+    const days = Math.ceil((lease.expires_at!.getTime() - Date.now()) / MS_PER_DAY);
+    const at = lease.expires_at!.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+    await tellOwner(node, vmid, live, `has a lease that ends in ${days === 1 ? '1 day' : `${days} days`}`,
+      `The lease ends on ${at} UTC. The VM is then shut down. Nothing is deleted. To keep it running, renew the lease on the page of the VM.`);
+  }
+}
+
+// Background sweep: warn about leases that end soon, find leases past their
+// expiry (not exempt, not already flagged), gracefully shut down any that are
+// still running, and flag them expired. Never deletes. Safe to call repeatedly.
 export async function runLeaseSweep() {
   await retryAutostartOff();
+  await warnBeforeExpiry().catch((err: any) => console.warn(`[leases] could not warn owners: ${err.message}`));
   // Expiry selection lives in SQL now: not exempt, not already flagged, and
   // expires_at set and already in the past.
   const due = await db
@@ -294,6 +334,7 @@ export async function runLeaseSweep() {
     // call, a bad DB write) must never abort the sweep of the remaining ones.
     try {
       const audits: [string, string, string][] = [];
+      let ended: { live: any; autoStopped: boolean } | null = null;
       await withVmMigrationLock(lease.vmid, (database) => database.transaction(async (tx) => {
         if (await vmMigrationPending(tx, lease.vmid)) return;
         const [current] = await tx.select().from(vmLeases).where(eq(vmLeases.id, lease.id)).limit(1);
@@ -301,9 +342,7 @@ export async function runLeaseSweep() {
         if (current.expires_at.getTime() > Date.now()) return;
         if (lease.expires_at && current.expires_at.getTime() !== lease.expires_at.getTime()) return;
 
-        const candidates = nodeLookupCandidates(current.node);
-        const live = vms.find(v => Number(v.vmid) === current.vmid
-          && (candidates.includes(v.nodeRef) || (decodeNodeRef(current.node).hostId === null && candidates.includes(v.node))));
+        const live = findLive(vms, current.node, current.vmid);
         if (!live) {
           const { hostId } = decodeNodeRef(current.node);
           const [registered] = hostId === null ? [true] : await tx.select({ id: pveHosts.id }).from(pveHosts).where(eq(pveHosts.id, hostId));
@@ -342,15 +381,21 @@ export async function runLeaseSweep() {
           }
         }
 
-        await tx.update(vmLeases)
+        const flagged = await tx.update(vmLeases)
           .set({ expired: true, expired_at: new Date(), auto_stopped: autoStopped, autostart_off_pending: autostartPending })
           .where(and(
             eq(vmLeases.id, current.id), eq(vmLeases.node, current.node),
             eq(vmLeases.expired, false), eq(vmLeases.exempt, false),
             sql`date_trunc('milliseconds', ${vmLeases.expires_at}) = ${current.expires_at}`,
           ));
+        if (flagged.rowCount === 1 && live) ended = { live, autoStopped };
       }), true);
       for (const [action, target, detail] of audits) await logSystemAudit(action, target, detail);
+      if (ended) {
+        const { live, autoStopped } = ended as { live: any; autoStopped: boolean };
+        await tellOwner(lease.node, lease.vmid, live, autoStopped ? 'was shut down because its lease ended' : 'cannot be started because its lease ended',
+          `${autoStopped ? '' : 'The VM was already off. '}Nothing was deleted. Renew the lease on the page of the VM, then you can start it again.`);
+      }
     } catch (err: any) {
       await logSystemAudit('lease_sweep_error', `${lease.node}/${lease.vmid}`, err.message);
     }

@@ -1,0 +1,1 @@
+ALTER TABLE "vm_leases" ADD COLUMN "warned_for" timestamp with time zone;

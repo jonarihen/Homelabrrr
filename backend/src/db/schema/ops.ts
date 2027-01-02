@@ -69,6 +69,8 @@ export const backupTasks = pgTable(
     progress_detail: text('progress_detail').default(''),
     log_offset: integer('log_offset').default(0),
     started_epoch: bigint('started_epoch', { mode: 'number' }).default(0),
+    // Set when a schedule made it (vm_backup_schedules); FK-less like the rest.
+    schedule_id: integer('schedule_id'),
     created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).defaultNow(),
     finished_at: timestamp('finished_at', { withTimezone: true, mode: 'date' }),
     request_id: text('request_id').notNull().default(''),

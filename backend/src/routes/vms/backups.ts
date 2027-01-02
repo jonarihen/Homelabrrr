@@ -11,7 +11,9 @@ import { restoredFileName } from '../../utils/restoredFileName.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { notify, portalLink } from '../../utils/notify.ts';
+import { notifyVmOwner } from '../../utils/notifyVmOwner.ts';
 import { decodeNodeRef, nodeLookupCandidates } from '../../utils/nodeRef.ts';
+import { vmName } from '../../alarmMonitor.ts';
 import { assertStorageExposed, filterExposedStorages } from '../../utils/storageVisibility.ts';
 import { assertRestoreAllowed } from '../../utils/restoreGuard.ts';
 import { readTaskProgress } from '../../utils/taskProgress.ts';
@@ -27,7 +29,7 @@ const router = Router();
 // volid to Proxmox must also verify the volid targets that same VM —
 // otherwise any user could read, restore, or delete another tenant's
 // backups by naming a foreign volid (IDOR). Unparseable volids are rejected.
-function backupStorageForVm(s: unknown, vmid: string): string | null {
+export function backupStorageForVm(s: unknown, vmid: string): string | null {
   if (typeof s !== 'string') return null;
   // The source is part of the archive ID, independent of any restore destination.
   const source = s.match(/^([a-zA-Z0-9][\w.-]*):backup\//)?.[1];
@@ -52,10 +54,9 @@ function backupStorageForVm(s: unknown, vmid: string): string | null {
 
 // Manual vzdump runs are tracked so the UI can tell a finished archive from one
 // Proxmox is still writing — the storage listing shows both the moment the file
-// exists. Like vm_migrations, rows are refreshed lazily rather than by a
-// background timer: the vzdump task keeps running on the node whatever the
-// portal is doing, so re-checking it when someone asks is enough and survives a
-// backend restart for free.
+// exists. Rows are refreshed when someone asks and every 30 seconds by
+// vmBackupScheduler.ts: the vzdump task keeps running on the node whatever the
+// portal is doing, so this survives a backend restart for free.
 const BACKUP_LOG_BATCH = 512;
 const BACKUP_LOG_MAX_BATCHES = 20; // bounds the catch-up read of a long dump
 
@@ -80,6 +81,18 @@ async function finalizeBackupTask(row, ok, detail) {
   // flipped the row gets to notify.
   if (result.rowCount === 0) return;
 
+  if (row.schedule_id) {
+    // Good news every night is noise, and bad news concerns the VM's owner,
+    // whoever set up the schedule.
+    if (!ok) {
+      await notifyVmOwner('backup.failed', row.node, row.vmid, {
+        title: `${await vmName(row.node, row.vmid)}: the scheduled backup failed`,
+        detail: `The backup to ${row.storage} did not finish: ${detail || 'the task failed'}`,
+        url: portalLink(`/vm/${row.node}/${row.vmid}/backups`),
+      });
+    }
+    return;
+  }
   const { nodeName } = decodeNodeRef(row.node);
   const vmLabel = `#${row.vmid}${nodeName ? ` on ${nodeName}` : ''}`;
   let owner = '';
@@ -109,7 +122,7 @@ async function finalizeBackupTask(row, ok, detail) {
 // manual vzdump runs for a day, so past this point the row is written off.
 const BACKUP_TASK_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-async function refreshBackupTasks(rows) {
+export async function refreshBackupTasks(rows) {
   const refetch = async (id) => {
     const [fresh] = await db.select().from(backupTasks).where(eq(backupTasks.id, id)).limit(1);
     return fresh;

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { vmSchedules, pveHosts, vmDetectedIps } from '../../db/schema/index.ts';
+import { attachProblems } from '../../healthMonitor.ts';
 import { getVMStatus, getAllVMs, getLXCStatus } from '../../proxmox.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { assignedVmNodes, userSeesAllVms } from '../../utils/vmAccess.ts';
@@ -70,7 +71,7 @@ router.get('/', async (req, res) => {
           lease: await summarizeLease(identity.nodeRef, vm.vmid),
         };
       }));
-      return res.json(await attachDetectedIps(await attachSchedules(withLease)));
+      return res.json(await attachProblems(await attachDetectedIps(await attachSchedules(withLease)), userId, !!req.session.isAdmin));
     } catch (err) {
       return sendError(res, err);
     }
@@ -95,7 +96,7 @@ router.get('/', async (req, res) => {
     }
   }));
 
-  res.json(await attachDetectedIps(await attachSchedules(results)));
+  res.json(await attachProblems(await attachDetectedIps(await attachSchedules(results)), userId, false));
 });
 
 // ─── VM Status ────────────────────────────────────────────────────────────────
