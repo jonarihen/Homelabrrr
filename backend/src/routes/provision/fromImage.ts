@@ -202,6 +202,13 @@ router.post('/from-image', async (req: any, res: any) => {
   try { imageDiskGb = Math.max(baseDiskGb, await getCloudImageVirtualSizeGb(image)); }
   catch (err) { return sendError(res, err); }
 
+  // The user's own limits come before the room on the hosts: an admin cannot
+  // help with a request that is over them. submitProvision checks again under
+  // the quota lock, with the size of the copy on the chosen host.
+  try {
+    await assertUserQuota(req.session.userId, { addCores: parseInt(cores, 10) || 2, addMemoryMb: memoryMb, addDiskGb: imageDiskGb });
+  } catch (err) { return sendError(res, err); }
+
   // Placement: admins deploy onto the image's own host, or a shared-storage
   // peer they selected via targetNode (resolved above); non-admins land on the
   // least-loaded host that has room for the request.
@@ -261,14 +268,7 @@ router.post('/from-image', async (req: any, res: any) => {
     const capacity = await assertNodeCapacity(targetImage.node, { memoryMb, diskGb: imageDiskGb, storage: targetStorage, reserve: true });
     capacityNote = capacity.memoryWarning;
     releaseCapacity = capacity.release;
-    // Per-user resource quota (skips admins / users without quotas)
-    await assertUserQuota(req.session.userId, {
-      addCores: cpuLayout.sockets * cpuLayout.cores,
-      addMemoryMb: memoryMb,
-      addDiskGb: imageDiskGb,
-    });
   } catch (err) {
-    releaseCapacity();
     if (hasHttpStatus(err)) return sendError(res, err);
     throw err;
   }
