@@ -15,7 +15,8 @@ import {
   setTagSyncPaused,
   setTagSyncIntervalHours,
 } from '../../utils/vmTags.ts';
-import { assignedUnderAnyAlias, pAssignments, refusedSelfGrant, serializeNodeIdentity } from './shared.ts';
+import { pAssignments, refusedSelfGrant, serializeNodeIdentity } from './shared.ts';
+import { assignedUnderAnyAlias } from '../../utils/vmAccess.ts';
 import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
 import { canonicalVmid } from '../../utils/validation.ts';
 import { allVmOwners, rowsByVm } from '../../utils/vmDirectory.ts';

@@ -17,6 +17,8 @@ import {
   legacyForwardsNeedingReview,
   legacyReviewNote,
   legacyReviewPayload,
+  findNextAvailableVlanTag,
+  insertNetwork,
   managedNetworks,
 } from './vlanHelpers.ts';
 import { ipv4InCidr } from '../../utils/ipPolicy.ts';
@@ -26,31 +28,6 @@ import { sanitizePveTag } from '../../utils/vmTags.ts';
 const router = Router();
 
 // ─── VLANs ───────────────────────────────────────────────────────────────────
-
-async function findNextAvailableVlanTag() {
-  const usedTags = new Set(
-    (await db.select({ tag: vlans.tag }).from(vlans).orderBy(vlans.tag))
-      .map(row => parseInt(row.tag, 10))
-      .filter(Number.isInteger)
-  );
-
-  const ranges = (await db.select({ vlan_range_start: firewalls.vlan_range_start, vlan_range_end: firewalls.vlan_range_end })
-    .from(firewalls).orderBy(firewalls.vlan_range_start, firewalls.vlan_range_end))
-    .map(row => ({
-      start: row.vlan_range_start || 1001,
-      end: row.vlan_range_end || 1999,
-    }));
-
-  const pools = ranges.length > 0 ? ranges : [{ start: 1001, end: 1999 }];
-
-  for (const pool of pools) {
-    for (let tag = pool.start; tag <= pool.end; tag += 1) {
-      if (!usedTags.has(tag)) return tag;
-    }
-  }
-
-  return null;
-}
 
 function isValidCidr(cidr = '') {
   const trimmed = String(cidr).trim();
@@ -188,14 +165,9 @@ router.post('/vlans', pVlans, async (req, res) => {
   }
 
   try {
-    const [r] = await db.insert(vlans).values({
+    const r = await db.transaction((tx) => insertNetwork(tx, req.session, {
       name, tag: vlanTag, mode, subnet_cidr: mode === 'tagged_only' ? trimmedSubnetCidr : '', description: description || '',
-    }).returning({ id: vlans.id });
-
-    // Auto-assign to creating non-admin so they can immediately see and manage it
-    if (!req.session.isAdmin) {
-      await db.insert(userVlans).values({ user_id: req.session.userId, vlan_id: r.id }).onConflictDoNothing();
-    }
+    }));
 
     res.json({ id: r.id, name, tag: vlanTag, mode, subnet_cidr: mode === 'tagged_only' ? trimmedSubnetCidr : '', description: description || '' });
   } catch (err) {

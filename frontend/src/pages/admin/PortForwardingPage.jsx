@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
@@ -105,7 +105,8 @@ export default function PortForwardingPage() {
 
   const linked = useLinkedRow('forward');
   // A link to one forward names its firewall as well.
-  const askedFw = Number(useSearchParams()[0].get('firewall'));
+  const [params] = useSearchParams();
+  const askedFw = Number(params.get('firewall'));
   useEffect(() => {
     if (firewalls.some((fw) => fw.id === askedFw)) setSelectedFw(askedFw);
   }, [askedFw, firewalls]);
@@ -210,6 +211,18 @@ export default function PortForwardingPage() {
       name: buildRuleName(vm.name, f.service, f.mappedPort, f.customProtocol),
     }));
   };
+
+  // A link can start a forward for one VM: /admin/port-forwarding?new=103
+  const askedVm = params.get('new');
+  const started = useRef(null);
+  useEffect(() => {
+    const vm = askedVm && started.current !== askedVm && selectableTargets.find((v) => String(v.vmid) === askedVm);
+    if (!vm) return;
+    started.current = askedVm;
+    setShowCreate(true);
+    handleVmChange(`${routeNode(vm)}/${vm.vmid}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the link or the list changes
+  }, [askedVm, selectableTargets]);
 
   // When service selection changes, update ports and name
   const handleServiceChange = (serviceLabel) => {

@@ -5,6 +5,7 @@ import { roles, vlans } from '../db/schema/index.ts';
 // permissionKeys.ts is the db-free vocabulary module — importing the full
 // permissions.ts would drag in the legacy SQLite singleton for no reason.
 import { PERMISSION_KEYS } from './permissionKeys.ts';
+import { validateUsername } from './validation.ts';
 
 // Permission columns an invite preset can carry directly (the granular can_*
 // set plus the VM-visibility flag). Kept in sync with PERMISSION_KEYS so a
@@ -62,7 +63,13 @@ export interface InvitePreset {
   maxMemoryGb: number | null;
   maxStorageGb: number | null;
   vlanIds: number[];
+  /** The name suggested to the invited person. They may choose another one. */
+  username?: string;
+  vms?: MemberVm[];
 }
+
+/** A VM to hand over, with the name it had then: the same number can be another VM by the time a link is used. */
+export interface MemberVm { node: string; vmid: number; name: string }
 
 // Build (and validate) a stored preset object from the admin generate request.
 // Returns { preset } on success or { error } with a message on bad input.
@@ -73,18 +80,20 @@ export interface InvitePreset {
 // create a BARE account. An invite must not become a side-channel for the
 // delegate to grant access they could never grant directly, so their preset
 // is constrained to a bare account exactly like a manually created one.
+// `allowNetworks` is separate: a delegate may put an account that exists on a
+// network (PATCH /admin/users/:id), but may not hand one out with a link.
 export async function normalizeInvitePreset(
   body: any,
-  { allowAdmin = false, allowPrivileges = false }: { allowAdmin?: boolean; allowPrivileges?: boolean } = {}
+  { allowAdmin = false, allowPrivileges = false, allowNetworks = allowPrivileges }: { allowAdmin?: boolean; allowPrivileges?: boolean; allowNetworks?: boolean } = {}
 ): Promise<{ preset: InvitePreset } | { error: string }> {
   const isAdmin = Boolean(body.isAdmin);
   if (isAdmin && !allowAdmin) {
-    return { error: 'Only admins can create invites for admin accounts' };
+    return { error: 'Only admins can create admin accounts' };
   }
 
   let roleId: number | null = null;
   if (body.roleId !== null && body.roleId !== undefined && body.roleId !== '') {
-    if (!allowPrivileges) return { error: 'Only admins can attach a role to an invite' };
+    if (!allowPrivileges) return { error: 'Only admins can give a role' };
     roleId = parseInt(body.roleId, 10);
     if (!Number.isInteger(roleId)) return { error: 'Invalid role' };
     const [role] = await db.select({ id: roles.id }).from(roles).where(eq(roles.id, roleId)).limit(1);
@@ -99,7 +108,7 @@ export async function normalizeInvitePreset(
     permissions[key] = Boolean(incoming[key]);
   }
   if (!allowPrivileges && INVITE_PERMISSION_COLUMNS.some((k) => permissions[k])) {
-    return { error: 'Only admins can grant permissions through an invite' };
+    return { error: 'Only admins can give permissions' };
   }
 
   const maxCores = parseQuotaValue(body.maxCores);
@@ -109,26 +118,32 @@ export async function normalizeInvitePreset(
     return { error: 'Quota values must be non-negative integers (empty = unlimited)' };
   }
   if (!allowPrivileges && (maxCores !== null || maxMemoryGb !== null || maxStorageGb !== null)) {
-    return { error: 'Only admins can set quotas on an invite' };
+    return { error: 'Only admins can set limits' };
   }
 
   let vlanIds: number[] = [];
   if (Array.isArray(body.vlanIds)) {
     vlanIds = [...new Set<number>(body.vlanIds.map((v: unknown) => parseInt(String(v), 10)).filter(Number.isInteger))];
-    if (!allowPrivileges && vlanIds.length) {
-      return { error: 'Only admins can grant VLAN access through an invite' };
+    if (!allowNetworks && vlanIds.length) {
+      return { error: 'Only admins can give access to a network with a link' };
     }
     if (vlanIds.length) {
       // One IN query validates every id at once (was a query per VLAN).
       const found = await db.select({ id: vlans.id }).from(vlans).where(inArray(vlans.id, vlanIds));
       const foundIds = new Set(found.map((v) => v.id));
       const missing = vlanIds.find((id) => !foundIds.has(id));
-      if (missing !== undefined) return { error: `VLAN ${missing} not found` };
+      if (missing !== undefined) return { error: 'A chosen network no longer exists. Reload the page and choose again' };
     }
+  }
+
+  let username: string | undefined;
+  if (body.username !== undefined && body.username !== null && body.username !== '') {
+    try { username = validateUsername(body.username); } catch (err) { return { error: (err as Error).message }; }
   }
 
   return {
     preset: {
+      ...(username ? { username } : {}),
       isAdmin,
       roleId,
       permissions,
@@ -150,6 +165,10 @@ export interface StoredInvitePreset {
   maxMemoryGb?: number | null;
   maxStorageGb?: number | null;
   vlanIds?: number[];
+  username?: string;
+  vms?: MemberVm[];
+  /** VMs that could not be handed over when the link was used. */
+  notGiven?: MemberVm[];
 }
 
 // A safe, non-sensitive summary for the public invite page and admin list.
@@ -185,5 +204,8 @@ export async function summarizeInvitePreset(preset: StoredInvitePreset | null | 
       maxStorageGb: p.maxStorageGb ?? null,
     },
     vlans: vlanSummaries,
+    username: p.username || '',
+    vms: (p.vms || []).map(({ vmid, name }) => ({ vmid, name })),
+    notGiven: (p.notGiven || []).map(({ vmid, name }) => ({ vmid, name })),
   };
 }

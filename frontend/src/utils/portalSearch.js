@@ -75,6 +75,7 @@ export function searchEntries({ index, user, pages = [], workspace = null, inWor
   for (const section of visibleSections(can)) {
     for (const { to, label } of section.links) add('Pages', to, label, [text(`Page, ${section.label}`)], { to, words: [PAGE_WORDS[to] || ''] });
   }
+  if (can('canManageUsers')) add('Actions', 'add-member', 'Add a member', [text('New user or invite link')], { to: '/admin/users?add=1', words: ['create account person people'] });
   if (!index) return entries;
 
   for (const vm of index.vms || []) {
