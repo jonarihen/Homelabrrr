@@ -14,6 +14,7 @@ let closeDb: () => Promise<void>;
 let app: express.Express;
 let who: { userId: number; username: string; isAdmin: boolean };
 let fleet: any[];
+let attic: any[] | null; // a second cluster; null while it cannot be reached
 const ids: Record<string, number> = {};
 const password = 'Strong-member-password-1';
 const vm = (vmid: number, name: string, extra = {}) => ({ type: 'qemu', node: 'pve', vmid, name, status: 'running', ...extra });
@@ -25,7 +26,9 @@ before(async () => {
   ({ closeDb } = await import('../db/client.ts'));
   const { encryptSecret } = await import('../utils/secrets.ts');
   const { db } = testDb;
-  await db.insert(pveHosts).values({ id: 1, name: 'lab', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
+  for (const [id, name] of [[1, 'lab'], [2, 'attic']] as const) {
+    await db.insert(pveHosts).values({ id, name, host: `${name}.invalid`, token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
+  }
   for (const [name, extra] of [['admin', { is_admin: true }], ['maja', {}], ['people', { can_manage_users: true }], ['both', { can_manage_users: true, can_manage_vlans: true }], ['fallen', { is_admin: true }]] as const) {
     const [row] = await db.insert(users).values({ username: name, password: 'x', ...extra }).returning({ id: users.id });
     ids[name] = row!.id;
@@ -46,11 +49,13 @@ let clock = 0;
 beforeEach(async (t) => {
   as('admin');
   fleet = [vm(101, 'api-01'), vm(102, 'web-01'), vm(103, 'db-01'), vm(900, 'debian', { template: 1 })];
+  attic = [];
   clock += 10_000; // past the five seconds the VM list is kept
   const now = Date.now;
   (t as any).mock.method(Date, 'now', () => now() + clock);
   fakeHttps(t as any, (url) => {
-    if (url.pathname.endsWith('/cluster/resources')) return fleet;
+    if (url.hostname === 'attic.invalid' && !attic) throw new Error('connect ETIMEDOUT');
+    if (url.pathname.endsWith('/cluster/resources')) return url.hostname === 'attic.invalid' ? attic : fleet;
     return url.pathname.endsWith('/config') ? {} : [];
   });
   await testDb.db.delete(vmAssignments);
@@ -156,6 +161,40 @@ test('a link never hands over another VM with the same number, but follows one t
   clock += 10_000;
   assert.equal((await open(body.token, 'mover')).status, 200);
   assert.deepEqual(await vmsOf((await account('mover'))!.id), ['1~pve2/102']);
+});
+
+test('a link tells clusters apart, also when both have a VM with the same number and name', async () => {
+  attic = [vm(101, 'api-01')];
+  const { body } = await invite({ vms: [{ node: '2~pve', vmid: 101 }] });
+  const gone = await invite({ vms: [{ node: '2~pve', vmid: 101 }] });
+  clock += 10_000;
+  assert.equal((await open(body.token, 'upstairs')).status, 200);
+  assert.deepEqual(await vmsOf((await account('upstairs'))!.id), ['2~pve/101']);
+  // Deleted there, it is not replaced by the one of the same name here.
+  attic = [];
+  clock += 10_000;
+  assert.equal((await open(gone.body.token, 'downstairs')).status, 200);
+  assert.deepEqual(await vmsOf((await account('downstairs'))!.id), []);
+  assert.equal((await add({ username: 'vague', vms: [{ node: 'pve', vmid: 101 }] })).status, 200);
+
+  attic = [vm(102, 'web-01')];
+  clock += 10_000;
+  assert.equal((await add({ username: 'vaguer', vms: [{ node: 'pve', vmid: 102 }] })).status, 409);
+});
+
+test('a link waits while the host of its VM cannot be reached', async () => {
+  attic = [vm(201, 'nas')];
+  const { body } = await invite({ vms: [{ node: '2~pve', vmid: 201 }] });
+  attic = null;
+  clock += 10_000;
+  const early = await open(body.token, 'patient');
+  assert.equal(early.status, 503);
+  assert.match(early.body.error, /the link still works/);
+  assert.equal(await account('patient'), undefined);
+  attic = [vm(201, 'nas')];
+  clock += 10_000;
+  assert.equal((await open(body.token, 'patient')).status, 200);
+  assert.deepEqual(await vmsOf((await account('patient'))!.id), ['2~pve/201']);
 });
 
 test('only an administrator puts VMs or networks in a link, and it ends with their rights', async () => {

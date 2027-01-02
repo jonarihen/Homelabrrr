@@ -5,12 +5,13 @@ import { eq, inArray } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client.ts';
 import { users, userVlans, vlans, vmAssignments } from '../db/schema/index.ts';
 import { isUniqueViolation } from '../db/errors.ts';
-import { getAllVMs } from '../proxmox.ts';
+import { getAllVMs, getVmInventory } from '../proxmox.ts';
 import { findNextAvailableVlanTag, insertNetwork } from '../routes/admin/vlanHelpers.ts';
 import { INVITE_PERMISSION_COLUMNS, type MemberVm, type StoredInvitePreset } from '../utils/invites.ts';
+import { decodeNodeRef } from '../utils/nodeRef.ts';
 import { userHasPermission } from '../utils/permissions.ts';
 import { boundedString, canonicalVmid, validateObject, validateVlanTag, ValidationError } from '../utils/validation.ts';
-import { assignedUnderAnyAlias } from '../utils/vmAccess.ts';
+import { sameNode } from '../utils/vmAccess.ts';
 import type { Viewer } from '../utils/vmDirectory.ts';
 import { syncVmTagsSafe } from '../utils/vmTags.ts';
 
@@ -35,7 +36,10 @@ export async function readMemberVms(value: unknown): Promise<MemberVm[]> {
   const live: any[] = await getAllVMs();
   const chosen = value.map((raw) => {
     const vmid = canonicalVmid(raw?.vmid);
-    const vm = vmid === null ? null : live.find((entry) => Number(entry.vmid) === vmid && (entry.nodeRef === raw.node || entry.node === raw.node));
+    const same = live.filter((entry) => Number(entry.vmid) === vmid);
+    // A bare node name counts only while it can mean one VM.
+    const bare = same.filter((entry) => entry.node === raw.node);
+    const vm = same.find((entry) => entry.nodeRef === raw.node) ?? (bare.length === 1 ? bare[0] : null);
     if (!vm) throw new MemberError(409, `VM ${vmid ?? ''} was not found. Reload the page and choose again`, 'vms');
     if (vm.template) throw new MemberError(400, `${vm.name || `VM ${vmid}`} is a template and cannot belong to a member`, 'vms');
     return { node: vm.nodeRef as string, vmid: vmid!, name: vm.name || `VM ${vmid}` };
@@ -75,9 +79,8 @@ export async function createMemberNetwork(tx: DbOrTx, viewer: Viewer, { name, ta
 
 /** Whose VM it is, or null while it is nobody's. */
 async function ownerOf(tx: DbOrTx, vm: MemberVm): Promise<string | null> {
-  if (!await assignedUnderAnyAlias(tx, vm.node, vm.vmid)) return null;
-  const [row] = await tx.select({ name: users.username }).from(vmAssignments).innerJoin(users, eq(users.id, vmAssignments.user_id)).where(eq(vmAssignments.vmid, vm.vmid)).limit(1);
-  return row?.name || 'somebody else';
+  const rows = await tx.select({ name: users.username, node: vmAssignments.node }).from(vmAssignments).innerJoin(users, eq(users.id, vmAssignments.user_id)).where(eq(vmAssignments.vmid, vm.vmid));
+  return rows.find((row) => sameNode(row.node, vm.node))?.name ?? null;
 }
 
 const taken = (vm: MemberVm, owner: string | null) => new MemberError(409, `${vm.name} belongs to ${owner || 'somebody else'} now. Nothing was created. Reload the page and choose again`, 'vms');
@@ -134,16 +137,25 @@ export async function createMember(
 
 /**
  * The VMs of an invite that still are what they were when the link was made. By then a
- * number can belong to another VM, or the VM can have moved to another host.
+ * number can belong to another VM, or the VM can have moved within its cluster. Another
+ * cluster can have a VM with the same number and name, so only its own host is asked; if
+ * that one does not answer, nobody knows, and the link waits for a better moment.
  */
-export async function stillTheSameVms(vms: MemberVm[] = []): Promise<{ vms: MemberVm[]; gone: MemberVm[] }> {
-  if (!vms.length) return { vms: [], gone: [] };
-  const live: any[] = await getAllVMs();
-  const now = vms.map((vm) => live.find((entry) => Number(entry.vmid) === vm.vmid && (entry.name || `VM ${vm.vmid}`) === vm.name && !entry.template));
-  return {
-    vms: vms.flatMap((vm, i) => (now[i] ? [{ ...vm, node: now[i].nodeRef }] : [])),
-    gone: vms.filter((_vm, i) => !now[i]),
-  };
+export async function stillTheSameVms(wanted: MemberVm[] = []): Promise<{ vms: MemberVm[]; gone: MemberVm[] }> {
+  const vms: MemberVm[] = [];
+  const gone: MemberVm[] = [];
+  if (!wanted.length) return { vms, gone };
+  const inventory = await getVmInventory();
+  for (const vm of wanted) {
+    const { hostId } = decodeNodeRef(vm.node);
+    const now = inventory.vms.find((entry) => entry.hostId === hostId && Number(entry.vmid) === vm.vmid);
+    if (!now && hostId !== null && inventory.unreachable.has(hostId)) {
+      throw new MemberError(503, 'The server with your VM cannot be reached right now. Nothing was created, and the link still works. Try again in a few minutes.');
+    }
+    if (now && !now.template && (now.name || `VM ${vm.vmid}`) === vm.name) vms.push({ ...vm, node: now.nodeRef });
+    else gone.push(vm);
+  }
+  return { vms, gone };
 }
 
 /** Writes the new owner on the VMs in Proxmox. Bookkeeping: it never fails the request. */
