@@ -154,8 +154,8 @@ async function judge(chosen: Look[], isAdmin: boolean): Promise<Map<Look, Proble
   const [leases, waivers, done, starts, { graceDays }, hidden] = await Promise.all([
     db.select().from(vmLeases).where(inArray(vmLeases.vmid, vmids)),
     db.select().from(vmBackupWaivers).where(inArray(vmBackupWaivers.vmid, vmids)),
-    // Finished since the last look.
-    db.select().from(backupTasks).where(and(inArray(backupTasks.vmid, vmids), eq(backupTasks.status, 'ok'), gt(backupTasks.finished_at, new Date(now - BACKUP_MAX_AGE_MS)))),
+    // Finished since the last look. An older one is in what that look found, or has been deleted.
+    db.select().from(backupTasks).where(and(inArray(backupTasks.vmid, vmids), eq(backupTasks.status, 'ok'), gt(backupTasks.finished_at, new Date(checkedAt ?? now)))),
     failedStarts(vmids, now),
     getLeaseSettings(),
     Promise.all(hostIds.map(async (id) => [id, await storageVisibilityMap(id)] as const)).then((entries) => new Map(entries)),

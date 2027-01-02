@@ -172,8 +172,19 @@ test('a backup that just finished counts before the next look', async () => {
   disks = null;
   await look();
   assert.deepEqual(await lines(), ['web-01 backup']);
-  await testDb.db.insert(backupTasks).values({ node: NODE, vmid: 100, upid: 'x', storage: 'nas', status: 'ok', finished_at: new Date() });
+  await testDb.db.insert(backupTasks).values({ node: NODE, vmid: 100, upid: 'x', storage: 'nas', status: 'ok', finished_at: new Date(Date.now()) });
   assert.deepEqual(await lines(), []);
+});
+
+test('a backup that was made and deleted again does not count', async () => {
+  disks = null;
+  archives = [backedUp(100, 0)];
+  await testDb.db.insert(backupTasks).values({ node: NODE, vmid: 100, upid: 'x', storage: 'nas', status: 'ok', finished_at: new Date(Date.now()) });
+  await look();
+  assert.deepEqual(await lines(), []);
+  archives = [];
+  await look();
+  assert.deepEqual(await lines(), ['web-01 backup']);
 });
 
 test('the owner or an administrator can say that a VM needs no backup, and take it back', async () => {
