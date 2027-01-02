@@ -389,6 +389,66 @@ test('in tmux the drag stays in its pane, down to the last line and when it ends
   await expect.poll(() => keysSent(seen, from).match(/\x1b\[<0;\d+;(\d+)m/)?.[1]).toBe('10');
 });
 
+test('scrolled back in tmux, the terminal offers the way to the end, and leaves keys to tmux', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  let scrolled = false;
+  const session = { id: '$0', name: 'work', windows: 1, attached: 0, activeAt: Date.now(), command: 'bash' };
+  const seen = await setup(page, { tmux: ({ action }) => {
+    if (action === 'scrolled') return { scrolled };
+    if (action === 'leave-scroll') { scrolled = false; return { scrolled }; }
+    return { installed: true, sessions: [session] };
+  } });
+  await connected(page);
+  await page.getByRole('button', { name: /^tmux/ }).click();
+  await page.getByRole('button', { name: /^work/ }).click();
+  const opened = () => seen.sent.find((m) => m.type === 'open');
+  await expect.poll(opened).toBeTruthy();
+  seen.sockets[0].print('\x1b[?1049h\x1b[?1000;1002;1006htmux', opened().ch);
+  await expect(page.locator('.xterm-rows').last()).toContainText('tmux');
+  const jump = page.getByRole('button', { name: 'Jump to the end' });
+  const wheelUp = async () => { scrolled = true; await page.locator('.xterm-screen').last().hover(); await page.mouse.wheel(0, -100); };
+
+  await wheelUp();
+  await expect(jump).toBeVisible();
+  // Single keys go to tmux as they are: / searches, v selects.
+  let from = seen.sent.length;
+  await page.keyboard.type('/v');
+  await expect.poll(() => keysSent(seen, from)).toBe('/v');
+  // A paste now belongs to that search.
+  await page.evaluate(() => navigator.clipboard.writeText('error'));
+  await page.keyboard.press('Control+v');
+  await expect.poll(() => keysSent(seen, from)).toBe('/verror');
+  await expect(jump).toBeVisible();
+  expect(seen.sent.some((m) => m.action === 'leave-scroll')).toBe(false);
+  // tmux left it by itself, for instance with q.
+  scrolled = false;
+  await page.keyboard.type('q');
+  await expect(jump).toHaveCount(0);
+
+  await wheelUp();
+  // It comes up where the mouse may be, and must not hold up the wheel.
+  await jump.hover();
+  from = seen.sent.length;
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => keysSent(seen, from)).toMatch(/^\x1b\[<65;\d+;\d+M$/); // eslint-disable-line no-control-regex
+  await jump.click();
+  await expect(jump).toHaveCount(0);
+  expect(seen.sent.filter((m) => m.action === 'leave-scroll')).toMatchObject([{ session: '$0' }]);
+  await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+
+  // tmux would drop a paste, so that leaves first, and what follows stays behind it.
+  await wheelUp();
+  await expect(jump).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText('docker ps'));
+  from = seen.sent.length;
+  await page.keyboard.press('Control+v');
+  await page.keyboard.type(' -a');
+  await expect.poll(() => keysSent(seen, from)).toBe('docker ps -a');
+  const order = seen.sent.slice(from).map((m) => m.action || m.type);
+  expect(order.indexOf('leave-scroll')).toBeLessThan(order.indexOf('data'));
+  await expect(jump).toHaveCount(0);
+});
+
 test('the last command, its output or everything can be copied', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const history = `$ ls\n${Array.from({ length: 300 }, (_, i) => `file-${i}`).join('\n')}\n$`;

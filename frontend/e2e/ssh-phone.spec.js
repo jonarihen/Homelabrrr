@@ -282,6 +282,20 @@ test('one bar holds the servers and the actions, and nothing sticks out', async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test('the open tab is in view with its close button, however many there are', async ({ page }) => {
+  await setup(page);
+  await prompt(page);
+  const plus = page.getByRole('button', { name: 'New shell or tmux session' });
+  for (const number of [2, 3, 4]) {
+    await plus.tap();
+    await page.getByRole('button', { name: /^New shell/ }).last().tap();
+    const close = page.getByRole('button', { name: `Close Shell ${number}` });
+    await expect(close).toBeVisible();
+    const [x, right] = [await close.boundingBox(), (await plus.boundingBox()).x];
+    expect(x.x + x.width).toBeLessThanOrEqual(right + 1);
+  }
+});
+
 test('Back keeps the sessions, and asks where that is not possible', async ({ page }) => {
   const { seen } = await setup(page, { url: '/welcome' });
   await page.getByRole('button', { name: 'Open navigation' }).tap();

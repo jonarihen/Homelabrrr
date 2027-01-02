@@ -284,6 +284,28 @@ test('the panes and the history of a tmux session can be read', async (t) => {
   assert.match((await ask({ id: 4, action: 'capture', session: '$1; reboot' })).error, /Unknown/);
 });
 
+test('the console can ask whether tmux is scrolled back, and leave that', async (t) => {
+  let mode = '1|copy-mode\n';
+  answer = (command) => {
+    if (command.includes('$2')) return { code: 1 };
+    if (command.includes('cancel')) { mode = '0|\n'; return { code: 0 }; }
+    return { code: 0, output: mode };
+  };
+  const { say, ws } = await openConsole(t);
+  const ask = async (msg: Record<string, unknown>) => {
+    say({ type: 'tmux', ...msg });
+    await until(() => ws.sent.some((m) => m.type === 'tmux' && m.id === msg.id), 'an answer');
+    return ws.sent.find((m) => m.type === 'tmux' && m.id === msg.id) as any;
+  };
+  assert.equal((await ask({ id: 1, action: 'scrolled', session: '$1' })).scrolled, true);
+  assert.equal((await ask({ id: 2, action: 'leave-scroll', session: '$1' })).scrolled, false);
+  assert.equal((await ask({ id: 3, action: 'scrolled', session: '$1' })).scrolled, false);
+  for (const [i, action] of ['scrolled', 'leave-scroll'].entries()) {
+    assert.match((await ask({ id: 10 + i, action, session: '$2' })).error, /may have ended/);
+    assert.match((await ask({ id: 20 + i, action, session: '$1; reboot' })).error, /Unknown/);
+  }
+});
+
 test('a guest without tmux, one without sessions, and malformed requests are told apart', async (t) => {
   const { say, ws, got } = await openConsole(t);
   let id = 0;

@@ -16,13 +16,16 @@ export function savedTabs(server) {
   });
 }
 
+// `renewed`: the shells somebody had open here before. They ended with that
+// page, and what opens in their place is a new one.
 export function restoreTabs(server) {
-  if (!server) return { tabs: [MAIN], view: MAIN.id };
+  if (!server) return { tabs: [MAIN], view: MAIN.id, renewed: [] };
   const tabs = savedTabs(server);
   const view = tabs[server.selected].id;
+  const renewed = server.identity ? tabs.filter((tab) => tab.kind === 'shell').map((tab) => tab.id) : [];
   // The SSH bridge opens one main shell on every connection.
   if (!tabs.includes(MAIN)) tabs.unshift(MAIN);
-  return { tabs, view };
+  return { tabs, view, renewed };
 }
 
 export function terminalLayout(tabs, view, identity) {

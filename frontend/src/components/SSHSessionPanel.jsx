@@ -49,6 +49,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const [initial] = useState(() => restoreTabs(workspace));
   const [tabs, renderTabs] = useState(initial.tabs);
   const [view, setView] = useState(initial.view); // a terminal id, or 'files'
+  const [renewed, setRenewed] = useState(initial.renewed); // shells that were open before, and had to start again
   const [restoring, setRestoring] = useState(false);
   const [creating, setCreating] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -74,6 +75,16 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const unrestored = useRef(null);
   const [unread, setUnread] = useState([]);
   const mark = useCallback((id) => setUnread((ids) => ids.includes(id) ? ids : [...ids, id]), []);
+  // Keep the open terminal's tab in view in a strip that scrolls, its close
+  // button included. Not scrollIntoView: that can move the page as well.
+  const stripRef = useRef(null);
+  useEffect(() => {
+    const strip = stripRef.current;
+    const open = strip?.querySelector('[aria-selected=true]')?.parentElement.getBoundingClientRect();
+    if (!open) return;
+    const edges = strip.getBoundingClientRect();
+    strip.scrollLeft += Math.max(0, open.right - edges.right) + Math.min(0, open.left - edges.left);
+  }, [view, tabs, visible, phone, connection]);
   const reorder = useWorkspaceReorder((id, index) => setTabs((current) => moveItem(current, id, index)));
 
   // A hidden modal would still trap focus and lock scrolling on the next page.
@@ -210,6 +221,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     if (changed) {
       setTabs([MAIN]);
       setView('main');
+      setRenewed([]);
     }
     const first = workspace && !workspace.identity && settings.workspaceTmux;
     start(token, { firstSession: first ? 'workspace-' + workspaceId : '', notice: changed ? 'The host key or account changed. Started a fresh shell without attaching to saved sessions.' : '' });
@@ -263,6 +275,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     const saved = restoreTabs(workspace);
     setTabs(saved.tabs);
     setView(saved.view);
+    setRenewed(saved.renewed);
     setTmux({ installed: false, sessions: [] });
     setReview(true);
   };
@@ -361,10 +374,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   ];
 
   const tabStrip = (
-    <div role="tablist" aria-label="Terminals" className={phone ? 'flex min-w-0 flex-1 items-center overflow-x-auto' : 'flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full'}>
+    <div ref={stripRef} role="tablist" aria-label="Terminals" className={phone ? 'flex min-w-0 flex-1 items-center overflow-x-auto' : 'flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full'}>
       {tabs.map((tab, index) => (
         <span key={tab.id} {...(workspace && reorder(tab.id, index))} className={`group data-[over]:bg-orange-500/25 flex ${phone ? 'h-11' : 'h-7'} shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
-          <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} ref={view === tab.id && phone ? showTab : undefined} className={`max-w-[12rem] truncate px-2.5 text-xs ${phone ? 'h-full min-w-11' : ''}`}>
+          <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className={`max-w-[12rem] truncate px-2.5 text-xs ${phone ? 'h-full min-w-11' : ''}`}>
             {unread.includes(tab.id) && <span aria-hidden="true" title="New output" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />}
             {tab.title}
           </button>
@@ -465,6 +478,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             active={visible && view === tab.id && (down || away || tab.kind === 'shell' || (!missing && !restoring))}
             ended={down ? problem || 'The session ended.' : ''}
             away={away}
+            renewed={renewed.includes(tab.id)}
             onReconnect={reconnect}
             takeModifiers={takeModifiers}
             onFontSize={setFontSize}
@@ -500,8 +514,6 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
 
 const SEARCH = 'M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z';
 const PHONE_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center text-gray-300 active:bg-gray-800';
-// Keep the open terminal's tab in view in a strip that scrolls.
-const showTab = (element) => { element?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); };
 
 function Toolbar({ children }) {
   return <div className="relative flex min-h-9 shrink-0 items-center gap-1 border-b border-gray-800 bg-gray-900 px-2 @max-xl:flex-wrap">{children}</div>;

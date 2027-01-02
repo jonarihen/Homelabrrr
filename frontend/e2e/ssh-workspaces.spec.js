@@ -340,6 +340,49 @@ test('background output marks the specific tab and server without saving activit
   await expect(tab(page, 'Shell')).not.toHaveAttribute('aria-description');
 });
 
+test('the clock in tmux is no new output, a line above it is', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy')] });
+  await expect.poll(() => seen.messages.find((m) => m.type === 'open')).toBeTruthy();
+  const { ch } = seen.messages.find((m) => m.type === 'open');
+  const print = (text) => seen.sockets[0].send({ type: 'data', ch, data: Buffer.from(text).toString('base64') });
+  const clock = (time) => print(`\x1b7\x1b[999;1H\x1b[30;42m[deploy] 0:bash*   "web" ${time}\x1b[0m\x1b8`);
+  const deploy = tab(page, 'deploy');
+  await expect(deploy).toHaveAttribute('aria-selected', 'true');
+  print('\x1b[?1049h\x1b[H\x1b[2J\r\nops@web-01:~$ ');
+  clock('10:00');
+  await expect(page.locator('.xterm-rows:visible')).toContainText('10:00');
+  await tab(page, 'Shell').click();
+  await page.waitForTimeout(1600); // what comes right after attaching does not count
+  clock('10:01');
+  clock('10:02');
+  await page.waitForTimeout(300);
+  await expect(deploy).not.toHaveAttribute('aria-description');
+  print('\r\nbuild finished\r\n');
+  await expect(deploy).toHaveAccessibleDescription('New output');
+});
+
+test('after a reload, a shell that was open before says that it is a new one', async ({ page }) => {
+  const seen = await setup(page, { servers: [{ id: 1, selected: 0, tabs: [{ kind: 'shell' }] }] });
+  const rows = page.locator('.xterm-rows:visible');
+  const note = 'new shell, the one from before has ended';
+  const prompt = (i) => seen.sockets[i].send({ type: 'data', ch: 'main', data: Buffer.from('ops@api-01:~$ ').toString('base64') });
+  await expect(tab(page, 'Shell')).toBeVisible();
+  prompt(0);
+  await expect(rows).toContainText('ops@api-01');
+  await expect(rows).not.toContainText(note);
+  await expect.poll(() => seen.projects[0].layout.servers[0].identity).toBe(identity);
+  await saved(page);
+  await page.reload();
+  await expect.poll(() => seen.sockets.length).toBe(2);
+  prompt(1);
+  await expect(rows).toContainText('ops@api-01');
+  await expect(rows.locator('> div').first()).toContainText(note);
+  // One opened now takes nobody's place.
+  await button(page, 'New shell on this connection').click();
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await expect(rows).not.toContainText(note);
+});
+
 test('closing a tab from Files or after disconnection updates the saved layout', async ({ page }) => {
   const seen = await setup(page, { servers: [entry(1, 'logs')] });
   await expect(tab(page, 'logs')).toHaveAttribute('aria-selected', 'true');
