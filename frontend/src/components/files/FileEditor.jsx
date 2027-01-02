@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import { indentLines, indentUnit, readText, saveProblem, writeText } from '../../utils/fileText.js';
@@ -48,6 +48,7 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
   const server = useRef({ text: file.text, original: file.original, hash: file.hash });
   const unit = useRef(indentUnit(file.text, file.name));
   const tabLeaves = useRef(false);
+  const asked = useRef(false); // Ctrl+S while the last save was still on its way
 
   useUnloadGuard(unsaved);
   useEffect(() => { onUnsaved(unsaved); return () => onUnsaved(false); }, [unsaved, onUnsaved]);
@@ -84,6 +85,12 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
     }
   };
   const saveHere = (replace = false) => save((bytes) => onSave(at.path, bytes, { hash: server.current.hash, replace }));
+  const saveRest = useEffectEvent(() => { if (unsaved && !problem) saveHere(); });
+  useEffect(() => {
+    if (saving || !asked.current) return;
+    asked.current = false;
+    saveRest();
+  }, [saving]);
   const saveCopy = (folder) => save(async (bytes) => {
     const copy = await onCopy(at.name, folder, bytes);
     toast.success(`Saved a copy as ${copy.path}. You are editing the copy now.`);
@@ -97,7 +104,8 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
   const onKeyDown = (event) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      if (unsaved) saveHere();
+      if (saving) asked.current = true;
+      else if (unsaved) saveHere();
     }
   };
   const onTextKey = (event) => {

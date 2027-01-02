@@ -55,6 +55,7 @@ test('admins can inspect each format and revise a draft before publishing, then 
   await expect(button('Publish')).toHaveCount(0);
   await button('Save').click();
   // The preview already says "Updated". Wait for the saved notice's controls.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(button('Edit')).toBeVisible();
   await expect(page.getByText('Updated', { exact: true })).toBeVisible();
   expect(calls.at(-1)).toEqual(['PUT', '/portal/notices/7', { title: 'Updated', body, level: 'info' }]);

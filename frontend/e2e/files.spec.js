@@ -306,6 +306,22 @@ test.describe('the editor', () => {
     expect(server.saves).toEqual([]);
   });
 
+  test('Ctrl+S during a save that takes long saves the rest afterwards', async ({ page }) => {
+    const server = await openFiles(page);
+    await fileButton(page, 'notes.txt').click();
+    let go;
+    const slow = new Promise((resolve) => { go = resolve; });
+    await page.route('**/api/sftp/save**', async (route) => { await slow; await route.fallback(); });
+    await editor(page).fill('first');
+    await page.keyboard.press('Control+s');
+    await expect(page.getByText('Saving…')).toBeVisible();
+    await editor(page).fill('first and second');
+    await page.keyboard.press('Control+s');
+    go();
+    await expect.poll(() => server.files.get('/home/maja/notes.txt').toString()).toBe('first and second');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  });
+
   test('does not save over a change on the server unasked', async ({ page }) => {
     const server = await openFiles(page);
     await fileButton(page, 'notes.txt').click();
