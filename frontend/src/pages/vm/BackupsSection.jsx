@@ -213,8 +213,8 @@ export default function BackupsSection({ node, vmid }) {
     }
   };
 
-  const downloadFile = (filepath) => {
-    const params = new URLSearchParams({ filepath });
+  const downloadFile = ({ filepath, type }) => {
+    const params = new URLSearchParams({ filepath, type: type || '' });
     window.open(`/api/vms/${node}/${vmid}/backup-download/${browseBackup.storage}/${browseBackup.volid}?${params}`, '_blank');
   };
 
@@ -462,7 +462,7 @@ export default function BackupsSection({ node, vmid }) {
                       {f.size != null && <span className="text-xs text-gray-500">{fmtSize(f.size)}</span>}
                       {f.type !== 'v' && (
                         <button
-                          onClick={() => downloadFile(f.filepath)}
+                          onClick={() => downloadFile(f)}
                           className="text-gray-500 hover:text-cyan-400 transition-colors p-1.5 rounded-lg hover:bg-cyan-900/20"
                           title={isNavigable ? 'Download as archive' : 'Download file'}
                         >

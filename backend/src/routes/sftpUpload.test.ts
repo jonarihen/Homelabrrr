@@ -85,6 +85,7 @@ type Plan = {
   holdChown?: boolean;
   changeAtRead?: number;
   tempStatError?: boolean;
+  umask?: number;
 };
 
 function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
@@ -170,7 +171,7 @@ function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
     },
     open(path: string, flags: string, mode: number, cb: (err: Error | null, handle?: Buffer) => void) {
       assert.equal(flags, 'wx');
-      assert.equal(mode, 0o600);
+      assert.equal(mode, files.has(REMOTE_PATH) ? 0o600 : 0o666);
       assert.equal(posix.dirname(path), posix.dirname(REMOTE_PATH));
       assert.notEqual(path, REMOTE_PATH);
       assert.match(posix.basename(path), /^\.homelabrrr-upload-[\da-f-]+\.tmp$/);
@@ -182,7 +183,7 @@ function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
         }
         assert.equal(files.has(path), false);
         files.set(path, Buffer.alloc(0));
-        metadata.set(path, { ...UPLOADER_METADATA });
+        metadata.set(path, { ...UPLOADER_METADATA, mode: 0o100000 | (mode & ~(plan.umask ?? 0o022)) });
         cb(null, Buffer.from(path));
       };
       openRequested();
@@ -254,10 +255,11 @@ function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
   };
 }
 
-function upload(instance = app()) {
-  return request(instance).post('/api/sftp/upload')
-    .field('token', TOKEN).field('path', posix.dirname(REMOTE_PATH))
-    .attach('file', REPLACEMENT, 'example.txt');
+function upload(instance = app(), replace = '1') {
+  const pending = request(instance).post('/api/sftp/upload')
+    .field('token', TOKEN).field('path', posix.dirname(REMOTE_PATH));
+  if (replace) pending.field('replace', replace);
+  return pending.attach('file', REPLACEMENT, 'example.txt');
 }
 
 async function waitFor(predicate: () => boolean) {
@@ -302,19 +304,35 @@ test('an overwrite stays unchanged until the closed temporary file is atomically
   });
 });
 
-test('a new POSIX-renamed upload remains owner-only before and after commit', async (t) => {
-  const f = fixture(t, { holdRename: true }, false);
-  const pending = upload().then((response) => response);
-  await waitFor(() => f.renamed.length === 1);
-  assert.equal(f.files.has(REMOTE_PATH), false);
-  assert.deepEqual(f.metadata.get(f.opened[0]), { ...UPLOADER_METADATA, size: REPLACEMENT.length });
-  assert.deepEqual(f.attributes, [{ path: f.opened[0], attrs: { mode: 0o600 } }]);
-  f.releaseRename();
-  assert.equal((await pending).status, 200);
-  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
-  assert.deepEqual(f.metadata.get(REMOTE_PATH), { ...UPLOADER_METADATA, size: REPLACEMENT.length });
-  assert.equal(f.metadata.get(REMOTE_PATH)!.mode! & 0o077, 0);
-  assert.deepEqual(f.removed, []);
+for (const [umask, mode] of [[0o022, 0o644], [0o002, 0o664], [0o077, 0o600]]) {
+  test(`a new file gets the server's own default mode (umask ${umask.toString(8)})`, async (t) => {
+    const f = fixture(t, { umask }, false);
+    assert.equal((await upload(app(), '')).status, 200);
+    assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+    assert.deepEqual(f.metadata.get(REMOTE_PATH), { ...UPLOADER_METADATA, mode: 0o100000 | mode, size: REPLACEMENT.length });
+    assert.deepEqual(f.attributes, []);
+    assert.deepEqual(f.removed, []);
+  });
+}
+
+for (const replace of ['', '0']) {
+  test(`an existing file is not replaced unasked (replace=${replace || 'missing'})`, async (t) => {
+    const f = fixture(t);
+    const response = await upload(app(), replace);
+    assert.equal(response.status, 409);
+    assert.equal(response.body.code, 'SFTP_DESTINATION_EXISTS');
+    assert.match(response.body.error, /example\.txt already exists/);
+    assert.deepEqual(f.files.get(REMOTE_PATH), ORIGINAL);
+    assert.deepEqual(f.opened, []);
+  });
+}
+
+test('a file that appears during an upload is not replaced', async (t) => {
+  const f = fixture(t, { changeDestination: ORIGINAL_METADATA }, false);
+  const response = await upload(app(), '');
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, 'SFTP_DESTINATION_CHANGED');
+  assert.deepEqual(f.renamed, []);
 });
 
 for (const extension of ['unadvertised', 'unsupported', 'missing'] as const) {
@@ -327,9 +345,7 @@ for (const extension of ['unadvertised', 'unsupported', 'missing'] as const) {
     assert.equal(f.renamed[0].kind, 'plain');
     assert.deepEqual(f.removed, []);
     assert.equal(f.ends, 1);
-    assert.deepEqual(f.metadata.get(REMOTE_PATH), { ...UPLOADER_METADATA, mode: 0o100600, size: REPLACEMENT.length });
-    assert.deepEqual(f.attributes, [{ path: f.opened[0], attrs: { mode: 0o600 } }]);
-    assert.equal(f.metadata.get(REMOTE_PATH)!.mode! & 0o077, 0);
+    assert.deepEqual(f.metadata.get(REMOTE_PATH), { ...UPLOADER_METADATA, mode: 0o100644, size: REPLACEMENT.length });
   });
 
   test(`a rejected plain-rename overwrite preserves the original when the POSIX extension is ${extension}`, async (t) => {
@@ -563,6 +579,7 @@ async function partialUpload(t: test.TestContext, instance = app()) {
   t.after(() => client.destroy());
   client.write(`--upload-boundary\r\nContent-Disposition: form-data; name="token"\r\n\r\n${TOKEN}\r\n`);
   client.write(`--upload-boundary\r\nContent-Disposition: form-data; name="path"\r\n\r\n${posix.dirname(REMOTE_PATH)}\r\n`);
+  client.write('--upload-boundary\r\nContent-Disposition: form-data; name="replace"\r\n\r\n1\r\n');
   client.write('--upload-boundary\r\nContent-Disposition: form-data; name="file"; filename="example.txt"\r\nContent-Type: application/octet-stream\r\n\r\n');
   client.write(REPLACEMENT);
   return client;
@@ -631,6 +648,6 @@ test('a cut-off part under an unexpected name is refused without taking the proc
 test('unexpected, oversized or excess form fields are refused', async (t) => {
   assert.equal(await rawUpload(t, `${part('other', 'x')}--upload-boundary--\r\n`), 400);
   assert.equal(await rawUpload(t, `${part('path', 'x'.repeat(9000))}--upload-boundary--\r\n`), 400);
-  assert.equal(await rawUpload(t, `${part('token', 'a')}${part('path', '/tmp')}${part('path', '/etc')}--upload-boundary--\r\n`), 400);
+  assert.equal(await rawUpload(t, `${part('token', 'a')}${part('path', '/tmp')}${part('replace', '1')}${part('path', '/etc')}--upload-boundary--\r\n`), 400);
 });
 

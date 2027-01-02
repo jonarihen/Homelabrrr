@@ -54,7 +54,7 @@ const server = new ssh2.Server({ hostKeys: [hostKey.private] }, (client) => {
       sftp.on('OPEN', (id, path, flags, initialAttrs) => {
         uploadedPaths.push(path);
         assert.equal(flags, ssh2.utils.sftp.OPEN_MODE.WRITE | ssh2.utils.sftp.OPEN_MODE.CREAT | ssh2.utils.sftp.OPEN_MODE.TRUNC | ssh2.utils.sftp.OPEN_MODE.EXCL);
-        assert.equal(initialAttrs.mode, 0o600);
+        assert.equal(initialAttrs.mode, 0o666);
         sftp.handle(id, Buffer.from('handle'));
       });
       sftp.on('WRITE', (id, _handle, _offset, data) => {

@@ -471,7 +471,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             onWrite={openWriting}
           />
         ))}
-        {view === 'files' && sftp.token && <div className="absolute inset-0 bg-gray-950"><SFTPBrowser token={sftp.token} onReconnect={mintSftpToken} /></div>}
+        {sftp.token && <div className={`absolute inset-0 bg-gray-950 ${view === 'files' ? '' : 'hidden'}`}><SFTPBrowser token={sftp.token} onReconnect={mintSftpToken} active={visible && view === 'files'} /></div>}
       </div>
 
       {touch && view !== 'files' && !(missing || (restoring && selected?.kind === 'tmux')) && (

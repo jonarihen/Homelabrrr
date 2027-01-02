@@ -83,7 +83,7 @@ const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
           const { code, message } = plan[event] || { code: STATUS_CODE.NO_SUCH_FILE };
           sftp.status(reqid, code, message);
         };
-        for (const event of ['REALPATH', 'OPENDIR', 'READDIR', 'STAT', 'LSTAT', 'OPEN', 'MKDIR', 'REMOVE', 'RMDIR', 'READ', 'CLOSE']) {
+        for (const event of ['REALPATH', 'OPENDIR', 'READDIR', 'STAT', 'LSTAT', 'OPEN', 'MKDIR', 'REMOVE', 'RMDIR', 'RENAME', 'READ', 'CLOSE']) {
           sftp.on(event, answer(event));
         }
       });
@@ -291,6 +291,32 @@ test('listing, mkdir and delete succeed, even when the guest never acknowledges 
   assert.deepEqual(listing.body.entries.map((entry) => entry.name), ['notes.txt']);
   assert.equal((await request(app()).post('/api/sftp/mkdir').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
   assert.equal((await request(app()).post('/api/sftp/delete').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
+  await waitForConnectionsToClose();
+  replies = {};
+});
+
+test('a bare "Failure" is explained by what is there', async () => {
+  const attrs = { mode: 0o100644, size: 5, uid: 0, gid: 0, atime: 0, mtime: 0 };
+  let reads = 0;
+  const refuse = (sftp, id) => sftp.status(id, STATUS_CODE.FAILURE, 'Failure');
+  replies = {
+    MKDIR: refuse, RMDIR: refuse, RENAME: refuse, REMOVE: refuse,
+    LSTAT: (sftp, id) => sftp.attrs(id, attrs),
+    OPENDIR: (sftp, id) => sftp.handle(id, Buffer.from('h')),
+    READDIR: (sftp, id) => (reads++ === 0 ? sftp.name(id, [{ filename: 'notes.txt', longname: '', attrs }]) : sftp.status(id, STATUS_CODE.EOF)),
+    CLOSE: (sftp, id) => sftp.status(id, STATUS_CODE.OK),
+  };
+  const send = (action, body) => request(app()).post(`/api/sftp/${action}`).send({ token: TOKEN, ...body });
+  const mkdir = await send('mkdir', { path: '/srv/photos' });
+  assert.deepEqual([mkdir.status, mkdir.body.code, mkdir.body.error], [409, 'SFTP_PATH_EXISTS', 'photos already exists in this folder']);
+  const rename = await send('rename', { path: '/srv/a.txt', name: 'b.txt' });
+  assert.deepEqual([rename.status, rename.body.code, rename.body.error], [409, 'SFTP_PATH_EXISTS', 'b.txt already exists in this folder']);
+  const rmdir = await send('delete', { path: '/srv/photos', isDirectory: true });
+  assert.deepEqual([rmdir.status, rmdir.body.code], [409, 'SFTP_DIRECTORY_NOT_EMPTY']);
+  const remove = await send('delete', { path: '/srv/a.txt' });
+  assert.deepEqual([remove.status, remove.body.code], [500, 'SFTP_OPERATION_FAILED']);
+  replies.LSTAT = (sftp, id) => sftp.status(id, STATUS_CODE.NO_SUCH_FILE);
+  assert.equal((await send('rename', { path: '/srv/a.txt', name: 'b.txt' })).body.code, 'SFTP_OPERATION_FAILED');
   await waitForConnectionsToClose();
   replies = {};
 });

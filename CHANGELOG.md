@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-02 — Files you can trust
+
+- Uploading a file that is already in the folder asks first: replace it, keep both, or skip it. Before, it was overwritten without a word.
+- You can change a file and upload it again right away. Before, the second upload did nothing.
+- New files get the server's usual permissions, so a web or game server that runs as another user can read them. A file you replace keeps its own.
+- **Files** stays in the folder you opened when you look at the terminal and come back, and shows what changed meanwhile.
+- Rename happens in the row, Delete asks with the file's name, and errors say what is wrong, for example that a folder is not empty.
+- Files you take out of a backup keep their names. Folders arrive as a zip.
+
+![A question before two files are replaced](docs/screenshots/changelog/2027-01-02-files-replace.png)
+![Renaming a file in its row on a phone](docs/screenshots/changelog/2027-01-02-files-rename.png)
+
 ## 2027-01-02 — Shift and links in the phone terminal
 
 - The key bar has a **Shift** key. Tap it, then an arrow, for example to go back a question in Codex. Shift and then Enter starts a new line in Codex and Claude Code. **~** moved behind **···**.
