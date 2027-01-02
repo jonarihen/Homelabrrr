@@ -1,13 +1,16 @@
 import { Router } from 'express';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { users, vmAssignments, vmLeases, settings } from '../../db/schema/index.ts';
+import { users, vmAssignments, vmBackupSchedules, vmLeases, settings } from '../../db/schema/index.ts';
+import { runHealthCheck } from '../../healthMonitor.ts';
+import { vmBackupTickDone } from '../../vmBackupScheduler.ts';
 import { getAllVMs } from '../../proxmox.ts';
 import { requireAdmin } from '../../middleware/auth.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
+import { portalBackupsOn, setPortalBackups } from '../../utils/portalBackups.ts';
 import { getLeaseSettings, setLeaseSettings, computeLeaseView, updateLease, renewLease, runLeaseSweep, backfillLeases } from '../../utils/leases.ts';
 import { getCapacitySettings, setCapacitySettings } from '../../utils/capacity.ts';
 import { MEMORY_MODES } from '../../utils/capacityPolicy.ts';
@@ -52,6 +55,24 @@ router.put('/capacity-settings', requireAdmin, async (req, res) => {
   const capacity = await setCapacitySettings({ memoryMode, overcommitRatio });
   await logAudit(req, 'capacity_settings_update', '', `memory=${capacity.memoryMode} ratio=${capacity.overcommitRatio}`);
   res.json({ ...capacity, memoryModes: MEMORY_MODES });
+});
+
+// ─── Backups of VMs ─────────────────────────────────────────────────────────
+// Schedules for backups of VMs, and reminders of missing ones.
+router.get('/vm-backups', requireAdmin, async (_req, res) => {
+  const [{ schedules }] = await db.select({ schedules: count() }).from(vmBackupSchedules);
+  res.json({ enabled: await portalBackupsOn(), schedules });
+});
+
+router.put('/vm-backups', requireAdmin, async (req, res) => {
+  const { enabled } = req.body || {};
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false' });
+  await setPortalBackups(enabled);
+  // Once this has answered, "off" holds for a run that was under way, too.
+  if (!enabled) await vmBackupTickDone();
+  await logAudit(req, 'admin_vm_backups', 'portal', enabled ? 'on' : 'off');
+  if (enabled) void runHealthCheck();
+  res.json({ enabled });
 });
 
 // ─── VM Leases (expiry / reclaim) ────────────────────────────────────────────

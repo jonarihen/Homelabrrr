@@ -6,6 +6,7 @@ import { attentionFor, attentionOfVm } from '../../healthMonitor.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
+import { portalBackupsOn } from '../../utils/portalBackups.ts';
 import { withVmPolicyWrite } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
 
@@ -24,7 +25,7 @@ router.get('/:node/:vmid/attention', async (req: any, res) => {
   if (!(await allowOp(req, node, vmid, 'vm.status'))) return res.status(403).json({ error: 'Access denied' });
   try {
     const waived = await db.select({ id: vmBackupWaivers.id }).from(vmBackupWaivers).where(ofVm(node, vmid)).limit(1);
-    res.json({ ...await attentionOfVm(node, Number(vmid), !!req.session.isAdmin), backupReminder: !waived.length, canChange: await allowOp(req, node, vmid, op) });
+    res.json({ ...await attentionOfVm(node, Number(vmid), !!req.session.isAdmin), portalBackups: await portalBackupsOn(), backupReminder: !waived.length, canChange: await allowOp(req, node, vmid, op) });
   } catch (err) { sendError(res, err); }
 });
 
