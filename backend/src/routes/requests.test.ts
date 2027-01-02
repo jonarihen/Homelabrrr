@@ -265,6 +265,13 @@ test('a port forward is made through the same checks as by hand, and belongs to 
   assert.deepEqual([told!.body, told!.path], ['Port forward: 25565/tcp to web-01 (100), outside port 443\nReachable at 203.0.113.10:25565/tcp.', `/vm/${NODE}/100/networking`]);
 });
 
+test('an open request stays in the list, however many came after it', async () => {
+  const { body: { id } } = await ask('other', { subject: 'A new image' });
+  await testDb.db.insert(memberRequests).values(Array.from({ length: 60 }, (_, i) => ({ user_id: ids.maja!, kind: 'other', wanted: { subject: `Old ${i}` }, reason: 'x', state: 'withdrawn' })));
+  const { mine } = await list();
+  assert.deepEqual([mine.length, mine[0].id, mine[1].title], [50, id, 'Old 59']);
+});
+
 test('two VMs of the same name are two requests, and both can be granted', async () => {
   await testDb.db.insert(vmAssignments).values({ user_id: ids.maja!, node: NODE, vmid: 102 });
   const first = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 100 });
