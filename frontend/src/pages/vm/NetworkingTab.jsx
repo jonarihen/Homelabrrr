@@ -5,7 +5,7 @@ import StatusBadge from '../../components/StatusBadge.jsx';
 import VMIPManagementPanel from '../../components/VMIPManagementPanel.jsx';
 import useSSHConfig from '../../hooks/useSSHConfig.js';
 import { isInternalNic } from '../../utils/guestAgentView.js';
-import { Button, Panel, Rows, Row, Section } from '../../components/sections.jsx';
+import { Button, Panel, Rows, Row, Section, TextLink } from '../../components/sections.jsx';
 import { InputField } from './widgets.jsx';
 
 const NOTHING = { addresses: [], portForwards: [], websites: [], publicIps: [], complete: false };
@@ -43,7 +43,8 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
         <Rows>
           {publicIps.map((item) => <Row key={`ip-${item.id}`} title={<span className="font-mono">{item.address}</span>} about={`Public address, leads to ${item.privateIp}`}><StatusBadge status={item.status === 'active' ? 'running' : item.status} /></Row>)}
           {portForwards.map((item) => (
-            <Row key={`fw-${item.name}`} title={item.name} about="Port forward"><span className="font-mono text-xs text-gray-200">{item.externalIp || 'WAN'}:{item.externalPort}/{item.protocol} → {item.targetIp}:{item.targetPort}</span></Row>
+            <Row key={`fw-${item.firewallId}-${item.name}`} about="Port forward"
+              title={canForward ? <TextLink to={`/admin/port-forwarding?firewall=${item.firewallId}&forward=${encodeURIComponent(item.name)}`}>{item.name}</TextLink> : item.name}><span className="font-mono text-xs text-gray-200">{item.externalIp || 'WAN'}:{item.externalPort}/{item.protocol} → {item.targetIp}:{item.targetPort}</span></Row>
           ))}
           {websites.map((item) => (
             <Row key={`site-${item.id}`} title={<a href={`https://${item.domain}`} target="_blank" rel="noreferrer" className="hover:text-orange-400">{item.domain}</a>} about={`Website, ${item.status}`}><span className="font-mono text-xs text-gray-200">→ {item.targetIp}:{item.targetPort}</span></Row>

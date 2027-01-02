@@ -12,7 +12,7 @@ import { and, count, desc, eq, gt, isNull, lt, max, sql } from 'drizzle-orm';
 import { db } from '../db/client.ts';
 import {
   apiTokens, invites, loginAttempts, recoveryCodes, sessions, twoFactorAttempts,
-  users, userVlans, vmAssignments, webauthnCredentials,
+  users, vmAssignments, webauthnCredentials,
 } from '../db/schema/index.ts';
 import { isUniqueViolation } from '../db/errors.ts';
 import { requireAuth, requireInteractiveSession, requireRecentReauthentication } from '../middleware/auth.ts';
@@ -23,8 +23,9 @@ import { decryptSecret, encryptSecret } from '../utils/secrets.ts';
 import { syncVmTagsSafe } from '../utils/vmTags.ts';
 import { generateApiToken, hashApiToken } from '../utils/apiTokens.ts';
 import { effectivePermissions } from '../utils/permissions.ts';
-import { hashInviteToken, inviteStatus, summarizeInvitePreset, INVITE_PERMISSION_COLUMNS } from '../utils/invites.ts';
-import type { StoredInvitePreset } from '../utils/invites.ts';
+import { hashInviteToken, inviteStatus, summarizeInvitePreset } from '../utils/invites.ts';
+import type { MemberVm, StoredInvitePreset } from '../utils/invites.ts';
+import { createMember, MemberError, stillTheSameVms, tagMemberVms } from '../services/members.ts';
 import { API_TOKEN_SCOPES } from '../utils/apiTokenScopes.ts';
 import { validateObject, validatePassword, validateUsername } from '../utils/validation.ts';
 import { usernameCollidesWithVmTag } from '../utils/usernameTags.ts';
@@ -410,7 +411,7 @@ async function inviteCreatorStillAllowed(tx: any, invite: any, preset: any): Pro
   if (!creator) return false;
   if (creator.is_admin) return true;
   const grants = !!preset.isAdmin || preset.roleId != null || preset.maxCores != null || preset.maxMemoryGb != null
-    || preset.maxStorageGb != null || (preset.vlanIds || []).length > 0 || Object.values(preset.permissions || {}).some(Boolean);
+    || preset.maxStorageGb != null || (preset.vlanIds || []).length > 0 || (preset.vms || []).length > 0 || Object.values(preset.permissions || {}).some(Boolean);
   if (grants) return false;
   return (await effectivePermissions(creator)).can_manage_users;
 }
@@ -436,16 +437,26 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
     return res.status(400).json({ error: err.message, code: err.code, field: err.field });
   }
 
-  if (await usernameCollidesWithVmTag(username)) {
+  // preset is a jsonb object (no JSON.parse); flags are real booleans now.
+  const preset: any = invite!.preset || {};
+  // The suggested name was checked when the link was made.
+  if (username !== preset.username && await usernameCollidesWithVmTag(username)) {
     return res.status(400).json({ error: 'That username is not available', field: 'username' });
   }
 
-  // preset is a jsonb object (no JSON.parse); flags are real booleans now.
-  const preset: any = invite!.preset || {};
+  let checked;
+  try { checked = await stillTheSameVms(preset.vms); }
+  catch (err) {
+    if (err instanceof MemberError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  const { vms: wanted, gone } = checked;
   const hash = await bcrypt.hash(password, 10);
   const require2fa = !!invite!.require_2fa;
 
   let newUser;
+  let given: MemberVm[] = [];
+  const notGiven = gone;
   try {
     newUser = await db.transaction(async (tx) => {
       // Re-check inside the transaction to close the double-redeem race.
@@ -460,39 +471,19 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
         err.code = 'INVITE_CREATOR_REVOKED';
         throw err;
       }
-      const perms = preset.permissions || {};
-      // Build the user row from the preset — the granular can_* flags plus the
-      // fixed columns. Every flag is a real boolean.
-      const values: any = {
-        username,
-        password: hash,
-        is_admin: !!preset.isAdmin,
-        role_id: preset.roleId ?? null,
-        require_2fa: require2fa,
-        max_cores: preset.maxCores ?? null,
-        max_memory_gb: preset.maxMemoryGb ?? null,
-        max_storage_gb: preset.maxStorageGb ?? null,
-      };
-      for (const k of INVITE_PERMISSION_COLUMNS) values[k] = !!perms[k];
-      const [created] = await tx.insert(users).values(values).returning({ id: users.id });
-      const userId = created.id;
-
-      const vlanIds: number[] = preset.vlanIds || [];
-      if (vlanIds.length) {
-        // INSERT OR IGNORE → onConflictDoNothing (unique (user_id, vlan_id)).
-        await tx
-          .insert(userVlans)
-          .values(vlanIds.map((vlan_id) => ({ user_id: userId, vlan_id })))
-          .onConflictDoNothing();
-      }
-
+      const member = await createMember(tx, {
+        username, passwordHash: hash, require2fa, preset: { ...preset, vms: wanted }, onTaken: (vm) => notGiven.push(vm),
+      });
+      given = member.vms;
       await tx
         .update(invites)
-        .set({ used_at: new Date(), used_by: userId, used_by_username: username })
+        .set({
+          used_at: new Date(), used_by: member.user.id, used_by_username: username,
+          // For the list of invites: what could not be handed over any more.
+          ...(notGiven.length ? { preset: { ...preset, notGiven } } : {}),
+        })
         .where(eq(invites.id, invite!.id));
-
-      const [row] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
-      return row;
+      return member.user;
     });
   } catch (err: any) {
     if (err.code === 'INVITE_CONSUMED') {
@@ -507,16 +498,21 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
     return next(err);
   }
 
+  void tagMemberVms(given);
+  const names = (vms: MemberVm[]) => vms.map((vm) => `${vm.node}/${vm.vmid}`).join(', ');
+  const detail = [
+    `invite #${invite!.id}`, require2fa && '2FA enrollment required', given.length && `VMs: ${names(given)}`, notGiven.length && `no longer free: ${names(notGiven)}`,
+  ].filter(Boolean).join(' · ');
   try {
     await regenerateSession(req);
     if (require2fa) {
       // Land in the existing enrollment-only gate — must set up 2FA first.
       startUserSession(req, newUser, { twoFactorEnrollmentOnly: true });
-      await logAudit(req, 'invite_consumed', username, `invite #${invite!.id} · 2FA enrollment required`);
+      await logAudit(req, 'invite_consumed', username, detail);
       return res.json({ ...(await serializeUser(newUser)), twoFactorSetupRequired: true });
     }
     startUserSession(req, newUser);
-    await logAudit(req, 'invite_consumed', username, `invite #${invite!.id}`);
+    await logAudit(req, 'invite_consumed', username, detail);
     return res.json(await serializeUser(newUser));
   } catch (err) {
     return next(err);

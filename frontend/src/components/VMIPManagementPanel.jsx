@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../api.js';
-import { Button, Fact, Panel, Section } from './sections.jsx';
+import { useAuth } from '../contexts/AuthContext.jsx';
+import { makeCan } from '../utils/navSections.js';
+import { Button, Fact, Panel, Section, TextLink } from './sections.jsx';
 
 export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', onSshHostUpdate, onChangeVlan }) {
   const [interfaces, setInterfaces] = useState([]);
@@ -135,6 +137,8 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
       : '';
   const sshMismatch = currentSshHost && currentIp && currentSshHost !== currentIp;
 
+  const { user } = useAuth();
+  const canOpenVlan = network.vlan?.id && makeCan(user)('canManageVlans');
   const vlan = network.vlanTag ? `${network.vlan?.name ? `${network.vlan.name}, ` : ''}tag ${network.vlanTag}` : 'Untagged';
   const managed = network.status === 'managed' && selectedScope && !selectedScope.error;
 
@@ -146,7 +150,7 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
       </div>
       <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
         <dl>
-          <Fact label="VLAN">{vlan}</Fact>
+          <Fact label="VLAN">{canOpenVlan ? <TextLink to={`/admin/vlans?network=${network.vlan.id}`}>{vlan}</TextLink> : vlan}</Fact>
           {managed && <Fact label="Address">{currentIp ? <><span className="select-all font-mono">{currentIp}</span>{currentIpLabel && <span className="text-gray-400"> ({currentIpLabel.toLowerCase()})</span>}</> : 'None from the firewall yet'}</Fact>}
           {managed && <Fact label="Subnet"><span className="font-mono">{selectedScope.subnet}</span></Fact>}
           {managed && <Fact label="Gateway">{selectedScope.gateway && <span className="font-mono">{selectedScope.gateway}</span>}</Fact>}

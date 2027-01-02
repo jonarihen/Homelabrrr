@@ -7,6 +7,7 @@ import AttentionSection from './AttentionSection.jsx';
 import GuestAgentSection from './GuestAgentSection.jsx';
 import { Button, Fact, Panel, Section } from '../../components/sections.jsx';
 import { fmt, fmtUptime } from './format.js';
+import VmOwners from '../../components/VmOwners.jsx';
 
 function Stat({ label, value, hint, share }) {
   const tone = share >= 90 ? 'bg-red-500' : share >= 75 ? 'bg-yellow-500' : 'bg-orange-600';
@@ -48,6 +49,7 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Panel title="Machine">
             <dl>
+              <Fact label="Belongs to">{(vm.mine || vm.owners) && <VmOwners vm={vm} />}</Fact>
               <Fact label="Address">{ip && <span className="select-all font-mono">{ip}</span>}</Fact>
               <Fact label="Network">{vlans.length > 0 && <Link to={`${base}/networking`} className="hover:text-orange-400">{vlans.map((vlan) => (vlan.tag ? `VLAN ${vlan.tag}` : 'untagged')).join(', ')}</Link>}</Fact>
               <Fact label="Disks">{disks.map((item) => `${item.name} ${item.size}`).join(', ')}</Fact>

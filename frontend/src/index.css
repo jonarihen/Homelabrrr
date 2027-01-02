@@ -127,6 +127,9 @@ body::before {
   }
 }
 
+/* The row a link asked for (hooks/useLinkedRow.js). */
+[data-linked] { background: var(--line-soft); box-shadow: inset 3px 0 0 var(--accent); }
+
 /* ── Fingers ──────────────────────────────────────────────────────────────── */
 @media (pointer: coarse) {
   /* Browsers zoom in on a focused field with smaller text, and stay there. */

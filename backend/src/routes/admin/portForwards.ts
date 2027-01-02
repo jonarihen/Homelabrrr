@@ -8,6 +8,7 @@ import { logAudit } from '../../utils/audit.ts';
 import { shortenVipName, PORT_FORWARD_NAME_MAX, buildManagedVipServiceName, buildManagedVipAddressName } from '../../utils/vipName.ts';
 import { findPortConflict, portConflictMessage } from '../../utils/portEndpoints.ts';
 import { normalizeIpv4 } from '../../utils/publicIpPools.ts';
+import { visibleVms } from '../../utils/vmDirectory.ts';
 import { checkPublicIpUsage, describeAssignmentProvisioning } from '../../utils/publicIpAccess.ts';
 import { blockedErrorText, blockedStatus } from '../../utils/portForwardTargets.ts';
 import { getWorkflowBundle } from '../../workflows/store.ts';
@@ -118,6 +119,10 @@ router.get('/firewalls/:id/vips', pPortForwards, async (req, res) => {
       ? null
       : new Set((await getScopedFirewallSyncs(req.session.userId, fw.id, false)).map(sync => sync.interface_name));
 
+    // Where a forward leads, for those who may open that VM. A member chooses the
+    // address saved for their own VM, so several can claim the same one: show all.
+    const reachable = await visibleVms({ userId: req.session.userId, isAdmin: !!req.session.isAdmin });
+
     const vips = allVips
       .filter(v => {
         if (v.portforward !== 'enable') return false;
@@ -140,6 +145,8 @@ router.get('/firewalls/:id/vips', pPortForwards, async (req, res) => {
           protocol: v.protocol || 'tcp',
           extintf: v.extintf || 'any',
           managed: !!managed,
+          vms: reachable.filter((vm) => vm.addresses.includes(mappedIp))
+            .map(({ node, vmid, name, mine, owners }) => ({ node, vmid, name, mine, owners })),
         };
       });
     res.json(vips);

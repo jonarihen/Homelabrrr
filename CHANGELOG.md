@@ -1,5 +1,19 @@
 # Changelog
 
+## 2027-01-02 — Find anything, and add a member in one go
+
+- **Search the portal** with **Ctrl+K** (Cmd+K on a Mac) or the search button: pages, VMs by name, number, address or owner, and for those who manage them users, networks, forwarded ports, websites and hosts.
+- **Whose VM is it?** Administrators see the owner on the VM, its card and port forwards. My VMs also searches by owner and address, and filters for nobody's.
+- Users, VMs, networks and port forwards link to each other.
+- **Add member** is one form: role, limits, networks (also a new one), VMs and two-factor sign-in. It ends with a link or a password, and a text to send.
+
+![Searching by address](docs/screenshots/changelog/2027-01-02-search.png)
+![Searching for a person](docs/screenshots/changelog/2027-01-02-search-owner.png)
+![The search on a phone](docs/screenshots/changelog/2027-01-02-search-phone.png)
+![Owners in My VMs](docs/screenshots/changelog/2027-01-02-vm-owners.png)
+![Members and VMs of a network](docs/screenshots/changelog/2027-01-02-network-usage.png)
+![Adding a member](docs/screenshots/changelog/2027-01-02-add-member.png)
+![The text to send](docs/screenshots/changelog/2027-01-02-add-member-text.png)
 ## 2027-01-02 — Automatic backups stay off until you switch them on
 
 - The portal no longer offers backups at set times by itself. An administrator switches them on under Operations. While they are off, it starts and deletes no backups, does not read the lists of backups in the background, and reminds nobody of missing ones. That is right where Proxmox jobs or a Proxmox Backup Server take care of it.

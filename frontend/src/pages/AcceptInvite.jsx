@@ -29,7 +29,7 @@ export default function AcceptInvite() {
   useEffect(() => {
     let cancelled = false;
     api.get(`/auth/invite/${encodeURIComponent(token)}`)
-      .then(r => { if (!cancelled) { setInvite(r.data); setState('ready'); } })
+      .then(r => { if (!cancelled) { setInvite(r.data); setForm(f => ({ ...f, username: f.username || r.data.preset?.username || '' })); setState('ready'); } })
       .catch(e => { if (!cancelled) { setLoadError(e.response?.data?.error || 'This invite is not valid.'); setState('invalid'); } });
     return () => { cancelled = true; };
   }, [token]);
@@ -110,6 +110,9 @@ export default function AcceptInvite() {
                 <p className="text-[11px] font-mono text-gray-500">
                   VLAN access: {preset.vlans.map(v => `${v.name} (${v.tag})`).join(', ')}
                 </p>
+              )}
+              {preset.vms?.length > 0 && (
+                <p className="text-xs text-gray-400">{preset.vms.length === 1 ? 'VM' : 'VMs'}: {preset.vms.map(v => v.name).join(', ')}</p>
               )}
               {(preset.quotas?.maxCores != null || preset.quotas?.maxMemoryGb != null || preset.quotas?.maxStorageGb != null) && (
                 <p className="text-[11px] font-mono text-gray-500">

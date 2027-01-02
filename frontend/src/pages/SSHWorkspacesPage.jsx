@@ -109,7 +109,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   if (!projects || !vms || (!current && !verified)) return <div role="status" className="p-6 text-sm text-gray-400">Loading SSH workspaces…</div>;
   const directory = { vms, refresh: () => refresh(!verified), refreshing, verified };
   if (current) return <Workspace key={current.id} project={current} onSaved={saved} directory={directory}
-    minimized={minimized} onMinimize={() => onMinimize(current)} onNotice={onNotice} onLive={onLive} />;
+    minimized={minimized} onMinimize={(to) => onMinimize(current, to)} onNotice={onNotice} onLive={onLive} />;
 
   return (
     <Layout>

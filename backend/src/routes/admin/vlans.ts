@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq, count } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vmAssignments, vlans, userVlans, firewalls, firewallVlanSync } from '../../db/schema/index.ts';
+import { users, vmAssignments, vlans, userVlans, firewalls, firewallVlanSync } from '../../db/schema/index.ts';
 import { isUniqueViolation } from '../../db/errors.ts';
 import { createClient } from '../../fortigate.ts';
 import { requirePermission } from '../../middleware/auth.ts';
@@ -17,36 +17,17 @@ import {
   legacyForwardsNeedingReview,
   legacyReviewNote,
   legacyReviewPayload,
+  findNextAvailableVlanTag,
+  insertNetwork,
+  managedNetworks,
 } from './vlanHelpers.ts';
+import { ipv4InCidr } from '../../utils/ipPolicy.ts';
+import { ownerTeller, visibleVms } from '../../utils/vmDirectory.ts';
+import { sanitizePveTag } from '../../utils/vmTags.ts';
 
 const router = Router();
 
 // ─── VLANs ───────────────────────────────────────────────────────────────────
-
-async function findNextAvailableVlanTag() {
-  const usedTags = new Set(
-    (await db.select({ tag: vlans.tag }).from(vlans).orderBy(vlans.tag))
-      .map(row => parseInt(row.tag, 10))
-      .filter(Number.isInteger)
-  );
-
-  const ranges = (await db.select({ vlan_range_start: firewalls.vlan_range_start, vlan_range_end: firewalls.vlan_range_end })
-    .from(firewalls).orderBy(firewalls.vlan_range_start, firewalls.vlan_range_end))
-    .map(row => ({
-      start: row.vlan_range_start || 1001,
-      end: row.vlan_range_end || 1999,
-    }));
-
-  const pools = ranges.length > 0 ? ranges : [{ start: 1001, end: 1999 }];
-
-  for (const pool of pools) {
-    for (let tag = pool.start; tag <= pool.end; tag += 1) {
-      if (!usedTags.has(tag)) return tag;
-    }
-  }
-
-  return null;
-}
 
 function isValidCidr(cidr = '') {
   const trimmed = String(cidr).trim();
@@ -116,6 +97,33 @@ router.get('/vlans', requirePermission('can_manage_vlans', 'can_manage_policies'
   })));
 });
 
+// What is on each network: the VMs this person may open and the members who may use
+// it. Asks Proxmox, so the page loads it after the list. A VM belongs to a network
+// by the tag the portal keeps on it, or by an address inside the subnet.
+router.get('/vlans/usage', pVlans, async (req, res) => {
+  const viewer = { userId: req.session.userId, isAdmin: !!req.session.isAdmin };
+  const [networks, vms, tell, members, names] = await Promise.all([
+    managedNetworks(viewer),
+    visibleVms(viewer),
+    ownerTeller(viewer),
+    db.select({ vlanId: userVlans.vlan_id, userId: users.id, username: users.username })
+      .from(userVlans).innerJoin(users, eq(users.id, userVlans.user_id)).orderBy(users.username),
+    db.select({ name: vlans.name }).from(vlans),
+  ]);
+  const sameTag = Map.groupBy(names, ({ name }) => sanitizePveTag(name));
+  const membersOf = Map.groupBy(members, (member) => member.vlanId);
+  res.json(Object.fromEntries(networks.map(({ id, name, tag, subnets }) => {
+    const label = sanitizePveTag(name);
+    const marks = [`vlan-${tag}`, ...(label && sameTag.get(label)?.length === 1 ? [`vlan-${label}`] : [])];
+    const on = vms.filter((vm) => !vm.template && (vm.tags.some((mark) => marks.includes(mark))
+      || vm.addresses.some((ip) => subnets.some((cidr) => ipv4InCidr(ip, cidr)))));
+    return [id, {
+      vms: on.map((vm) => ({ node: vm.node, vmid: vm.vmid, name: vm.name })),
+      members: tell(membersOf.get(id) ?? []).owners ?? [],
+    }];
+  })));
+});
+
 // The tag the server would hand a non-admin right now. A non-admin only sees
 // the VLANs assigned to them, so the browser cannot work this out itself; the
 // create form asks here so its preview shows the tag that will really be used.
@@ -157,14 +165,9 @@ router.post('/vlans', pVlans, async (req, res) => {
   }
 
   try {
-    const [r] = await db.insert(vlans).values({
+    const r = await db.transaction((tx) => insertNetwork(tx, req.session, {
       name, tag: vlanTag, mode, subnet_cidr: mode === 'tagged_only' ? trimmedSubnetCidr : '', description: description || '',
-    }).returning({ id: vlans.id });
-
-    // Auto-assign to creating non-admin so they can immediately see and manage it
-    if (!req.session.isAdmin) {
-      await db.insert(userVlans).values({ user_id: req.session.userId, vlan_id: r.id }).onConflictDoNothing();
-    }
+    }));
 
     res.json({ id: r.id, name, tag: vlanTag, mode, subnet_cidr: mode === 'tagged_only' ? trimmedSubnetCidr : '', description: description || '' });
   } catch (err) {
