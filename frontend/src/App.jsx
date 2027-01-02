@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, Navigate, Outlet, useParams, useMatch, useNavigate, useNavigationType, useLocation } from 'react-router-dom';
 import { isValidVmRoute } from './utils/apiPath.js';
+import { routeNode } from './utils/nodeRef.js';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { ConsoleSessionsProvider } from './contexts/ConsoleSessionsContext.jsx';
 import { ConsoleSettingsProvider } from './contexts/ConsoleSettingsContext.jsx';
-import { MinimizedWorkspace, workspacePath } from './contexts/MinimizedWorkspace.js';
+import { MinimizedWorkspace, OpenInWorkspace, workspacePath } from './contexts/MinimizedWorkspace.js';
 import { FeedbackProvider } from './contexts/FeedbackContext.jsx';
 import ReauthPrompt from './components/account/ReauthPrompt.jsx';
 import Login from './pages/Login.jsx';
@@ -131,8 +132,9 @@ function RootLayout() {
 function WorkspaceRoutes() {
   const match = useMatch(workspacePath);
   const navigate = useNavigate();
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search, hash, state } = useLocation();
   const [kept, setKept] = useState(null);
+  const [returnTo, setReturnTo] = useState(null); // the page a workspace was opened from
   const [notice, setNotice] = useState('');
   // On a phone, Back minimizes too: it is a swipe from the edge, and easy to do
   // by accident. The workspace reports itself here while it has connections.
@@ -144,16 +146,19 @@ function WorkspaceRoutes() {
   // Never bring a closed project's sockets back on a later navigation.
   useEffect(() => {
     if (kept && match && match.params.workspaceId !== kept.id) setKept(null);
-  }, [match, kept]);
+    if (match && !match.params.workspaceId && !state?.open) setReturnTo(null);
+  }, [match, kept, state]);
 
   const minimize = (project, to) => {
-    setKept({ ...kept, id: String(project.id), name: project.name });
-    navigate(to || kept?.returnTo || '/welcome');
+    setKept({ id: String(project.id), name: project.name });
+    navigate(to || returnTo || '/welcome');
   };
-  const restore = () => {
-    setKept({ ...kept, returnTo: { pathname, search, hash } });
-    navigate('/ssh/' + kept.id);
+  const show = (to, options) => {
+    setReturnTo({ pathname, search, hash });
+    navigate(to, options);
   };
+  const restore = () => show('/ssh/' + kept.id);
+  const open = (vm, { files } = {}) => show(kept ? '/ssh/' + kept.id : '/ssh', { state: { open: { nodeRef: routeNode(vm), vmid: vm.vmid, files } } });
   return (
     <PortalSearch workspace={!match && kept ? { name: kept.name, restore } : null} inWorkspace={!!match?.params.workspaceId}>
       {(match || kept) && (
@@ -164,7 +169,9 @@ function WorkspaceRoutes() {
       )}
       {!match && (
         <MinimizedWorkspace.Provider value={kept && { name: kept.name, restore, notice }}>
-          <Outlet />
+          <OpenInWorkspace.Provider value={open}>
+            <Outlet />
+          </OpenInWorkspace.Provider>
         </MinimizedWorkspace.Provider>
       )}
     </PortalSearch>

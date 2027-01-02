@@ -133,11 +133,11 @@ test.after(async () => {
   await testDb.drop();
 });
 
-function app() {
+function app(session = { userId, username: 'vmuser', isAdmin: false }) {
   const instance = express();
   instance.use(requestContext, express.json());
   instance.use((req, _res, next) => {
-    req.session = { userId, username: 'vmuser', isAdmin: false };
+    req.session = session;
     next();
   });
   instance.use('/api/vms', vmsRouter);
@@ -193,4 +193,12 @@ test('GET /vms shows the IP last found by detected-ips, including legacy bare-no
   assert.equal(byVmid[101].detectedIp, '10.0.30.7');
   assert.equal('detectedIp' in byVmid[102], false);
   assert.equal('detectedIp' in byVmid[104], false);
+});
+
+test('the status tells whose workspace may hold the console, and seeing every VM is not enough', async () => {
+  const url = `/api/vms/${nodeRef}/103/status`;
+  assert.equal((await request(app()).get(url).expect(200)).body.assigned, true);
+  const [admin] = await testDb.db.insert(users).values([{ username: 'vm-list-admin', password: 'x', is_admin: true }]).returning({ id: users.id });
+  const { assigned, canDelete } = (await request(app({ userId: admin.id, username: 'admin', isAdmin: true })).get(url).expect(200)).body;
+  assert.deepEqual([assigned, canDelete], [false, true]);
 });

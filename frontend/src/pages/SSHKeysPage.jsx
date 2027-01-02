@@ -2,119 +2,91 @@ import { useState, useEffect } from 'react';
 import Layout from '../components/Layout.jsx';
 import Modal from '../components/Modal.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
+import useCreateSshKey from '../hooks/useCreateSshKey.js';
 import api from '../api.js';
 import { isUsableKey, unusableKeyReason, NO_PUBLIC_KEY_LABEL } from '../utils/cloudInitCredentials.js';
+import { saveText } from '../utils/sshKeys.js';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
+import ErrorCallout from '../components/ErrorCallout.jsx';
 import Field from '../components/Field.jsx';
+import { Button, Panel, Row, Rows } from '../components/sections.jsx';
+
+const date = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function SSHKeysPage() {
   const confirm = useConfirm();
   const toast = useToast();
-  useDocumentTitle('SSH Keys');
-  const [keys, setKeys] = useState([]);
-  const [loading, setLoading] = useState(true);
+  useDocumentTitle('SSH keys');
+  const [keys, setKeys] = useState(null); // null until loaded
+  const [error, setError] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
 
-  const load = async () => {
-    try {
-      const r = await api.get('/ssh/keys');
-      setKeys(r.data);
-    } catch { /* ignore */ }
-    finally { setLoading(false); }
-  };
-
+  const load = () => api.get('/ssh/keys').then((r) => { setKeys(r.data); setError(null); }, setError);
   useEffect(() => { load(); }, []);
 
-  const deleteKey = async (id, name) => {
-    if (!await confirm({ message: `Delete SSH key "${name}"?`, confirmLabel: 'Delete', danger: true })) return;
+  const { creating, create } = useCreateSshKey((key) => {
+    toast.success(`${key.name} is ready. New VMs can get it, and the SSH button puts it on a VM that does not have it yet.`);
+    load();
+  });
+
+  const copy = async (key) => {
+    try { await navigator.clipboard.writeText(key.public_key.trim()); toast.success('Public key copied.'); }
+    catch { toast.error('The browser did not allow copying.'); }
+  };
+  const download = async (key) => {
     try {
-      await api.delete(`/ssh/keys/${id}`);
-      load();
-    } catch (e) {
-      toast.error(e.response?.data?.error || 'Failed to delete');
+      const { data } = await api.post(`/ssh/keys/${key.id}/private-key`);
+      saveText(key.name.replace(/[^\w.@-]+/g, '-'), data.privateKey);
+      toast.success('Downloaded. Keep the file to yourself: whoever has it can sign in to your VMs.');
+    } catch (err) {
+      if (err.response?.data?.code !== 'REAUTHENTICATION_REQUIRED') toast.error(err.response?.data?.error || 'Could not download the key. Try again.');
     }
+  };
+  const remove = async (key) => {
+    const message = `The console can no longer sign in with ${key.name}. It is not taken off your VMs.${key.created_here ? ' Unless you downloaded it, nobody has a copy.' : ''}`;
+    if (!await confirm({ title: 'Delete SSH key?', message, confirmLabel: 'Delete', danger: true })) return;
+    try {
+      await api.delete(`/ssh/keys/${key.id}`);
+      load();
+    } catch (err) { toast.error(err.response?.data?.error || 'Could not delete the key. Try again.'); }
   };
 
   return (
     <Layout>
-      <div className="p-6">
-        <div className="flex items-center justify-between mb-6">
+      <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:px-8">
+        <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="aaris-display text-lg text-gray-100">SSH Keys</h1>
-            <p className="text-sm text-gray-500 mt-0.5">{keys.length} key{keys.length !== 1 ? 's' : ''}</p>
+            <h1 className="text-xl font-bold text-gray-100">SSH keys</h1>
+            <p className="mt-1 max-w-2xl text-sm text-gray-300">The SSH console and the file browser sign in to your VMs with these, instead of a password.</p>
           </div>
-          <button
-            onClick={() => setAddOpen(true)}
-            className="flex items-center gap-2 btn-primary px-4 py-2 rounded-lg text-sm font-medium"
-          >
-            + Add Key
-          </button>
-        </div>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setAddOpen(true)}>Add a key you have</Button>
+            <Button kind="primary" onClick={create} disabled={creating}>{creating ? 'Creating…' : 'Create a key'}</Button>
+          </div>
+        </header>
 
-        {loading ? (
-          <div className="space-y-3">
-            {[1, 2].map(i => <div key={i} className="h-16 bg-gray-900 rounded-xl animate-pulse" />)}
-          </div>
-        ) : keys.length === 0 ? (
-          <div className="text-center py-20 text-gray-500">
-            <svg className="w-12 h-12 mx-auto mb-3 opacity-40" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
-            </svg>
-            <p>No SSH keys yet.</p>
-            <p className="text-sm mt-1">Add a private key to connect to your VMs via SSH.</p>
-          </div>
-        ) : (
-          <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-800 text-gray-500 text-xs uppercase tracking-wider">
-                  <th className="text-left px-4 py-3">Name</th>
-                  <th className="text-left px-4 py-3">Public Key</th>
-                  <th className="text-left px-4 py-3">Added</th>
-                  <th className="px-4 py-3" />
-                </tr>
-              </thead>
-              <tbody>
-                {keys.map(k => (
-                  <tr key={k.id} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors">
-                    <td className="px-4 py-3 text-white font-medium">{k.name}</td>
-                    <td className="px-4 py-3 text-xs max-w-xs">
-                      {isUsableKey(k) ? (
-                        <span className="text-gray-400 font-mono block truncate">{k.public_key}</span>
-                      ) : (
-                        // Without a public key, cloud-init has nothing to inject, so
-                        // this key can't set up login on a VM you deploy. The reason
-                        // stays on the row — the warning shown when the key was added
-                        // is long gone by the time it matters.
-                        <div>
-                          <span className="inline-flex items-center gap-1.5 text-amber-400 font-medium">
-                            <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-                            </svg>
-                            {NO_PUBLIC_KEY_LABEL}
-                          </span>
-                          <span className="block text-[11px] text-gray-500 mt-0.5">
-                            Can’t set up key-based login when you deploy a VM. {unusableKeyReason(k)}
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">
-                      {new Date(k.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => deleteKey(k.id, k.name)}
-                        className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        {error && <ErrorCallout error={error} fallback="Could not load your SSH keys. Reload the page." />}
+        {!keys && !error && <div role="status" aria-label="Loading" className="h-32 animate-pulse border border-gray-800 bg-gray-900" />}
+        {keys?.length === 0 && (
+          <Panel title="No keys yet">
+            <p className="max-w-2xl text-sm text-gray-300">A key has two halves. The public one goes on your VMs, and the private one stays here, encrypted. Create one and choose it when you make a VM, or press SSH on a VM you have: the portal then offers to put it there.</p>
+          </Panel>
+        )}
+        {keys?.length > 0 && (
+          <Rows>
+            {keys.map((key) => (
+              <Row key={key.id} title={<span className="break-words">{key.name}</span>} about={<>
+                {isUsableKey(key) ? <span className="block truncate font-mono" title={key.public_key}>{key.public_key}</span>
+                  // Said on the row, because the warning from when it was added is long gone.
+                  : <span className="block text-yellow-500">{NO_PUBLIC_KEY_LABEL}, so it cannot be put on a VM. {unusableKeyReason(key)}</span>}
+                <span className="mt-0.5 block">{key.created_here ? 'Created here' : 'Added'} on {date(key.created_at)}</span>
+              </>}>
+                {isUsableKey(key) && <Button onClick={() => copy(key)}>Copy public key</Button>}
+                {key.created_here && <Button onClick={() => download(key)}>Download private key</Button>}
+                <Button kind="danger" aria-label={`Delete ${key.name}`} onClick={() => remove(key)}>Delete</Button>
+              </Row>
+            ))}
+          </Rows>
         )}
 
         {addOpen && <AddKeyModal onClose={() => setAddOpen(false)} onAdded={load} />}
@@ -154,7 +126,7 @@ function AddKeyModal({ onClose, onAdded }) {
 
   if (warning) {
     return (
-      <Modal title="Key added — missing public key" onClose={onClose} size="md">
+      <Modal title="Key added, but the public half is missing" onClose={onClose} size="md">
         <div className="p-5 space-y-4">
           <div className="flex gap-3 text-sm text-amber-300 bg-amber-900/20 border border-amber-800/40 rounded-lg p-3">
             <svg className="w-5 h-5 flex-shrink-0 text-amber-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -177,9 +149,9 @@ function AddKeyModal({ onClose, onAdded }) {
   };
 
   return (
-    <Modal title="Add SSH Key" onClose={onClose} size="md">
+    <Modal title="Add an SSH key" onClose={onClose} size="md">
       <form onSubmit={submit} className="p-5 space-y-4">
-        <Field label="Key Name">
+        <Field label="Name">
           <input
             type="text"
             required
@@ -191,13 +163,13 @@ function AddKeyModal({ onClose, onAdded }) {
           />
         </Field>
 
-        <Field label="Private Key (OpenSSH, PEM, or PuTTY PPK)">
+        <Field label="Private key (OpenSSH, PEM or PuTTY)">
           <textarea
             required
             value={form.privateKey}
             onChange={e => setForm(f => ({ ...f, privateKey: e.target.value }))}
             className={`input font-mono text-xs h-32 resize-none`}
-            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;&#10;PuTTY PPK files are also supported."
+            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;…"
           />
           <label className={uploadCls}>
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -209,7 +181,7 @@ function AddKeyModal({ onClose, onAdded }) {
         </Field>
 
         {isPPK && (
-          <Field label="PPK Passphrase (if encrypted)">
+          <Field label="Passphrase of the PuTTY key, if it has one">
             <input
               type="password"
               value={form.passphrase}
@@ -217,19 +189,19 @@ function AddKeyModal({ onClose, onAdded }) {
               className="input"
               placeholder="Leave empty if the key is not encrypted"
             />
-            <p className="text-xs text-gray-500 mt-1">PPK keys are converted to OpenSSH format on upload.</p>
+            <p className="text-xs text-gray-500 mt-1">PuTTY keys are converted to the OpenSSH format.</p>
           </Field>
         )}
 
-        <Field label="Public Key">
+        <Field label="Public key">
           <p className="text-xs text-gray-500 -mt-1 mb-1.5">
-            Used to set up key-based login when you deploy a VM (cloud-init). Leave blank and we'll derive it from your private key when possible.
+            This half goes on your VMs. Leave it empty and the portal works it out from the private key if it can.
           </p>
           <textarea
             value={form.publicKey}
             onChange={e => setForm(f => ({ ...f, publicKey: e.target.value }))}
             className={`input font-mono text-xs h-16 resize-none`}
-            placeholder="ssh-ed25519 AAAA... (auto-derived from your private key if left blank)"
+            placeholder="ssh-ed25519 AAAA…"
           />
           <label className={uploadCls}>
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -242,7 +214,7 @@ function AddKeyModal({ onClose, onAdded }) {
 
         {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button type="submit" disabled={saving} className={btnCls}>
-          {saving ? 'Adding...' : 'Add Key'}
+          {saving ? 'Adding…' : 'Add key'}
         </button>
       </form>
     </Modal>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { savedTabs } from '../../utils/workspaceTerminals.js';
 import { displayNode } from '../../utils/nodeRef.js';
+import { SHORTCUTS } from '../../utils/consoleShortcuts.js';
 import { isTouch } from '../../utils/touchDevice.js';
 import Modal from '../Modal.jsx';
 
@@ -150,22 +151,20 @@ export function SwitchServer({ directory, servers, beside, onPick, onSearchPorta
 }
 
 export function WorkspaceHelp({ onClose }) {
-  const shortcuts = [
-    ['Quick switch', 'Ctrl + K'],
-    ['Previous or next server', 'Ctrl + Shift + ↑ / ↓'],
-    ['Previous or next tab', 'Ctrl + Shift + ← / →'],
-    ['Move a focused server', 'Alt + Shift + ↑ / ↓'],
-    ['Move a focused tab', 'Alt + Shift + ← / →'],
-    ['Leave the terminal, for its search field', 'Ctrl + Shift + F'],
-    ['From the search field back to the terminal', 'Esc'],
-  ];
   return (
-    <Modal title="Workspace shortcuts" onClose={onClose}>
-      <div className="space-y-4 p-5 text-sm text-gray-300">
-        {shortcuts.map(([name, keys]) => (
-          <div key={name} className="flex flex-wrap justify-between gap-2"><span>{name}</span><kbd className="text-xs text-orange-300">{keys}</kbd></div>
+    <Modal title="Keyboard shortcuts" onClose={onClose}>
+      <div className="space-y-5 p-5 text-sm text-gray-300">
+        {SHORTCUTS.map(({ title, keys }) => (
+          <section key={title}>
+            <h3 className="mb-1 text-sm font-medium text-gray-100">{title}</h3>
+            <dl className="divide-y divide-gray-800">
+              {keys.map(([name, combination]) => (
+                <div key={name} className="flex flex-wrap justify-between gap-x-4 py-1.5"><dt>{name}</dt><dd><kbd className="font-mono text-xs text-gray-100">{combination}</kbd></dd></div>
+              ))}
+            </dl>
+          </section>
         ))}
-        <p className="border-t border-gray-700 pt-4 text-xs leading-5 text-gray-400">You can also drag servers and tabs to reorder them. Each tab stays on its server. A dot marks new output in a hidden terminal.</p>
+        <p className="text-xs text-gray-400">You can also drag servers, tabs and the divider. A double click puts the divider in the middle. Each tab stays on its server. A dot marks new output in a hidden terminal.</p>
       </div>
     </Modal>
   );

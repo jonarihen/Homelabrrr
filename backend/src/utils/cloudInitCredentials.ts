@@ -67,6 +67,17 @@ export function resolveSshKeys(requestedIds, keyRows) {
   return { keys, unusable };
 }
 
+// Proxmox keeps the authorized keys of a VM as one URL-encoded list. Returns that
+// list, decoded, with one more key: the ones on the VM stay. A key is the same one
+// whatever its comment says.
+export function addAuthorizedKey(current: unknown, key: string): string {
+  let list = typeof current === 'string' ? current : '';
+  try { list = decodeURIComponent(list); } catch { /* was never encoded */ }
+  const lines = list.split('\n').map((line) => line.trim()).filter(Boolean);
+  const body = (line: string) => line.match(/(?:ssh-|ecdsa-|sk-)\S+\s+\S+/)?.[0].replace(/\s+/, ' ');
+  return (lines.some((line) => body(line) === body(key)) ? lines : [...lines, key.trim()]).join('\n');
+}
+
 function keyLabel(entry) {
   return entry?.name ? `'${entry.name}'` : `#${entry?.id}`;
 }

@@ -1,3 +1,5 @@
+export const MAX_SERVERS = 24; // as in backend/src/utils/sshWorkspace.ts
+
 // Pane order is independent of sidebar order. Switching to a third server
 // replaces only the focused pane, keeping both live connections mounted.
 export function showServer(layout, id, split = false) {
@@ -7,7 +9,27 @@ export function showServer(layout, id, split = false) {
   let panes = layout.split;
   if (split && layout.active) panes = [layout.active, id];
   else if (panes && !panes.includes(id)) panes = panes.map((pane) => pane === layout.active ? id : pane);
-  return { active: id, servers, ...(panes && { split: panes }) };
+  return { active: id, servers, ...(panes && { split: panes }), ...(panes && !split && layout.ratio && { ratio: layout.ratio }) };
+}
+
+// `ratio` is the width of the left side in percent. Two halves are not written
+// down, like in the layouts from before the divider could be moved.
+export const HALF = 50;
+export const RATIO = { min: 20, max: 80 }; // as in backend/src/utils/sshWorkspace.ts
+export const clampRatio = (value) => Math.round(Math.min(RATIO.max, Math.max(RATIO.min, value)));
+
+export function resizeSplit(layout, value) {
+  const { ratio = HALF, ...rest } = layout;
+  const next = clampRatio(value);
+  if (!layout.split || next === ratio) return layout;
+  return next === HALF ? rest : { ...rest, ratio: next };
+}
+
+/** Each server keeps its width on the other side. */
+export function swapSides(layout) {
+  if (!layout.split) return layout;
+  const [left, right] = layout.split;
+  return resizeSplit({ ...layout, split: [right, left] }, 100 - (layout.ratio ?? HALF));
 }
 
 export function removeServer(layout, id, launched) {

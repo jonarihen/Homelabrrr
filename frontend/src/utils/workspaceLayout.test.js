@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycle, moveItem, removeServer, showServer } from './workspaceLayout.js';
+import { cycle, moveItem, removeServer, resizeSplit, showServer, swapSides } from './workspaceLayout.js';
 import { restoreTabs, terminalLayout } from './workspaceTerminals.js';
 
 const one = { id: 1, selected: 0, tabs: [{ kind: 'shell' }], identity: null, color: '#818cf8', label: 'Test' };
@@ -23,6 +23,27 @@ test('pane focus and pane order survive reordering the sidebar', () => {
   assert.equal(closed.active, 2);
   assert.equal(closed.split, undefined);
   assert.equal(showServer(initial, 1), initial);
+});
+
+test('the divider moves within bounds, and the middle is the layout of before', () => {
+  const pair = showServer(initial, 2, true);
+  const wide = resizeSplit(pair, 70.4);
+  assert.equal(wide.ratio, 70);
+  assert.equal(resizeSplit(wide, 70), wide);
+  assert.equal(resizeSplit(wide, 99).ratio, 80);
+  assert.deepEqual(resizeSplit(wide, 50), pair);
+  assert.equal(resizeSplit(initial, 70), initial);
+  // Another server in a pane leaves the divider alone, one server alone has none.
+  assert.equal(showServer(wide, 3).ratio, 70);
+  assert.equal('ratio' in removeServer(wide, 2, new Set([1, 2])), false);
+});
+
+test('swapping the sides takes the widths along', () => {
+  const pair = resizeSplit(showServer(initial, 2, true), 70);
+  const swapped = swapSides(pair);
+  assert.deepEqual([swapped.split, swapped.ratio, swapped.active], [[2, 1], 30, 2]);
+  assert.deepEqual(swapSides(swapped), pair);
+  assert.equal(swapSides(initial), initial);
 });
 
 test('server and tab navigation wraps while drag targets stay within their group', () => {
