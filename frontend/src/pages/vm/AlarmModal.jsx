@@ -73,10 +73,10 @@ export default function AlarmModal({ url, alarm, channels, disks, onClose, onSav
 
         <fieldset className="space-y-3">
           <legend className="mb-2 text-xs text-gray-400">Send it to</legend>
-          <Channel label="Mail" checked={form.byMail} onChange={(byMail) => set({ byMail })} blocked={noMail}>
+          <Channel label="Mail" checked={form.byMail} onChange={(byMail) => set({ byMail })} blocked={noMail && !alarm?.byMail}>
             {noMail ? <>{noMail} {channels.mail !== 'no_server' && <Link to="/account/notifications" className="text-orange-400 hover:text-orange-300">Open notification settings</Link>}</> : 'Only you get it.'}
           </Channel>
-          <Channel label="Discord" checked={form.byDiscord} onChange={(byDiscord) => set({ byDiscord })} blocked={noDiscord}>
+          <Channel label="Discord" checked={form.byDiscord} onChange={(byDiscord) => set({ byDiscord })} blocked={noDiscord && !alarm?.byDiscord}>
             {noDiscord ? <>{noDiscord} {channels.discord.names.length > 0 && <Link to="/account/notifications" className="text-orange-400 hover:text-orange-300">Open notification settings</Link>}</>
               : <>Goes to {channels.discord.names.join(', ')}, a shared channel.</>}
           </Channel>
@@ -97,11 +97,11 @@ export default function AlarmModal({ url, alarm, channels, disks, onClose, onSav
   );
 }
 
-// A channel that does not work cannot be chosen, but one chosen before can be switched off.
+// A channel that does not work cannot be chosen, but one chosen before can be switched off and on again.
 function Channel({ label, checked, onChange, blocked, children }) {
   return (
     <div className="flex items-start gap-3">
-      <input id={`alarm-${label}`} type="checkbox" checked={checked} disabled={!!blocked && !checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 accent-orange-600" />
+      <input id={`alarm-${label}`} type="checkbox" checked={checked} disabled={!!blocked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 accent-orange-600" />
       <div>
         <label htmlFor={`alarm-${label}`} className="text-sm text-gray-200">{label}</label>
         <p className="text-xs text-gray-400">{children}</p>

@@ -169,6 +169,7 @@ beforeEach(async t => {
           }
           else if (path === '/api2/json/cluster/nextid') data = 100;
           else if (path === '/api2/json/storage') data = [];
+          else if (path === '/api2/json/nodes/pve/storage') data = [{ storage: 'local-lvm', content: 'images', avail: 1024 ** 4, active: 1, enabled: 1 }];
           else if (path === '/api2/json/nodes/pve/status') {
             data = { cpuinfo: { sockets: 1, cores: 8 }, memory: { total: 64 * 1024 ** 3 } };
           } else if (path === '/api2/json/nodes/pve/storage/local-lvm/status') data = { avail: 1024 ** 4 };
@@ -559,6 +560,39 @@ test('clone quota reserves actual source disks and rejects underreported unknown
   await waitForBackgroundWork();
   sourceDisks = { scsi0: 'local-lvm:vm-501-disk-0' };
   assert.equal((await clone()).status, 503);
+});
+
+test('a request over the member\'s own limits is answered with the limit, not with the room on the host', async t => {
+  const [template] = await testDb.db.insert(vmTemplates).values({ name: 'limits-template', node, vmid: 503, cloud_init: false, default_storage: 'local-lvm' })
+    .returning({ id: vmTemplates.id });
+  const [image] = await testDb.db.insert(cloudImages).values({
+    name: 'limits-image', url: 'https://example.com/limits.qcow2', node, storage: 'local', volid: 'local:import/limits.qcow2', default_storage: 'local-lvm', status: 'ready', size: 1024,
+  }).returning({ id: cloudImages.id });
+  await testDb.db.update(users).set({ can_provision: true, max_cores: 4, max_memory_gb: 16, max_storage_gb: 100 }).where(eq(users.id, ownerId));
+  // Hosts refuse what does not fit, instead of only noting it.
+  const { getCapacitySettings, setCapacitySettings } = await import('../utils/capacity.ts');
+  const { memoryMode } = await getCapacitySettings();
+  await setCapacitySettings({ memoryMode: 'block' });
+  t.after(async () => {
+    await setCapacitySettings({ memoryMode });
+    await testDb.db.update(users).set({ can_provision: null }).where(eq(users.id, ownerId));
+  });
+  isAdmin = false;
+  const sizes: [Record<string, number>, RegExp][] = [
+    [{ cores: 200, memoryGb: 2 }, /^CPU quota exceeded/],
+    [{ cores: 2, memoryGb: 999 }, /^Memory quota exceeded/],
+    [{ cores: 2, memoryGb: 2, diskGb: 5000 }, /^Storage quota exceeded/],
+  ];
+  for (const [path, body] of [
+    ['from-image', { imageId: image.id, ciPassword: 'a-strong-cloud-password' }], ['clone', { templateId: template.id }], ['create', { node }],
+  ] as [string, Record<string, unknown>][]) {
+    for (const [size, message] of sizes) {
+      const response = await request(app).post(`/provision/${path}`).send({ name: 'new-vm', vlanTag: 200, ...body, ...size, diskSize: `${size.diskGb || 20}G`, storage: 'local-lvm' });
+      assert.equal(response.status, 403, `${path}: ${JSON.stringify(response.body)}`);
+      assert.match(response.body.error, message, path);
+    }
+  }
+  assert.equal(submittedVmids.length, 0);
 });
 
 test('allocator failures before POST release all pending resource reservations and permit retry', async () => {

@@ -104,6 +104,11 @@ router.post('/create', requirePermission('can_create_vms'), async (req: any, res
   // Held from the capacity check until the deploy job ends (#284).
   let releaseCapacity = () => {};
   try {
+    // Per-user resource quota (skips admins / users without quotas). Before the
+    // host's own limits: an admin cannot make room for a request that is over it.
+    const memoryMb = Math.round(parseFloat(memoryGb) * 1024);
+    await assertUserQuota(req.session.userId, { addCores: parseInt(cores, 10) || 2, addMemoryMb: memoryMb, addDiskGb: diskGb });
+
     // Refuse deployment to a node the admin has drained for maintenance
     await assertNodeAvailable(node);
 
@@ -112,28 +117,20 @@ router.post('/create', requirePermission('can_create_vms'), async (req: any, res
     // Refuse requests the node can't fit. Storage is a hard limit; memory is
     // advisory by default and comes back as a note on the deployment.
     const capacity = await assertNodeCapacity(node, {
-      memoryMb: Math.round(parseFloat(memoryGb) * 1024),
+      memoryMb,
       diskGb,
       storage,
       reserve: true,
     });
     releaseCapacity = capacity.release;
     const capacityNote = capacity.memoryWarning;
-    // Per-user resource quota (skips admins / users without quotas). Now that
-    // the route is open to can_create_vms holders, this rail actually bounds
-    // non-admin from-scratch builds.
-    await assertUserQuota(req.session.userId, {
-      addCores: cpuLayout.totalVcpus,
-      addMemoryMb: Math.round(parseFloat(memoryGb) * 1024),
-      addDiskGb: diskGb,
-    });
 
     const config = {
       name: vmName,
       cpu: 'host',
       sockets: cpuLayout.sockets,
       cores: cpuLayout.cores,
-      memory: Math.round(parseFloat(memoryGb) * 1024),
+      memory: memoryMb,
       ostype,
       bios,
       scsihw,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { Button, Panel, Row, Rows, Section } from '../../components/sections.jsx';
-import { describeAlarm, discordProblem, mailProblem } from '../../utils/alarms.js';
+import { describeAlarm, discordProblem, mailProblem, noChannel } from '../../utils/alarms.js';
 import AlarmModal from './AlarmModal.jsx';
 
 const LED = { firing: 'aaris-led--error', blind: 'aaris-led--warning', ok: 'aaris-led--ok' };
@@ -30,7 +30,9 @@ export default function AlarmsTab({ vm, node, vmid, agent }) {
     catch (err) { fail(err, 'Could not send the test'); }
   };
 
-  const problems = data ? [
+  // Said before the form is filled in, not when it is sent.
+  const nowhere = data?.canEdit ? noChannel(data.channels) : null;
+  const problems = data && !nowhere ? [
     data.alarms.some((alarm) => alarm.byMail) && mailProblem(data.channels.mail),
     data.alarms.some((alarm) => alarm.byDiscord) && discordProblem(data.channels.discord),
   ].filter(Boolean) : [];
@@ -40,10 +42,15 @@ export default function AlarmsTab({ vm, node, vmid, agent }) {
     <Section
       title="Alarms"
       about={`Get a message when something happens to ${vm.name || 'this VM'}. Alarms are yours alone and only for this VM.`}
-      actions={data?.canEdit && <Button kind="primary" onClick={() => setEditing('new')}>New alarm</Button>}
+      actions={data?.canEdit && <Button kind="primary" onClick={() => setEditing('new')} disabled={!!nowhere} aria-describedby={nowhere ? 'no-alarm-channel' : undefined}>New alarm</Button>}
     >
       {message.error && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{message.error}</p>}
       <p role="status" className="text-xs text-green-400">{message.ok}</p>
+      {nowhere && (
+        <p role="note" id="no-alarm-channel" className="border border-yellow-600/40 bg-yellow-900/10 p-2.5 text-xs text-yellow-300">
+          Alarms cannot reach you yet, so you cannot add one. {nowhere.why} {nowhere.own && <Link to="/account/notifications" className="underline">Open notification settings</Link>}
+        </p>
+      )}
       {problems.length > 0 && (
         <p role="note" className="border border-yellow-600/40 bg-yellow-900/10 p-2.5 text-xs text-yellow-300">
           Some alarms cannot reach you. {problems.join(' ')} <Link to="/account/notifications" className="underline">Notification settings</Link>

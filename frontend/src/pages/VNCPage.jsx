@@ -8,6 +8,8 @@ import { readClipboardText, typeIntoVnc } from '../utils/vncPaste.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
 import { MoreMenu } from '../components/ActionMenu.jsx';
 import VncKeys from '../components/VncKeys.jsx';
+import VncTyping, { keepTyping } from '../components/VncTyping.jsx';
+import useVncScreen from '../hooks/useVncScreen.js';
 import { isTouch, usePhone, useTouch, useUncovered } from '../utils/touchDevice.js';
 import {
   CONNECTING, CONNECTED, DISCONNECTED, CONNECTION_LOST,
@@ -46,6 +48,7 @@ export default function VNCPage() {
   const phone = usePhone();
   const touch = useTouch();
   const uncovered = useUncovered();
+  const screen = useVncScreen(containerRef, { connected: isConnected(status), name: vmName });
 
   const pasteClipboard = async () => {
     const rfb = rfbRef.current;
@@ -137,9 +140,10 @@ export default function VNCPage() {
           <MoreMenu items={actions} />
         </div>
       ) : (
-      <div className="flex items-center gap-3 px-4 py-2 bg-gray-900 border-b border-gray-800 shrink-0">
+      <div onMouseDown={keepTyping(screen)} className="flex items-center gap-3 px-4 py-2 bg-gray-900 border-b border-gray-800 shrink-0">
         <button
           onClick={() => navigate(-1)}
+          aria-label="Back"
           className="text-gray-400 hover:text-white transition-colors"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -167,6 +171,7 @@ export default function VNCPage() {
         )}
 
         <div className="flex-1" />
+        {isConnected(status) && <VncTyping {...screen} />}
 
         <button
           onClick={pasteClipboard}
@@ -202,7 +207,7 @@ export default function VNCPage() {
       )}
 
       {/* VNC canvas */}
-      <div className="flex-1 min-h-0 relative">
+      <div className="relative min-h-0 flex-1 -outline-offset-1 outline-orange-600 focus-within:outline-1">
         {/* Always mounted: a reconnect attaches the new RFB to this element, so
             it must not be swapped out for the error state. */}
         <div ref={containerRef} className="w-full h-full" />

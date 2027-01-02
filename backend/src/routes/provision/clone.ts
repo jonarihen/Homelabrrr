@@ -96,6 +96,19 @@ router.post('/clone', async (req: any, res: any) => {
     return sendError(res, err);
   }
 
+  // Per-user resource quota (skips admins / users without quotas). Before the
+  // host's own limits: an admin cannot make room for a request that is over it.
+  const finalMem = memoryGb ? Math.round(parseFloat(memoryGb) * 1024) : template.default_memory;
+  let cloneDiskGb: number;
+  let resizeDisk: string | null;
+  try {
+    ({ diskGb: cloneDiskGb, resizeDisk } = cloneDiskAllocation(await getVMConfigCurrent(template.node, template.vmid), Number(finalDisk)));
+    await assertUserQuota(req.session.userId, { addCores: Number(finalCores), addMemoryMb: finalMem, addDiskGb: cloneDiskGb });
+  } catch (err) {
+    if (hasHttpStatus(err)) return sendError(res, err);
+    throw err;
+  }
+
   // Validate CPU count against node's physical cores before cloning
   let cpuLayout;
   try {
@@ -108,16 +121,10 @@ router.post('/clone', async (req: any, res: any) => {
   // Refuse requests the node can't fit. Storage is a hard limit; memory is
   // advisory by default (capacity policy — see utils/capacityPolicy.js) and
   // comes back as a note recorded on the deployment.
-  const finalMem = memoryGb ? Math.round(parseFloat(memoryGb) * 1024) : template.default_memory;
   let capacityNote = '';
-  let cloneDiskGb: number;
-  let resizeDisk: string | null;
   // Held from the capacity check until the deploy job ends (#284).
   let releaseCapacity = () => {};
   try {
-    const allocation = cloneDiskAllocation(await getVMConfigCurrent(template.node, template.vmid), Number(finalDisk));
-    cloneDiskGb = allocation.diskGb;
-    resizeDisk = allocation.resizeDisk;
     const capacity = await assertNodeCapacity(template.node, {
       memoryMb: finalMem,
       diskGb: cloneDiskGb,
@@ -126,14 +133,7 @@ router.post('/clone', async (req: any, res: any) => {
     });
     capacityNote = capacity.memoryWarning;
     releaseCapacity = capacity.release;
-    // Per-user resource quota (skips admins / users without quotas)
-    await assertUserQuota(req.session.userId, {
-      addCores: cpuLayout.totalVcpus,
-      addMemoryMb: finalMem,
-      addDiskGb: cloneDiskGb,
-    });
   } catch (err) {
-    releaseCapacity();
     if (hasHttpStatus(err)) return sendError(res, err);
     throw err;
   }

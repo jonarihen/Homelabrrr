@@ -1,6 +1,10 @@
 import { Router } from 'express';
-import { getSnapshots, createSnapshot, deleteSnapshot, rollbackSnapshot } from '../../proxmox.ts';
-import { sendError } from '../../utils/httpError.ts';
+import {
+  getGuestType, getSnapshots, getTaskStatus, createSnapshot, deleteSnapshot, rollbackSnapshot,
+} from '../../proxmox.ts';
+import { errorPayload, sendError } from '../../utils/httpError.ts';
+import { parseUpid } from '../../utils/backupTask.ts';
+import { decodeNodeRef } from '../../utils/nodeRef.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { allowOp } from './shared.ts';
 import { assertRollbackAllowed } from '../../utils/restoreGuard.ts';
@@ -9,6 +13,9 @@ import { leaseBlocksStart } from '../../utils/leases.ts';
 const router = Router();
 
 const MAX_SNAPSHOTS_PER_VM = 25;
+
+// Trying one kind after the other would answer with the error of the wrong one.
+const guestType = async (node, vmid) => (await getGuestType(node, vmid)) || 'qemu';
 
 // ─── VM Snapshots ───────────────────────────────────────────────────────────
 
@@ -30,6 +37,29 @@ router.get('/:node/:vmid/snapshots', async (req, res) => {
   }
 });
 
+// The three routes below answer as soon as Proxmox has accepted the work, which then
+// takes seconds or minutes and can still fail. The page asks here how it went, with the
+// task id it was given. That comes back from the browser, so only snapshot tasks of this
+// very VM are looked up.
+router.get('/:node/:vmid/snapshot-tasks/:upid', async (req, res) => {
+  const { node, vmid, upid } = req.params;
+  if (!(await allowOp(req, node, vmid, 'vm.snapshots.list'))) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const task = parseUpid(upid);
+  if (!task || task.id !== vmid || task.node !== decodeNodeRef(node).nodeName || !/^(qm|vz)(del)?(snapshot|rollback)$/.test(task.type)) {
+    return res.status(404).json({ error: 'This VM has no such snapshot task' });
+  }
+  try {
+    const { status, exitstatus = '' } = await getTaskStatus(node, upid);
+    if (status !== 'stopped') return res.json({ status: 'running' });
+    if (exitstatus === 'OK' || exitstatus.startsWith('WARNINGS')) return res.json({ status: 'ok' });
+    res.json({ status: 'failed', detail: exitstatus && errorPayload(new Error(exitstatus)).error });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 router.post('/:node/:vmid/snapshots', async (req, res) => {
   const { node, vmid } = req.params;
   const { name, description, vmstate } = req.body;
@@ -45,9 +75,7 @@ router.post('/:node/:vmid/snapshots', async (req, res) => {
         return res.status(409).json({ error: `A VM can have at most ${MAX_SNAPSHOTS_PER_VM} snapshots — delete one first` });
       }
     }
-    let upid;
-    try { upid = await createSnapshot(node, vmid, 'qemu', name, description, vmstate); }
-    catch { upid = await createSnapshot(node, vmid, 'lxc', name, description, false); }
+    const upid = await createSnapshot(node, vmid, await guestType(node, vmid), name, description, vmstate);
     await logAudit(req, 'snapshot_create', `${node}/${vmid}`, name);
     res.json({ ok: true, upid });
   } catch (err) {
@@ -61,10 +89,9 @@ router.delete('/:node/:vmid/snapshots/:snapname', async (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
   try {
-    try { await deleteSnapshot(node, vmid, 'qemu', snapname); }
-    catch { await deleteSnapshot(node, vmid, 'lxc', snapname); }
+    const upid = await deleteSnapshot(node, vmid, await guestType(node, vmid), snapname);
     await logAudit(req, 'snapshot_delete', `${node}/${vmid}`, snapname);
-    res.json({ ok: true });
+    res.json({ ok: true, upid });
   } catch (err) {
     sendError(res, err);
   }
@@ -86,10 +113,9 @@ router.post('/:node/:vmid/snapshots/:snapname/rollback', async (req, res) => {
       }
       await assertRollbackAllowed(req.session.userId, node, vmid, snapname);
     }
-    try { await rollbackSnapshot(node, vmid, 'qemu', snapname); }
-    catch { await rollbackSnapshot(node, vmid, 'lxc', snapname); }
+    const upid = await rollbackSnapshot(node, vmid, await guestType(node, vmid), snapname);
     await logAudit(req, 'snapshot_rollback', `${node}/${vmid}`, snapname);
-    res.json({ ok: true });
+    res.json({ ok: true, upid });
   } catch (err) {
     sendError(res, err);
   }

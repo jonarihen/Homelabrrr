@@ -6,6 +6,17 @@ export function diskLabel(d) {
   return `${slot} · ${store} · ${d.size}`;
 }
 
+// The VM's disks from its configuration: no CD drives, and not the small drive that
+// hands cloud-init its settings (a storage may have "cloudinit" in its name, too).
+export function vmDisks(config) {
+  const boot = bootDiskKeys(config);
+  return Object.entries(config || {})
+    .filter(([key, value]) => /^(scsi|virtio|sata|ide|efidisk|tpmstate|rootfs|mp)\d*$/.test(key) && typeof value === 'string')
+    .map(([name, value]) => ({ name, value, storage: value.split(',')[0], size: value.match(/size=(\d+[A-Z]?)/i)?.[1] || '—', boot: boot.has(name) }))
+    .filter(({ value, storage }) => !value.split(',').includes('media=cdrom') && storage !== 'none' && !/(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(storage))
+    .map(({ value: _value, ...disk }) => disk);
+}
+
 // Mirrors the backend's removal guard: disks in `boot: order=...` or the legacy
 // `bootdisk`; with neither naming a present disk, PVE's first disk (ide, sata, scsi, virtio).
 const DISK_BUSES = ['ide', 'sata', 'scsi', 'virtio'];
