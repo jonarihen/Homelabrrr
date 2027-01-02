@@ -1,3 +1,4 @@
+import { dateTime } from './dates.js';
 import { describeDays } from './schedule.js';
 
 const RESULTS = {
@@ -11,14 +12,12 @@ const RESULTS = {
   unknown: 'started, but the portal lost sight of it',
 };
 
-const when = (value) => new Date(value).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-
 /** Title and details of one scheduled reboot, as a list row shows them. */
 export function describeReboot(reboot) {
-  const title = reboot.repeats ? `${describeDays(reboot.days)} at ${reboot.time}` : reboot.nextRunAt ? `Once, ${when(reboot.nextRunAt)}` : `Once, ${when(reboot.lastRunAt)}`;
+  const title = reboot.repeats ? `${describeDays(reboot.days)} at ${reboot.time}` : reboot.nextRunAt ? `Once, ${dateTime(reboot.nextRunAt)}` : `Once, ${dateTime(reboot.lastRunAt)}`;
   const details = [];
-  if (reboot.repeats && reboot.nextRunAt) details.push(`Next: ${when(reboot.nextRunAt)} your time (set in ${reboot.timezone})`);
-  if (reboot.lastRunAt) details.push(`${reboot.repeats ? `Last: ${when(reboot.lastRunAt)}, ` : ''}${RESULTS[reboot.lastResult] || reboot.lastResult}${reboot.lastError ? `: ${reboot.lastError}` : ''}`);
+  if (reboot.repeats && reboot.nextRunAt) details.push(`Next: ${dateTime(reboot.nextRunAt)} your time (set in ${reboot.timezone})`);
+  if (reboot.lastRunAt) details.push(`${reboot.repeats ? `Last: ${dateTime(reboot.lastRunAt)}, ` : ''}${RESULTS[reboot.lastResult] || reboot.lastResult}${reboot.lastError ? `: ${reboot.lastError}` : ''}`);
   if (reboot.force && reboot.nextRunAt) details.push('Resets the VM if it does not shut down');
   return { title, details: details.map((text) => text[0].toUpperCase() + text.slice(1)), failed: ['failed', 'missed'].includes(reboot.lastResult) };
 }

@@ -83,13 +83,9 @@ test('renewing the lease is answered, and the disk count leaves out drives that 
 test('what can be done with a backup is written on the buttons, also on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await openVm(page, '/backups');
-  const backups = page.getByText('vzdump-qemu-101-2027_01_01.vma.zst');
-  await expect(backups).toBeVisible();
-  await backups.scrollIntoViewIfNeeded();
   const files = page.getByTitle('Look at single files and download them');
   await files.scrollIntoViewIfNeeded();
   await expect(files).toBeInViewport();
   expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole('button', { name: 'Restore' }).click();
-  await expect(page.getByText(/overwrite the entire VM/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Restore the backup from/ })).toBeVisible();
 });

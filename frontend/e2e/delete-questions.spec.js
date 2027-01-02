@@ -16,7 +16,7 @@ const cases = [
   },
   {
     path: '/admin/assignments', mocks: { '/admin/vms': [vm], '/admin/tag-sync/status': {} },
-    button: (page) => page.getByRole('button', { name: 'Unassign' }),
+    button: (page) => page.getByRole('button', { name: 'Unassign', exact: true }),
     title: 'Take web-01 away from maja?', text: 'VM 104 on pve1', request: '/admin/assignments/9',
   },
   {
@@ -44,13 +44,13 @@ const cases = [
       '/admin/vlans': [{ id: 4, name: 'lab', tag: 1020, mode: 'managed', userCount: 0, firewallSync: [{ firewallId: 3, firewallName: 'edge-fw', interfaceName: 'vlan1020' }] }],
       '/admin/firewalls': [{ id: 3, name: 'edge-fw', vlan_range_start: 1001, vlan_range_end: 1999 }],
     },
-    open: (page) => page.getByRole('row', { name: /lab/ }).getByRole('button', { name: /^Sync/ }).click({ timeout: 15_000 }),
-    button: (page) => page.getByRole('dialog', { name: /Firewall Sync/ }).getByRole('button', { name: 'Remove' }),
+    open: (page) => page.getByRole('row', { name: /lab/ }).getByRole('button', { name: 'Firewalls' }).click({ timeout: 15_000 }),
+    button: (page) => page.getByRole('dialog', { name: 'Firewalls of lab' }).getByRole('button', { name: 'Remove' }),
     title: 'Remove lab from edge-fw?', text: 'VLAN 1020', request: '/admin/vlans/4/sync/3',
   },
   {
     path: '/account', mocks: { '/auth/passkeys': [{ id: 'k1', name: 'Phone', createdAt: '2026-05-04T00:00:00Z' }], '/auth/recovery-codes': { remaining: 3 } },
-    button: (page) => page.getByRole('listitem').filter({ hasText: 'Phone' }).getByRole('button', { name: 'Remove' }),
+    button: (page) => page.getByRole('button', { name: 'Remove passkey Phone' }),
     title: 'Remove the passkey Phone?', request: '/auth/passkeys/k1',
   },
 ];

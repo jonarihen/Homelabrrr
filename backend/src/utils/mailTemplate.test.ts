@@ -16,10 +16,10 @@ test('notice, alert and transactional mail share the portal palette and typograp
   for (const message of cases) {
     const { html, subject, text } = render(message);
     assert.ok(html.includes('>Homelabrrr</td>'));
-    for (const name of ['bg', 'bg-raise', 'ink', 'muted', 'line', 'accent']) {
+    for (const name of ['bg', 'surface', 'ink', 'ink-2', 'line', 'accent']) {
       assert.ok(html.includes(tokens[name]), `${message.title} needs --${name}`);
     }
-    for (const font of ['font-sans', 'font-mono']) {
+    for (const font of ['font-sans', ...(message.facts ? ['font-mono'] : [])]) {
       const stack = tokens[font].replaceAll('"', "'").replaceAll(', ', ',');
       assert.ok(html.includes(`font-family:${stack}`));
     }
@@ -35,7 +35,7 @@ test('the template styles Markdown links and escapes ordinary message fields', (
     title: 'Portal', notice: true, body: '[Settings](https://example.com/a?x=1&y=2)',
     facts: [['<label>', 'value & more']], reason: '<reason>', url: 'https://example.com/?a=1&b=2',
   });
-  assert.ok(html.includes(`href="https://example.com/a?x=1&amp;y=2" style="color:${tokens.accent};text-decoration:underline"`));
+  assert.ok(html.includes(`href="https://example.com/a?x=1&amp;y=2" style="color:${tokens['accent-text']};text-decoration:underline"`));
   assert.ok(html.includes('href="https://example.com/?a=1&#38;b=2"'));
   assert.ok(html.includes('&#60;label&#62;'));
   assert.ok(html.includes('value &#38; more'));

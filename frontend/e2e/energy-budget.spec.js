@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// Energy & Budget page against a mocked API only: no backend, iLO, meter or
+// The energy page against a mocked API only: no backend, iLO, meter or
 // PayPal is contacted.
 const member = { id: 7, username: 'friend', isAdmin: false, twoFactorEnabled: true, require2fa: false, permissions: {} };
 const admin = { ...member, id: 1, username: 'owner', isAdmin: true };
@@ -45,6 +45,11 @@ async function mockEnergy(page, { values = summary(), hosts = { status: 'availab
   return writes;
 }
 
+// A figure in a tile, by its label.
+const tile = (page, label) => page.getByText(label, { exact: true }).locator('..');
+// A line of a bill, by its title.
+const line = (page, title) => page.getByText(title, { exact: true }).locator('../..');
+
 test('direct anonymous access redirects before any private energy request', async ({ page }) => {
   let privateRequests = 0;
   await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401, json: { error: 'Unauthorized' } }));
@@ -58,27 +63,37 @@ test('authenticated member sees aggregate funding and calculated cost without co
   const writes = await mockEnergy(page, { hosts: { status: 'available', hosts: [{ alias: 'Server 01', stale: false, monitoring: 'enabled', observedMode: 'dynamic', watts: 250,
     ageSeconds: 30, reason: 'schedule', baseMode: 'dynamic', desiredMode: 'dynamic', managementHost: privateSentinels[2] }] } });
   await page.goto('/energy');
-  await expect(page.getByRole('heading', { name: 'Energy & Budget' })).toBeVisible();
-  await expect(page.getByText('Lab electricity cost').locator('..').locator('..')).toContainText('256,78');
-  await expect(page.getByText('Gross contributions received').locator('..')).toContainText('150,00');
-  await expect(page.getByRole('link', { name: /Optional contribution controls/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: /iLO connections/ })).toHaveCount(0);
-  await expect(page.getByText('The owner has not shared household electricity totals.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Energy and budget', level: 1 })).toBeVisible();
+  await expect(tile(page, 'Power now')).toContainText('250 W');
+  await expect(tile(page, 'Cost this month')).toContainText('256,78');
+  await expect(tile(page, 'Cost this month')).toContainText('About 400,00 kr. for the whole month');
+  await expect(tile(page, 'Covered by members')).toContainText('56,5 %');
+  await expect(page.getByRole('link', { name: 'Administration' })).toHaveCount(0);
+  for (const sentinel of privateSentinels) await expect(page.getByText(sentinel)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Cost and support' }).click();
+  await expect(line(page, 'Received before fees')).toContainText('150,00');
+  await expect(line(page, 'Lab cost').locator('..')).toContainText('256,78');
+  await expect(page.getByRole('main').getByRole('link', { name: 'Support the lab' })).toHaveAttribute('href', '/support');
+  await expect(page.getByText('The owner does not share what the whole household uses.')).toBeVisible();
+  for (const sentinel of privateSentinels) await expect(page.getByText(sentinel)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Servers' }).click();
+  await expect(page.getByRole('heading', { name: 'Server 01' })).toBeVisible();
   for (const sentinel of privateSentinels) await expect(page.getByText(sentinel)).toHaveCount(0);
   expect(writes, 'a page read never sends a write').toEqual([]);
 });
 
 test('funding progress renders from the server value with its basis, even when cost is a decimal string', async ({ page }) => {
   await mockEnergy(page);
-  await page.goto('/energy');
-  const bar = page.getByRole('progressbar', { name: /Funding progress/ });
-  await expect(bar).toHaveAttribute('aria-valuenow', '56.5');
-  await expect(page.getByText(/current estimate \(cost calculated so far\): 56,5% \(estimate/)).toBeVisible();
-  await expect(page.getByText('Pending or disputed (not counted)').locator('..')).toContainText('1 open');
+  await page.goto('/energy/cost');
+  const bar = page.getByRole('meter', { name: 'Cost covered by members' });
+  await expect(bar).toHaveAttribute('aria-valuenow', '57');
+  await expect(bar).toHaveAttribute('aria-valuetext', '56,5 %');
+  await expect(page.getByText(/Of the cost so far\. This is an estimate, because the month is not over\. Left for the owner so far: 111,78/)).toBeVisible();
+  await expect(line(page, 'Pending or disputed, not counted')).toContainText('1 open');
   await mockEnergy(page, { values: summary({ funding: { ...summary().funding, progress: { status: 'no_cost', basis: 'finalized_lab_cost', percent: null } } }) });
   await page.reload();
-  await expect(page.getByRole('progressbar', { name: /Funding progress/ })).toHaveCount(0);
-  await expect(page.getByText(/Funding progress is shown once/)).toBeVisible();
+  await expect(page.getByText(/How much is covered is shown once/)).toBeVisible();
+  await expect(page.getByRole('meter')).toHaveCount(0);
 });
 
 test('missing price and stale hardware display unknowns, coverage gaps and no invented zero', async ({ page }) => {
@@ -89,14 +104,14 @@ test('missing price and stale hardware display unknowns, coverage gaps and no in
   });
   await mockEnergy(page, { values: unknown, hosts: { status: 'available', hosts: [{ alias: 'Server 01', stale: true, monitoring: 'degraded', observedMode: 'low', watts: 250, ageSeconds: 7200 }] } });
   await page.goto('/energy');
-  await expect(page.getByText('Live server input').locator('..').locator('..')).toContainText('Unknown');
-  await expect(page.getByText('Lab energy this month').locator('..').locator('..')).toContainText('Unknown');
-  await expect(page.getByText('Electricity unit price').locator('..').locator('..')).toContainText('Unknown');
-  await expect(page.getByText('Spot price only (tariffs, taxes and VAT excluded) · validity unavailable')).toBeVisible();
+  for (const label of ['Power now', 'Energy this month', 'Cost this month']) await expect(tile(page, label)).toContainText('Unknown');
+  await expect(tile(page, 'Cost this month')).toContainText('Not calculated.');
+  await expect(tile(page, 'Covered by members')).toContainText('56,5 %');
+  await expect(page.getByText(/Spot price only \(tariffs, taxes and VAT excluded\)/)).toBeVisible();
+  await expect(page.getByText('No power has been measured yet.')).toBeVisible();
+  await expect(page.getByText('No energy has been measured yet.')).toBeVisible();
+  await page.goto('/energy/servers');
   await expect(page.getByText('Stale', { exact: true })).toBeVisible();
-  await expect(page.getByText('No measured trend yet.')).toBeVisible();
-  await expect(page.getByText('No integrated energy trend yet.')).toBeVisible();
-  await expect(page.getByText('Month estimate unavailable')).toBeVisible();
 });
 
 test('mode reasons are explained in words and unpublished price periods are unknown', async ({ page }) => {
@@ -109,19 +124,19 @@ test('mode reasons are explained in words and unpublished price periods are unkn
         { startAt: '2026-10-08T12:15:00Z', endAt: '2026-10-08T22:00:00Z', baseMode: 'high', selectedMode: 'high', reason: 'schedule', unknown: false, orePerKwh: 210 },
         { startAt: '2026-10-08T22:00:00Z', endAt: '2026-10-09T12:00:00Z', baseMode: 'low', selectedMode: null, reason: 'schedule', unknown: true, orePerKwh: null }] }] },
   });
-  await page.goto('/energy');
-  await expect(page.getByText('Dynamic: price exceeds the expensive-price limit until 14:15')).toBeVisible();
-  await expect(page.getByText(/prices published until .*later periods are unknown/)).toBeVisible();
-  await page.getByText('Server 02: next 24 hours').click();
-  await expect(page.getByText('Unknown (price not published)')).toBeVisible();
+  await page.goto('/energy/servers');
+  await expect(page.getByText('Dynamic: the price is above the upper limit until 14:15')).toBeVisible();
+  await expect(page.getByText(/Prices are published until .*what follows is unknown/)).toBeVisible();
+  await page.getByText('The next 24 hours on Server 02').click();
+  await expect(page.getByText('Unknown, the price is not published')).toBeVisible();
   await expect(page.getByRole('button', { name: /Set mode|High|Low/ })).toHaveCount(0);
 });
 
 test('a shared household total is labeled as whole-household and kept apart from lab cost', async ({ page }) => {
   await mockEnergy(page, { values: summary({ household: { shared: true, basis: 'invoiced', status: 'available', totalOre: 150000, billKind: 'settlement', billStatus: 'partially_paid' } }) });
-  await page.goto('/energy');
-  await expect(page.getByText('Household invoice total').locator('..').locator('..')).toContainText('1.500,00');
-  await expect(page.getByText(/covers the entire household, servers included; it is not added to the lab cost/)).toBeVisible();
+  await page.goto('/energy/cost');
+  await expect(line(page, 'Bill for the household')).toContainText('1.500,00');
+  await expect(page.getByText(/Settlement bill, partially paid\. This is the whole household, servers included\. It is not part of the lab cost/)).toBeVisible();
 });
 
 test('history range selection asks only for the bounded seven-day series', async ({ page }) => {
@@ -133,9 +148,9 @@ test('history range selection asks only for the bounded seven-day series', async
     return route.fulfill({ json: { ...emptyHistory, energy: { points: [], binSeconds: 7200 } } });
   });
   await page.goto('/energy');
-  await page.getByRole('button', { name: '7d' }).click();
+  await page.getByRole('button', { name: '7 days' }).click();
   await expect.poll(() => ranges.includes('7d')).toBe(true);
-  await expect(page.getByRole('button', { name: '7d' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '7 days' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the price curve shows published hours ahead and does not invent a zero', async ({ page }) => {
@@ -152,26 +167,63 @@ test('the price curve shows published hours ahead and does not invent a zero', a
   } });
   await page.goto('/energy');
   await expect(page.getByRole('img', { name: /published electricity price/i })).toBeVisible();
-  await expect(page.getByText('Hours after the last published interval are left blank and are not estimated.')).toBeVisible();
-  await page.getByText('Price intervals').click();
+  // The price now stands above the curve until somebody reads another hour with the keyboard.
+  await expect(page.getByText('2,45 kr./kWh')).toBeVisible();
+  await page.getByRole('group', { name: /Published electricity price/ }).focus();
+  await page.keyboard.press('Home');
+  await expect(page.getByText('2 kr./kWh', { exact: true })).toBeVisible();
+  await expect(page.getByText('2,45 kr./kWh')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('2,45 kr./kWh')).toBeVisible();
+  await page.getByText('Prices as a table').click();
   await expect(page.getByRole('cell', { name: 'Ahead' }).first()).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Ahead' })).toHaveCount(3);
   await expect(page.getByRole('cell', { name: '0,9' })).toHaveCount(2);
   await expect(page.getByRole('cell', { name: '0,4' })).toHaveCount(1);
 });
 
-test('keyboard navigation reaches month controls and monthly history; no horizontal scroll on a phone', async ({ page }) => {
+test('a curve that is published until now leaves the later hours blank and says so', async ({ page }) => {
+  await mockEnergy(page, { prices: { ...emptyPrices, status: 'partial', area: 'DK2', source: 'day_ahead', knownThrough: '2026-10-08T12:45:00Z',
+    points: [{ at: '2026-10-08T12:30:00Z', endAt: '2026-10-08T12:45:00Z', orePerKwh: 40, projected: true }] } });
+  await page.goto('/energy');
+  await expect(page.getByText('Day-ahead prices for DK2. Later hours are left blank, not estimated. Published until 8 Oct 2026, 14:45.')).toBeVisible();
+});
+
+test('a month has an address, and the keyboard reaches it', async ({ page }) => {
   const asked = [];
   await mockEnergy(page, { months: { months: [{ month: '2026-09', open: false, kwh: 400, costStatus: 'finalized', costOre: 100000, grossOre: 10000, knownNetOre: 9600, appliedOre: 9600, ownerFundedOre: 90400, carryForwardOre: 0 }] } });
   await page.unroute('**/api/energy/summary?**');
   await page.route('**/api/energy/summary?**', (route) => { asked.push(new URL(route.request().url()).searchParams.get('month')); return route.fulfill({ json: summary() }); });
-  await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/energy');
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Next month' })).toBeDisabled();
   await page.getByRole('button', { name: 'Previous month' }).focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => asked.length).toBeGreaterThan(1);
-  await expect(page.getByRole('cell', { name: '904,00 kr.' })).toBeAttached();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  await expect.poll(() => new Set(asked).size).toBe(2);
+  const [current, previous] = [...new Set(asked)];
+  expect(previous < current).toBe(true);
+  await expect(page).toHaveURL(new RegExp(`/energy\\?month=${previous}$`));
+  // The other parts of the page keep the month; the list of months leads to one.
+  await page.getByRole('link', { name: 'Months' }).click();
+  await expect(page.getByRole('cell', { name: '904,00 kr.' })).toBeVisible();
+  await page.getByRole('link', { name: 'September 2026' }).click();
+  await expect(page.getByRole('heading', { name: 'Lab cost in September 2026' })).toBeVisible();
+  await expect.poll(() => asked).toContain('2026-09');
+});
+
+test('nothing scrolls sideways on a phone', async ({ page }) => {
+  const at = (hour) => `2026-10-08T${String(hour).padStart(2, '0')}:00:00Z`;
+  await mockEnergy(page, { months: { months: [{ month: '2026-09', open: false, kwh: 400, costStatus: 'finalized', costOre: 100000, grossOre: 10000, knownNetOre: 9600, appliedOre: 9600, ownerFundedOre: 90400, carryForwardOre: 0 }] },
+    history: { ...emptyHistory, points: [0, 1, 2, 3].map((hour) => ({ at: at(hour), watts: 200 + hour, measuredHosts: 1 })), energy: { binSeconds: 3600, points: [0, 1, 2, 3].map((hour) => ({ at: at(hour), kwh: 0.2, coveredSeconds: 3600, expectedSeconds: 3600 })) } } });
+  await page.setViewportSize({ width: 375, height: 800 });
+  for (const path of ['', '/cost', '/months', '/servers']) {
+    await page.goto(`/energy${path}`);
+    await expect(page.getByRole('heading', { name: 'Energy and budget' })).toBeVisible();
+    await expect(page.getByText('Loading energy data…')).toHaveCount(0);
+    if (!path) await expect(page.getByRole('img', { name: /Server power over the last 24 hours/ })).toBeVisible();
+    // The shell clips the document, so the scrolling <main> is checked too.
+    expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('main').scrollWidth) - window.innerWidth), path).toBeLessThanOrEqual(0);
+  }
 });
 
 test('administrator panel shows setup links and health; sharing needs identity confirmation', async ({ page }) => {
@@ -191,15 +243,17 @@ test('administrator panel shows setup links and health; sharing needs identity c
       : route.fulfill({ status: 403, json: { error: 'Please confirm', code: 'REAUTHENTICATION_REQUIRED' } });
   });
   await page.goto('/energy');
-  await expect(page.getByRole('heading', { name: 'Administrator: setup & coverage' })).toBeVisible();
-  for (const name of [/iLO connections/, /Power policies/, /ElOverblik meter/, /Contract, prices & bills/, /PayPal setup/]) await expect(page.getByRole('link', { name })).toBeVisible();
-  await expect(page.getByText('Unknown-net payments').locator('..')).toContainText('1');
-  await expect(page.getByLabel('Not shared (default)')).toBeChecked();
-  await page.getByLabel('Share monthly household amount paid').click();
+  await page.getByRole('link', { name: 'Administration' }).click();
+  for (const [name, href] of [['Hosts', '/admin/hosts'], ['Energy data', '/admin/energy-data'], ['Payments', '/admin/paypal/paypal']]) await expect(page.getByRole('main').getByRole('link', { name })).toHaveAttribute('href', href);
+  await expect(page.getByText('Payments without a known fee').locator('..')).toContainText('1');
+  await expect(page.getByText('Bills due').locator('..')).toContainText('1');
+  await expect(page.getByText('Look at this')).toHaveCount(3);
+  await expect(page.getByLabel('Not shared')).toBeChecked();
+  await page.getByLabel('What the household has paid each month').click();
   await expect(page.getByRole('dialog', { name: 'Confirm your identity' })).toBeVisible();
-  await page.getByPlaceholder('Current password').fill('fixture-password');
+  await page.getByLabel('Current password').fill('fixture-password');
   await page.getByRole('button', { name: 'Confirm & continue' }).click();
   await expect.poll(() => puts.length).toBe(2);
   expect(puts).toEqual([{ mode: 'paid' }, { mode: 'paid' }]);
-  await expect(page.getByText('Household total sharing saved.')).toBeVisible();
+  await expect(page.getByText('Members now see the household total.')).toBeVisible();
 });

@@ -25,7 +25,7 @@ test('an administrator sees whose every VM is, finds them by owner or address, a
   await expect(page.getByText('Belongs to maja')).toBeVisible();
   await expect(page.getByText('Belongs to you')).toBeVisible();
   await expect(page.getByRole('main').getByText('Nobody’s', { exact: true })).toHaveCount(2); // the card and the filter
-  const search = page.getByRole('textbox', { name: 'Search VMs' });
+  const search = page.getByRole('searchbox', { name: 'Search VMs' });
   await search.fill('maja');
   await expect(names(page)).toHaveText(['api-01']);
   await search.fill('192.0.2.24');

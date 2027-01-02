@@ -1,253 +1,179 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
-import useDocumentTitle from '../../hooks/useDocumentTitle.js';
-import Field from '../../components/Field.jsx';
-import { Button } from '../../components/sections.jsx';
+import Callout, { Empty, Loading } from '../../components/Callout.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Input, Select, Switch } from '../../components/Field.jsx';
+import Page from '../../components/Page.jsx';
+import { Button, Panel } from '../../components/sections.jsx';
+import Status from '../../components/Status.jsx';
+import Table from '../../components/Table.jsx';
+import When from '../../components/When.jsx';
+import { useToast } from '../../contexts/FeedbackContext.jsx';
+import { actionChoices, actionLabel, readable, wentWrong } from '../../utils/auditLog.js';
 import { localDayStart } from '../../utils/localDay.js';
 
-// On a phone each entry is a small block instead of a row wider than the screen.
-const cellCls = 'px-4 py-3 align-top max-sm:block max-sm:py-0.5 max-sm:empty:hidden';
+const PAGE_SIZE = 50;
+const NO_SEARCH = { user: '', about: '' };
+const PLAIN_TYPING = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false };
 
-function actionBadgeClass(action) {
-  if (action === 'login') return 'bg-green-500/15 text-green-400 border-green-500/20';
-  if (/failed|delete/.test(action)) return 'bg-red-500/15 text-red-400 border-red-500/20';
-  if (/^vm_|^backup_|^vlan_/.test(action)) return 'bg-blue-500/15 text-blue-400 border-blue-500/20';
-  if (/^admin_/.test(action)) return 'bg-yellow-500/15 text-yellow-400 border-yellow-500/20';
-  return 'bg-gray-500/15 text-gray-400 border-gray-500/20';
-}
+const What = ({ row }) => (wentWrong(row) ? <Status tone="danger" className="text-left text-sm">{actionLabel(row.action)}{/failed/i.test(actionLabel(row.action)) ? '' : ', failed'}</Status> : actionLabel(row.action));
+
+const COLUMNS = [
+  {
+    key: 'action', title: 'What',
+    // On a phone who and when are one line under it instead of a row each.
+    render: (row) => <><What row={row} /><span className="mt-0.5 block text-xs font-normal text-gray-400 md:hidden">{row.username}, <When at={row.created_at} exact seconds />{row.ip && `, from ${row.ip}`}</span></>,
+  },
+  { key: 'username', title: 'Who', hideOnPhone: true },
+  { key: 'created_at', title: 'When', hideOnPhone: true, render: (row) => <When at={row.created_at} exact seconds className="whitespace-nowrap" /> },
+  // Somebody who signs in is their own target.
+  { key: 'target', title: 'Target', render: (row) => row.target !== row.username && readable(row.target) },
+  { key: 'detail', title: 'Detail', render: (row) => readable(row.detail) },
+  { key: 'ip', title: 'Address', mono: true, hideOnPhone: true },
+];
 
 export default function AuditLogPage() {
-  useDocumentTitle('Audit Log');
-
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const [data, setData] = useState(null); // { rows, total } of the page that was asked for last
   const [page, setPage] = useState(1);
-  const [limit] = useState(50);
-  const [actionFilter, setActionFilter] = useState(() => searchParams.get('action') || '');
-  const [actionTypes, setActionTypes] = useState([]);
-  const [typed, setTyped] = useState({ user: '', about: '' }); // as it stands in the fields
-  const [search, setSearch] = useState({ user: '', about: '' }); // what the list is filtered by
+  const [action, setAction] = useState(() => params.get('action') || '');
+  const [actions, setActions] = useState([]);
+  const [typed, setTyped] = useState(NO_SEARCH); // as it stands in the fields
+  const [search, setSearch] = useState(NO_SEARCH); // what the list is filtered by
   const [technical, setTechnical] = useState(false);
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const targetFilter = searchParams.get('target') || '';
-  const targetRefFilter = searchParams.get('targetRef') || '';
-  const legacyFilter = searchParams.get('legacy') === 'true';
-  const filterLabel = searchParams.get('label') || targetRefFilter || targetFilter;
+  const [days, setDays] = useState({ from: '', to: '' });
+  const [filtering, setFiltering] = useState(false); // the filters are folded away on a phone
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState(null);
+  const list = useRef(null);
 
-  const totalPages = Math.max(1, Math.ceil(total / limit));
+  // The history of one thing, from a link such as the one on the page of roles.
+  const target = params.get('target') || '';
+  const targetRef = params.get('targetRef') || '';
+  const byName = params.get('legacy') === 'true';
 
-  // Shared by the page query and the CSV export link so both apply the same filters.
-  const filterParams = useMemo(() => {
-    const params = {};
-    if (actionFilter) params.action = actionFilter;
-    if (search.user) params.user = search.user;
-    if (search.about) params.about = search.about;
-    if (!technical) params.technical = 'false';
-    if (fromDate) params.from = localDayStart(fromDate);
-    if (toDate) params.to = localDayStart(toDate, 1);
-    if (targetFilter) params.target = targetFilter;
-    if (targetRefFilter) params.targetRef = targetRefFilter;
-    if (legacyFilter) params.legacy = 'true';
-    return params;
-  }, [actionFilter, search, technical, fromDate, toDate, targetFilter, targetRefFilter, legacyFilter]);
-  const exportCsv = async () => {
-    setError('');
-    try {
-      // Through the api module so a 401 redirects to login and failures are shown, not saved as a file.
-      const { data } = await api.get('/admin/audit-log.csv', { params: filterParams, responseType: 'blob' });
-      const url = URL.createObjectURL(data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'audit-log.csv';
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (e) {
-      setError(e.response?.data instanceof Blob ? 'Export failed' : (e.response?.data?.error || 'Export failed'));
-    }
-  };
+  // Shared by the list and the export, so that both have the same entries.
+  const filters = useMemo(() => ({
+    ...(action && { action }),
+    ...(search.user && { user: search.user }),
+    ...(search.about && { about: search.about }),
+    ...(!technical && { technical: 'false' }),
+    ...(days.from && { from: localDayStart(days.from) }),
+    ...(days.to && { to: localDayStart(days.to, 1) }),
+    ...(target && { target }),
+    ...(targetRef && { targetRef }),
+    ...(byName && { legacy: 'true' }),
+  }), [action, search, technical, days, target, targetRef, byName]);
+  const on = [action, search.user, search.about, days.from, days.to].filter(Boolean).length;
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     setLoading(true);
-    setError('');
+    setError(null);
     try {
-      const res = await api.get('/admin/audit-log', { params: { page, limit, ...filterParams } });
-      setRows(res.data.rows);
-      setTotal(res.data.total);
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to load audit log');
+      const reply = await api.get('/admin/audit-log', { params: { page, limit: PAGE_SIZE, ...filters } });
+      if (mine === latest.current) setData(reply.data);
+    } catch (err) {
+      if (mine === latest.current) setError(err);
     } finally {
-      setLoading(false);
+      if (mine === latest.current) setLoading(false);
     }
-  }, [page, limit, filterParams]);
-
+  }, [page, filters]);
   useEffect(() => { load(); }, [load]);
 
-  // The dropdown lists every action actually recorded, not a hand-kept subset.
+  // Every action that was ever recorded, not a list kept by hand.
   useEffect(() => {
-    api.get('/admin/audit-log/actions').then((r) => setActionTypes(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+    api.get('/admin/audit-log/actions').then((reply) => setActions(Array.isArray(reply.data) ? reply.data : [])).catch(() => {});
   }, []);
 
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      // Through the api module, so that an expired session leads to the sign-in and a failure is not saved as a file.
+      const reply = await api.get('/admin/audit-log.csv', { params: filters, responseType: 'blob' });
+      const url = URL.createObjectURL(reply.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'audit-log.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch { toast.error('The audit log could not be exported. Try again.'); }
+    finally { setExporting(false); }
+  };
+
+  const filter = (change) => { change(); setPage(1); };
   const applySearch = () => {
     const next = { user: typed.user.trim(), about: typed.about.trim() };
-    if (next.user === search.user && next.about === search.about) return;
-    setSearch(next);
-    setPage(1);
+    if (next.user !== search.user || next.about !== search.about) filter(() => setSearch(next));
   };
+  const clearFilters = () => filter(() => { setTyped(NO_SEARCH); setSearch(NO_SEARCH); setAction(''); setDays({ from: '', to: '' }); });
+  const showEverything = () => filter(() => {
+    const rest = new URLSearchParams(params);
+    for (const key of ['target', 'targetRef', 'label', 'legacy']) rest.delete(key);
+    setParams(rest);
+  });
+  const turnTo = (next) => { setPage(next); list.current?.scrollIntoView({ block: 'start' }); };
 
-  const clearFilters = () => {
-    setTyped({ user: '', about: '' });
-    setSearch({ user: '', about: '' });
-    setActionFilter('');
-    setFromDate('');
-    setToDate('');
-    setPage(1);
-  };
-
-  const clearTarget = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('target');
-    next.delete('targetRef');
-    next.delete('label');
-    next.delete('legacy');
-    setSearchParams(next);
-    setPage(1);
-  };
-
+  const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE));
   return (
-    <div className="p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="aaris-display text-xl text-gray-100">Audit Log</h1>
-          <p className="text-sm text-gray-400 mt-1">Who did what, newest first. {total} {total === 1 ? 'entry' : 'entries'}{technical ? '' : ', technical ones left out'}.</p>
-        </div>
-        <Button onClick={exportCsv}>Export CSV</Button>
-      </div>
+    <Page
+      title="Audit log" about="Who did what, newest first."
+      actions={<>
+        <Button className="md:hidden" onClick={() => setFiltering(!filtering)} aria-expanded={filtering}>Filter{on > 0 && `, ${on} on`}</Button>
+        <Button onClick={exportCsv} busy={exporting}>Export CSV</Button>
+      </>}
+    >
+      {(target || targetRef) && (
+        <Callout tone={byName ? 'warning' : 'info'} title={`Only entries about ${params.get('label') || targetRef || target}`} actions={<Button size="small" onClick={showEverything}>Show everything</Button>}>
+          {byName && 'These were recorded by name. Some may be about an earlier role with the same name, so look at the dates.'}
+        </Callout>
+      )}
 
-      <form
-        onSubmit={(e) => { e.preventDefault(); applySearch(); }}
-        className="border border-gray-800 bg-gray-900 p-4 space-y-4"
-      >
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Field label="User">
-            <input type="text" value={typed.user} onChange={(e) => setTyped({ ...typed, user: e.target.value })} onBlur={applySearch}
-              placeholder="Name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
-          </Field>
-          <Field label="VM or target">
-            <input type="text" value={typed.about} onChange={(e) => setTyped({ ...typed, about: e.target.value })} onBlur={applySearch}
-              placeholder="104 or a name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
-          </Field>
-          <div className="col-span-2 lg:col-span-1">
-            <Field label="Action">
-              <select value={actionFilter} onChange={(e) => { setActionFilter(e.target.value); setPage(1); }} className="input">
-                <option value="">All actions</option>
-                {/* Keep a deep-linked action selectable even before the list loads. */}
-                {[...new Set([...(actionFilter ? [actionFilter] : []), ...actionTypes])].map(a => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
+      <Panel className={filtering ? '' : 'max-md:hidden'}>
+        <form aria-label="Filter" className="space-y-4" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+            <Field label="Who"><Input value={typed.user} onChange={(event) => setTyped({ ...typed, user: event.target.value })} onBlur={applySearch} placeholder="User name" {...PLAIN_TYPING} /></Field>
+            <Field label="VM or target"><Input value={typed.about} onChange={(event) => setTyped({ ...typed, about: event.target.value })} onBlur={applySearch} placeholder="104 or a name" {...PLAIN_TYPING} /></Field>
+            <Field label="What" className="col-span-2 lg:col-span-1">
+              <Select value={action} onChange={(event) => filter(() => setAction(event.target.value))}>
+                <option value="">Everything</option>
+                {/* One that a link asks for can be chosen before the list is there. */}
+                {actionChoices(action ? [action, ...actions] : actions).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </Select>
             </Field>
+            <Field label="From"><Input type="date" value={days.from} max={days.to || undefined} onChange={(event) => filter(() => setDays({ ...days, from: event.target.value }))} /></Field>
+            <Field label="To, this day included"><Input type="date" value={days.to} min={days.from || undefined} onChange={(event) => filter(() => setDays({ ...days, to: event.target.value }))} /></Field>
           </div>
-          <Field label="From">
-            <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="input" />
-          </Field>
-          <Field label="To, this day included">
-            <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="input" />
-          </Field>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex max-w-2xl cursor-pointer items-start gap-2.5 text-sm text-gray-300">
-            <input type="checkbox" checked={technical} onChange={(e) => { setTechnical(e.target.checked); setPage(1); }} className="mt-0.5" />
-            <span>
-              Show technical entries
-              <span className="block text-xs text-gray-400">Every request that could change something, including refused and failed ones. Most also have an entry of their own.</span>
-            </span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {(search.user || search.about || actionFilter || fromDate || toDate) && <Button onClick={clearFilters}>Clear filters</Button>}
-            <Button type="submit">Search</Button>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <Switch checked={technical} onChange={(event) => filter(() => setTechnical(event.target.checked))}
+              label={<span>Show technical entries<span className="mt-0.5 block max-w-xl text-xs text-gray-400">Every request that could change something, also those that were refused.</span></span>} />
+            <div className="flex flex-wrap gap-2">
+              {on > 0 && <Button onClick={clearFilters}>Clear filters</Button>}
+              <Button type="submit">Search</Button>
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      </Panel>
 
-      {(targetFilter || targetRefFilter) && (
-        <Button onClick={clearTarget} title="Show everything again">
-          {legacyFilter ? 'Legacy name match' : 'Target'}: <span className="font-mono text-white">{filterLabel}</span> ✕
-        </Button>
-      )}
-
-      {legacyFilter && (
-        <p className="text-xs text-amber-300 bg-amber-900/20 border border-amber-800/40 rounded-lg px-3 py-2">
-          Legacy role events were recorded by name, not ID. These entries may include a different role that once used this name; verify dates before relying on them.
-        </p>
-      )}
-
-      {error && (
-        <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-sm text-red-400">
-          {error}
-        </div>
-      )}
-
-      <div className="bg-gray-900 border border-gray-800 overflow-x-auto">
-        <table className="w-full max-sm:block">
-          <thead className="max-sm:hidden">
-            <tr className="bg-gray-800/50">
-              {['Time', 'User', 'Action', 'Target', 'Detail', 'IP'].map((name) => (
-                <th key={name} className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">{name}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="max-sm:block">
-            {loading || rows.length === 0 ? (
-              <tr className="max-sm:block">
-                <td colSpan="6" className="px-4 py-8 text-center text-gray-400 text-sm max-sm:block">{loading ? 'Loading…' : 'No entries found.'}</td>
-              </tr>
-            ) : (
-              rows.map(row => (
-                <tr key={row.id} className="border-b border-gray-800/50 hover:bg-gray-800/20 transition-colors max-sm:block max-sm:py-3">
-                  <td className={`${cellCls} text-xs text-gray-400 whitespace-nowrap max-sm:float-right`} title={row.created_at}>{new Date(row.created_at).toLocaleString()}</td>
-                  <td className={`${cellCls} text-sm text-gray-300`}>{row.username}</td>
-                  <td className={cellCls}>
-                    <span className={`inline-block text-xs font-medium px-2 py-0.5 rounded-full border ${actionBadgeClass(row.action)}`}>
-                      {row.action}
-                    </span>
-                  </td>
-                  <td className={`${cellCls} text-sm text-gray-300 [overflow-wrap:anywhere] sm:min-w-32`}>{row.target}</td>
-                  <td className={`${cellCls} text-sm text-gray-300 [overflow-wrap:anywhere] sm:min-w-56 sm:max-w-md`}>{row.detail}</td>
-                  <td className={`${cellCls} text-xs text-gray-400 font-mono`}>{row.ip}</td>
-                </tr>
-              ))
+      <ErrorCallout error={error} fallback="The audit log could not be loaded." />
+      {!data && loading && <Loading label="Loading the audit log…" rows={8} />}
+      {data && (
+        <div ref={list} aria-busy={loading} className={`scroll-mt-4 ${loading ? 'opacity-60' : ''}`}>
+          <Table label="Audit log" columns={COLUMNS} rows={data.rows} empty={<Empty title="No entries" action={on > 0 && <Button onClick={clearFilters}>Clear filters</Button>}>{on > 0 && 'Nothing matches these filters.'}</Empty>}>
+            <span role="status">{data.total} {data.total === 1 ? 'entry' : 'entries'}{pages > 1 && `, page ${page} of ${pages}`}</span>
+            {pages > 1 && (
+              <span className="flex gap-2">
+                <Button size="small" onClick={() => turnTo(page - 1)} disabled={page <= 1}>Previous</Button>
+                <Button size="small" onClick={() => turnTo(page + 1)} disabled={page >= pages}>Next</Button>
+              </span>
             )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-            disabled={page <= 1}
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            Previous
-          </button>
-          <span className="text-sm text-gray-400">
-            Page {page} of {totalPages}
-          </span>
-          <button
-            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            disabled={page >= totalPages}
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-800 text-gray-300 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            Next
-          </button>
+          </Table>
         </div>
       )}
-    </div>
+    </Page>
   );
 }

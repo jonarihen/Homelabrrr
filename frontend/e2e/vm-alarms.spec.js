@@ -74,7 +74,7 @@ test('choosing Discord warns that others can read it', async ({ page }) => {
 
 test('a channel that does not work cannot be chosen, and existing alarms say so', async ({ page }) => {
   await openAlarms(page, { mail: 'no_address', alarms: [made(1, { kind: 'stopped' })] });
-  await expect(page.getByRole('note')).toContainText('Some alarms cannot reach you. You have not added a mail address yet.');
+  await expect(page.getByRole('note')).toContainText(/Some alarms cannot reach you.*You have not added a mail address yet\./);
   await page.getByRole('button', { name: 'New alarm' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Mail')).toBeDisabled();
@@ -110,8 +110,9 @@ test('without mail and Discord the page says so before the form, and how to get 
 test('an alarm that goes off or cannot see its disk stands out, and viewers cannot set any', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await openAlarms(page, { alarms: [made(1, { kind: 'disk', threshold: 80, percent: 91.2, firing: true }), made(2, { kind: 'disk', threshold: 80, mountpoint: '/old', note: 'missing' })] });
-  await expect(page.getByText('Going off:')).toHaveCount(1);
-  await expect(page.getByText('Now at 91%. By mail.')).toBeVisible();
+  await expect(page.getByText('Going off')).toHaveCount(1);
+  await expect(page.getByText('Now at 91%.')).toBeVisible();
+  await expect(page.getByText('Not watched', { exact: true })).toBeVisible();
   await expect(page.getByText(/does not report this disk/)).toBeVisible();
   expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(375);
   await page.unrouteAll({ behavior: 'ignoreErrors' });

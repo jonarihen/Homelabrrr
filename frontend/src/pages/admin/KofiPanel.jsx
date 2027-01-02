@@ -1,450 +1,198 @@
-import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../api.js';
-import Field from '../../components/Field.jsx';
+import Callout, { Empty, Loading } from '../../components/Callout.jsx';
+import CopyLine from '../../components/CopyLine.jsx';
 import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Checkbox, Input, Select } from '../../components/Field.jsx';
+import FormDialog from '../../components/FormDialog.jsx';
+import { Button, Fact, Panel, Section } from '../../components/sections.jsx';
+import Status from '../../components/Status.jsx';
+import Table from '../../components/Table.jsx';
+import { Segmented } from '../../components/Tabs.jsx';
+import When from '../../components/When.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
-import { Actions, Badge, Cell, DataTable, EmptyState, Row, RowsSkeleton, Section, Stat, SubHead, btnPrimary, btnSecondary, btnSm, btnSmDanger, inputCls, money, when } from './PayPalOperationsPanel.jsx';
+import { day } from '../../utils/dates.js';
+import { codeText } from '../../utils/energyErrors.js';
+import { capital } from '../../utils/energyView.js';
+import { money, toAmount, toOre } from '../../utils/payments.js';
 
 const BASE = '/payments/admin/kofi';
-const btnDanger = 'bg-red-700 hover:bg-red-600 text-white rounded-xl px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap';
-const checkCls = 'flex cursor-pointer items-center gap-2 text-xs text-gray-400';
-const clip = 'block max-w-[9rem] truncate';
-// Free text from a payer or an administrator: at most three lines, never wider than its column.
-const clamp = 'min-w-[6.5rem] max-w-[14rem] line-clamp-3 [overflow-wrap:anywhere]';
-
-// Amount fields accept a Danish decimal comma; the API takes a dot ("37.25").
-const AMOUNT = /^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/;
-const decimal = (value) => String(value ?? '').trim().replace(',', '.');
-// Whole øre from an amount field without floats; null when the text is not an amount.
-const toOre = (value) => {
-  const text = decimal(value);
-  if (!AMOUNT.test(text)) return null;
-  const [whole, cents = ''] = text.split('.');
-  return Number(whole) * 100 + Number(cents.padEnd(2, '0'));
-};
-// Date over time, for the narrow "Received" column of the review table.
-const day = (value) => value ? new Intl.DateTimeFormat('da-DK', { dateStyle: 'short' }).format(new Date(value)) : '—';
-const clock = (value) => value ? new Intl.DateTimeFormat('da-DK', { timeStyle: 'short' }).format(new Date(value)) : '';
 const GROSS_MIN_ORE = 100;
 const GROSS_MAX_ORE = 1000000;
 
-const WEBHOOK_ERRORS = {
-  RETURN_ORIGIN_NOT_CONFIGURED: 'The webhook URL cannot be shown: PORTAL_BASE_URL (or ALLOWED_ORIGIN) is not set on the backend.',
-  WEBHOOK_ORIGIN_INVALID: 'The webhook URL cannot be shown: the configured portal origin is not an HTTPS origin.',
-};
+// Why a payment waits for the owner.
 const REASONS = {
-  MEMBER_UNMATCHED: 'Payer email is not linked to a member',
-  EMAIL_MISSING: 'No usable payer email',
-  CURRENCY_NOT_DKK: 'Foreign currency: record the DKK amount',
-  INVALID_CURRENCY: 'Currency code is not valid',
+  MEMBER_UNMATCHED: 'The email belongs to no member yet',
+  EMAIL_MISSING: 'There is no email to match',
+  CURRENCY_NOT_DKK: 'Paid in another currency',
+  INVALID_CURRENCY: 'The currency is not right',
   UNSUPPORTED_TYPE: 'Commissions and shop orders are not recorded',
-  UNKNOWN_TYPE: 'Unknown Ko-fi event type',
-  INVALID_AMOUNT: 'Amount is missing or out of range',
-  INVALID_TRANSACTION_ID: 'Transaction id is missing or malformed',
-  INVALID_TIMESTAMP: 'Timestamp is missing or implausible',
-  DUPLICATE_MANUAL_RECEIPT: 'Already recorded as a manual receipt',
-  TRANSACTION_CONFLICT: 'Same transaction id with another amount or kind',
-  PROCESSING_FAILED: 'Processing failed after repeated attempts',
+  UNKNOWN_TYPE: 'An event the portal does not know',
+  INVALID_AMOUNT: 'The amount is missing or out of range',
+  INVALID_TRANSACTION_ID: 'The transaction number is missing',
+  INVALID_TIMESTAMP: 'The time is missing or not right',
+  DUPLICATE_MANUAL_RECEIPT: 'Already recorded by hand',
+  TRANSACTION_CONFLICT: 'The same payment with another amount or kind',
+  PROCESSING_FAILED: 'It failed several times',
 };
-// A long code may wrap after an underscore instead of widening the table.
-const reasonCode = (code) => code.split('_').map((part, index) => <Fragment key={index}>{index > 0 && <>_<wbr /></>}{part}</Fragment>);
-const REVIEW_FILTERS = [['needs_review', 'Needs review'], ['resolved', 'Resolved'], ['all', 'All']];
-const RECEIPT_FILTERS = [['net_unresolved', 'Awaiting fee'], ['posted', 'Posted'], ['reversed', 'Reversed'], ['voided', 'Voided'], ['all', 'All']];
-const RECEIPT_STATUS = { net_unresolved: ['warn', 'awaiting fee'], posted: ['ok', 'posted'], reversed: ['neutral', 'reversed'], voided: ['neutral', 'voided'] };
-const SOURCES = { admin_link: 'Linked from review', admin_entry: 'Entered in advance', member_entry: 'Entered by the member (not verified)', member_verified: 'Entered by the member, verified' };
-const TILES = [
-  ['Last event', (s) => s.lastEventAt ? [when(s.lastEventAt), s.lastEventType, s.lastEventOutcome].filter(Boolean).join(' · ') : '—'],
-  ['Last test event', (s) => when(s.lastTestEventAt)],
-  ['Last error', (s) => s.lastErrorAt ? [when(s.lastErrorAt), s.lastErrorCode].filter(Boolean).join(' · ') : '—'],
-  ['Token replaced', (s) => when(s.tokenUpdatedAt)],
-  ['Inbox pending', (s) => s.counts?.pending ?? '—'],
-  ['Needs review', (s) => s.counts?.needsReview ?? '—'],
-  ['Awaiting fee', (s) => s.counts?.awaitingFee ?? '—'],
-  ['Awaiting DKK amount', (s) => s.counts?.awaitingDkkAmount ?? '—'],
-];
+const REVIEW_FILTERS = [['needs_review', 'Waiting'], ['resolved', 'Done'], ['all', 'All']];
+const RECEIPT_FILTERS = [['net_unresolved', 'Waiting for the fee'], ['posted', 'Counted'], ['reversed', 'Reversed'], ['voided', 'Void'], ['all', 'All']];
+const RECEIPT_STATUS = { net_unresolved: ['warning', 'Waits for the fee'], posted: ['ok', 'Counted'], reversed: ['off', 'Reversed'], voided: ['off', 'Void'] };
+const SOURCES = { admin_link: 'Linked from a payment', admin_entry: 'Added by you', member_entry: 'Added by the member, not checked', member_verified: 'Added by the member, checked' };
+const EVENTS = { Donation: 'Donation', Subscription: 'Subscription' };
 
-// Member picker options. '' = nothing chosen yet; 'none' = deliberately no member (sent as userId: null).
-// `known` keeps an already linked member selectable when the user list did not load.
-function memberOptions(users, { none = false, known = null } = {}) {
-  const missing = known && !users.some((user) => user.id === known.id);
-  return <>
-    <option value="" disabled>Choose…</option>
-    {none && <option value="none">No member (counted, not attributed)</option>}
-    {missing && <option value={known.id}>{known.username || `#${known.id}`}</option>}
-    {users.map((user) => <option key={user.id} value={user.id}>{user.username}</option>)}
-  </>;
-}
-const pickedUserId = (value) => value === 'none' ? null : Number(value);
 // A list answer as { items, nextOffset }, whatever came back.
 const page = (data) => ({ items: Array.isArray(data?.items) ? data.items : [], nextOffset: data?.nextOffset ?? null });
+const options = (list) => list.map(([value, label]) => ({ value, label }));
 
-// One open form per table, keyed by action and row.
-function useRowForm() {
-  const [open, setOpen] = useState(null);
-  const [form, setForm] = useState({});
-  return {
-    form,
-    is: (kind, id) => open?.kind === kind && open.id === id,
-    start: (kind, id, initial = {}) => { setOpen({ kind, id }); setForm(initial); },
-    close: () => { setOpen(null); setForm({}); },
-    text: (key) => ({ value: form[key] ?? '', onChange: (event) => setForm((old) => ({ ...old, [key]: event.target.value })) }),
-    check: (key) => ({ checked: !!form[key], onChange: (event) => setForm((old) => ({ ...old, [key]: event.target.checked })) }),
-  };
+// '' = nothing chosen yet; 'none' = deliberately no member (sent as userId: null).
+// `known` keeps an already linked member selectable when the user list did not load.
+function MemberSelect({ users, none = false, known = null, ...props }) {
+  return <Select required {...props}>
+    <option value="" disabled>Choose…</option>
+    {none && <option value="none">No member (it counts, but for nobody)</option>}
+    {known && !users.some((user) => user.id === known.id) && <option value={known.id}>{known.username || `#${known.id}`}</option>}
+    {users.map((user) => <option key={user.id} value={user.id}>{user.username}</option>)}
+  </Select>;
 }
-
-// A row's form spans the visible width of the scrolling table (100cqw of the
-// @container around it, minus the table border) and stays put while the table
-// scrolls sideways, so it is usable at phone width.
-function FormRow({ span, label, onSubmit, children }) {
-  return <tr className="border-b border-gray-800 last:border-0 bg-gray-950/40">
-    <td colSpan={span} className="p-0">
-      <form onSubmit={onSubmit} aria-label={label} className="sticky left-0 w-[calc(100cqw-2px)] p-4 grid gap-4 sm:grid-cols-2">{children}</form>
-    </td>
-  </tr>;
-}
-
-function FormContext({ children }) {
-  return <p className="sm:col-span-2 text-xs text-gray-400 break-words">{children}</p>;
-}
-
-function FormButtons({ label, working, disabled, danger, onCancel }) {
-  return <div className="sm:col-span-2 flex flex-wrap gap-3">
-    <button disabled={disabled} className={danger ? btnDanger : btnPrimary}>{working ? 'Working…' : label}</button>
-    <button type="button" onClick={onCancel} className={btnSecondary}>Cancel</button>
-  </div>;
-}
-
-function AmountField({ label, hint, invalid, ...input }) {
-  const id = useId();
-  return <div>
-    <label htmlFor={id} className="block text-xs text-gray-400 mb-1.5">{label}</label>
-    <input id={id} inputMode="decimal" autoComplete="off" aria-invalid={invalid || undefined} aria-describedby={`${id}-hint`} className={inputCls} {...input} />
-    <p id={`${id}-hint`} className={`text-xs mt-1.5 ${invalid ? 'text-red-400' : 'text-gray-500'}`}>{hint}</p>
-  </div>;
-}
+const pickedUserId = (value) => (value === 'none' ? null : Number(value));
 
 // The net that will count, shown before the administrator confirms. It stays
 // blank until both amounts are valid, so a half-typed value never shows a figure.
 function NetLine({ grossOre, feeOre }) {
   const known = grossOre != null && feeOre != null && feeOre <= grossOre;
-  return <p className="sm:col-span-2 font-mono text-xs text-gray-400">
-    Counts as: {known ? <><span className="text-sm text-gray-100">{money(grossOre - feeOre)}</span> <span className="text-gray-500">= {money(grossOre)} before fees − {money(feeOre)} fee</span></>
-      : <span className="text-gray-500">—</span>}
-  </p>;
+  return <p className="text-[13px] text-gray-400">Counts as: {known ? <><span className="font-mono text-sm text-gray-100">{money(grossOre - feeOre)}</span>, {money(grossOre)} less {money(feeOre)}</> : '—'}</p>;
 }
+const FEE_HINT = 'What was taken from this payment, read from the payout. Write 0 if nothing was.';
 
-// A fixed amount shown in the place of an input, so it reads as part of the form.
-function ReadOnlyAmount({ label, children }) {
-  return <div>
-    <p className="block text-xs text-gray-400 mb-1.5">{label}</p>
-    <p className="bg-gray-950/50 border border-gray-800 rounded-xl px-3 py-2.5 text-sm font-mono text-gray-100">{children}</p>
-  </div>;
-}
+const payment = (item) => <>{EVENTS[item.eventType] || item.eventType}{item.amount != null && <> of <span className="font-mono text-gray-100">{item.amount} {item.currency}</span></>}{item.fromName && <> from <span className="text-gray-100">{item.fromName}</span></>}</>;
 
-function TableShell({ list, failed, empty, columns, onMore, busy, children }) {
-  if (!list) return failed ? <EmptyState>Unavailable until Ko-fi details load.</EmptyState> : <RowsSkeleton />;
-  if (list.items.length === 0) return <EmptyState>{empty}</EmptyState>;
-  return <>
-    <div className="@container"><DataTable columns={columns}>{children}</DataTable></div>
-    {list.nextOffset != null && <div className="mt-3"><button type="button" disabled={!!busy} onClick={onMore} className={btnSm}>Load more</button></div>}
-  </>;
-}
-
-function FilterSelect({ label, value, onChange, options }) {
-  return <div className="w-44"><Field label={label}>
-    <select value={value} onChange={(event) => onChange(event.target.value)} className={inputCls}>
-      {options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-    </select>
-  </Field></div>;
-}
-
-function SetupCard({ status, failed, run, busy }) {
-  const confirm = useConfirm();
-  const hookId = useId();
-  const [pageUrl, setPageUrl] = useState('');
-  const [token, setToken] = useState('');
-  const [copied, setCopied] = useState(false);
-  // Show the saved page URL once; a later reload never replaces an unsaved edit.
-  const seeded = useRef(false);
-  useEffect(() => { if (status && !seeded.current) { seeded.current = true; setPageUrl(status.pageUrl || ''); } }, [status]);
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(status.webhookUrl); setCopied(true); }
-    catch { /* clipboard blocked: the field stays selectable */ }
-  };
-  const save = (event) => {
-    event.preventDefault();
-    const secret = token.trim();
-    const body = { pageUrl: pageUrl.trim(), ...(secret ? { verificationToken: secret } : {}) };
-    run('kofi-save', () => api.post(`${BASE}/config`, body), ({ data }) => { setToken(''); setPageUrl(data?.pageUrl || body.pageUrl); });
-  };
-  const toggle = async () => {
-    const enabling = !status.enabled;
-    if (!enabling && !await confirm({ message: 'Stop accepting Ko-fi deliveries? Payments made while Ko-fi is disabled are not stored and must be recorded as manual receipts.', confirmLabel: 'Disable Ko-fi', danger: true })) return;
-    run('kofi-toggle', () => api.post(`${BASE}/enabled`, { enabled: enabling }));
-  };
-  const loading = !status;
-  return <Section title="Ko-fi setup · live"
-    description="Ko-fi posts every payment to the webhook URL below. Paste that URL into Ko-fi's webhook settings (ko-fi.com/manage/webhooks) and store the verification token shown there. The token is write-only and encrypted at rest."
-    actions={status && <div className="flex flex-wrap items-center gap-2">
-      <Badge tone={status.configured ? 'ok' : 'neutral'}>{status.configured ? 'Configured' : 'Not configured'}</Badge>
-      <Badge tone={status.enabled ? 'ok' : 'neutral'}>{status.enabled ? 'Ko-fi enabled' : 'Ko-fi disabled'}</Badge>
-    </div>}>
-    {loading && failed ? <EmptyState>Ko-fi setup could not be loaded.</EmptyState> : <>
-      {status && (status.webhookUrl ? <div>
-        <label htmlFor={hookId} className="block text-xs text-gray-400 mb-1.5">Webhook URL</label>
-        <div className="flex gap-2">
-          <input id={hookId} readOnly value={status.webhookUrl} onFocus={(event) => event.target.select()} className={`${inputCls} min-w-0 font-mono`} />
-          <button type="button" onClick={copy} className={btnSecondary}>{copied ? 'Copied' : 'Copy'}</button>
-        </div>
-      </div> : <p className="text-xs text-orange-300 bg-orange-900/10 border border-orange-800/40 rounded-xl p-3">
-        {WEBHOOK_ERRORS[status.webhookUrlError] || 'The webhook URL is unavailable.'}{status.webhookUrlError && <span className="font-mono"> · {status.webhookUrlError}</span>}
-      </p>)}
-      <form onSubmit={save} aria-label="Ko-fi configuration" className="mt-5">
-        <div className="grid md:grid-cols-2 gap-4">
-          <Field label="Ko-fi page URL">
-            <input value={pageUrl} onChange={(event) => setPageUrl(event.target.value)} placeholder="https://ko-fi.com/yourpage" autoComplete="off" required className={inputCls} />
-          </Field>
-          <Field label="Verification token">
-            <input type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off"
-              placeholder={loading ? '' : status.tokenStored ? 'A token is stored. Leave blank to keep it.' : 'No token stored yet. Paste it from Ko-fi.'} className={inputCls} />
-          </Field>
-        </div>
-        <p className="text-xs text-gray-500 mt-4">The stored token is never shown again. Saving does not change whether Ko-fi is enabled. While disabled, deliveries are refused and nothing is stored.</p>
-        <div className="flex flex-wrap gap-3 mt-5">
-          <button disabled={!!busy || loading} className={btnPrimary}>{busy === 'kofi-save' ? 'Saving…' : 'Save Ko-fi settings'}</button>
-          <button type="button" disabled={!!busy || loading || (!status.enabled && !status.configured)} onClick={toggle} className={btnSecondary}>{status?.enabled ? 'Disable Ko-fi' : 'Enable Ko-fi'}</button>
-        </div>
-      </form>
-      <SubHead>Deliveries</SubHead>
-      <dl className="grid grid-cols-2 md:grid-cols-4 gap-3" aria-busy={loading}>
-        {TILES.map(([name, read]) => <Stat key={name} label={name} loading={loading} value={status ? read(status) : '—'} />)}
-      </dl>
-    </>}
-  </Section>;
-}
-
-function ReviewQueue({ list, failed, filter, onFilter, onMore, users, run, busy }) {
-  const rows = useRowForm();
-  const { form } = rows;
-  const path = (item, action) => `${BASE}/review/${encodeURIComponent(item.id)}/${action}`;
+// Link a payment in kroner to a member, or record one in another currency with the kroner that arrived.
+function MatchDialog({ item, settle, users, onSave, ...dialog }) {
+  const [form, setForm] = useState({ member: settle && item.matchedVerified ? String(item.matchedUserId) : '', remember: item.matchedUserId == null, gross: '', fee: '', note: '' });
+  const text = (key) => ({ value: form[key], onChange: (event) => setForm((old) => ({ ...old, [key]: event.target.value })) });
   // An email can only be remembered for a chosen member, when the event has a usable one that is not verified yet.
   // Remembering it verifies an unverified member claim, so for claimed emails it is never on by default.
-  const canRemember = (item) => !!form.member && form.member !== 'none' && !!item.email && item.reason !== 'EMAIL_MISSING' && !item.matchedVerified;
+  const canRemember = !!form.member && form.member !== 'none' && !!item.email && item.reason !== 'EMAIL_MISSING' && !item.matchedVerified;
   const grossOre = toOre(form.gross);
   const feeOre = toOre(form.fee);
   const grossOk = grossOre != null && grossOre >= GROSS_MIN_ORE && grossOre <= GROSS_MAX_ORE;
   const feeOk = feeOre != null && (grossOre == null || feeOre <= grossOre);
-  const link = (event, item) => {
-    event.preventDefault();
-    const body = { userId: pickedUserId(form.member), rememberEmail: canRemember(item) && !!form.remember };
-    run('kofi-link', () => api.post(path(item, 'link'), body), rows.close);
+  const save = () => {
+    const who = { userId: pickedUserId(form.member), rememberEmail: canRemember && form.remember };
+    const note = form.note.trim();
+    onSave(settle ? { ...who, grossDkk: toAmount(form.gross), fee: toAmount(form.fee), ...(note ? { note } : {}) } : who);
   };
-  const settle = (event, item) => {
-    event.preventDefault();
-    const note = (form.note || '').trim();
-    const body = { userId: pickedUserId(form.member), grossDkk: decimal(form.gross), fee: decimal(form.fee),
-      rememberEmail: canRemember(item) && !!form.remember, ...(note ? { note } : {}) };
-    run('kofi-settle', () => api.post(path(item, 'settle'), body), rows.close);
-  };
-  const dismiss = (event, item) => {
-    event.preventDefault();
-    const body = { note: form.note.trim() };
-    run('kofi-dismiss', () => api.post(path(item, 'dismiss'), body), rows.close);
-  };
-  const payment = (item) => <>{item.eventType}{item.amount != null && <> · <span className="font-mono text-gray-200">{item.amount} {item.currency}</span></>}{item.fromName && <> from <span className="text-gray-200">{item.fromName}</span></>}</>;
-  const remember = (item) => canRemember(item) && <label className={`${checkCls} sm:col-span-2`}>
-    <input type="checkbox" className="accent-blue-500" {...rows.check('remember')} />Remember this email for this member, so later payments are matched automatically</label>;
-  return <Section title="Ko-fi review queue · live"
-    description="Held events block finalized net support until they are resolved. Link records a DKK payment for a member. Record in DKK settles a foreign-currency payment at the amount that actually arrived. Dismiss records the event as not lab income and posts nothing."
-    actions={<FilterSelect label="Events shown" value={filter} onChange={onFilter} options={REVIEW_FILTERS} />}>
-    <TableShell list={list} failed={failed} busy={busy} onMore={onMore} empty={filter === 'needs_review' ? 'No Ko-fi events need review.' : 'No Ko-fi events to show.'}
-      columns={['Payment', 'Payer', 'Message', 'Reason', 'Received', 'Actions']}>
-      {list?.items.map((item) => <Fragment key={item.id}>
-        <Row>
-          <Cell><span className="block font-mono text-gray-100 whitespace-nowrap">{item.amount != null ? `${item.amount} ${item.currency ?? ''}` : '—'}</span>
-            <span className="block text-xs text-gray-400 whitespace-nowrap">{item.eventType}</span>
-            {item.tierName && <span className={`${clip} text-xs text-gray-500`} title={item.tierName}>{item.tierName}</span>}
-            {item.isSubscriptionPayment && <span className="block text-xs text-gray-500 whitespace-nowrap">{item.isFirstSubscriptionPayment ? 'first payment' : 'recurring payment'}</span>}</Cell>
-          <Cell>{item.payloadRetained === false ? <span className="text-xs text-gray-500 whitespace-nowrap">payer details removed</span> : <>
-            <span className={`${clip} text-gray-200`} title={item.fromName || undefined}>{item.fromName || '—'}</span>
-            <span className={`${clip} text-xs text-gray-400`} title={item.email || undefined}>{item.email || 'no email'}</span>
-            {item.matchedUsername && (item.matchedVerified
-              ? <span className={`${clip} text-xs text-green-400`}>linked to {item.matchedUsername}</span>
-              : <span className={`${clip} text-xs text-yellow-400`}>claimed by {item.matchedUsername}, not verified</span>)}</>}</Cell>
-          <Cell className="text-gray-400">{item.message ? <span className={clamp} title={item.message}>{item.message}</span> : '—'}</Cell>
-          <Cell><span className="block min-w-[8.5rem] max-w-[13rem]">
-            <span className="font-mono text-xs text-orange-300">{reasonCode(item.reason || 'review')}</span>
-            {REASONS[item.reason] && <span className="block text-xs text-gray-500">{REASONS[item.reason]}</span>}</span></Cell>
-          <Cell className="text-gray-400 whitespace-nowrap">{day(item.receivedAt)}<span className="block text-xs text-gray-500">{clock(item.receivedAt)}</span></Cell>
-          <Cell>{item.status === 'needs_review' ? <Actions>
-            {item.settleable && <button type="button" disabled={!!busy} className={btnSm}
-              onClick={() => rows.start('settle', item.id, { member: item.matchedVerified ? String(item.matchedUserId) : '', remember: item.matchedUserId == null })}>Record in DKK</button>}
-            {item.linkable && !item.settleable && <button type="button" disabled={!!busy} className={btnSm} onClick={() => rows.start('link', item.id, { member: '', remember: item.matchedUserId == null })}>Link</button>}
-            <button type="button" disabled={!!busy} className={btnSm} onClick={() => run('kofi-retry', () => api.post(path(item, 'retry')), rows.close)}>Retry</button>
-            <button type="button" disabled={!!busy} className={btnSmDanger} onClick={() => rows.start('dismiss', item.id, { note: '' })}>Dismiss</button>
-          </Actions> : <span className="text-xs text-gray-500 whitespace-nowrap">{item.resolution || item.status}{item.resolvedAt ? ` · ${when(item.resolvedAt)}` : ''}</span>}</Cell>
-        </Row>
-        {rows.is('link', item.id) && <FormRow span={6} label="Link payment" onSubmit={(event) => link(event, item)}>
-          <FormContext>Record {payment(item)} as a receipt awaiting its fee.</FormContext>
-          <Field label="Member"><select required className={inputCls} {...rows.text('member')}>{memberOptions(users, { none: true })}</select></Field>
-          {remember(item)}
-          <FormButtons label="Link payment" working={busy === 'kofi-link'} disabled={!!busy || !form.member} onCancel={rows.close} />
-        </FormRow>}
-        {rows.is('settle', item.id) && <FormRow span={6} label="Record payment in DKK" onSubmit={(event) => settle(event, item)}>
-          <FormContext>Record {payment(item)} at its DKK value. Nothing is converted or estimated here: read both amounts from the payout.</FormContext>
-          <div className="sm:col-span-2 sm:max-w-sm"><Field label="Member">
-            <select required className={inputCls} {...rows.text('member')}>
-              {memberOptions(users, { none: true, known: item.matchedUserId != null ? { id: item.matchedUserId, username: item.matchedUsername } : null })}
-            </select></Field></div>
-          <AmountField label="DKK amount before fees" placeholder="e.g. 37,25" invalid={!!form.gross && !grossOk} {...rows.text('gross')}
-            hint={form.gross && !grossOk ? 'Enter an amount between 1,00 and 10.000,00 DKK.' : 'The converted amount of the payment in your payout account, before the processor fee.'} />
-          <AmountField label="Fee in DKK" placeholder="e.g. 1,95" invalid={!!form.fee && !feeOk} {...rows.text('fee')}
-            hint={form.fee && !feeOk ? 'Enter a fee from 0,00 up to the amount before fees.' : 'The processor fee taken from this payment. Enter 0,00 if none was charged.'} />
-          <NetLine grossOre={grossOk ? grossOre : null} feeOre={feeOk ? feeOre : null} />
-          {remember(item)}
-          <div className="sm:col-span-2"><Field label="Note (optional, stored privately)"><input maxLength={500} autoComplete="off" className={inputCls} {...rows.text('note')} /></Field></div>
-          <FormButtons label="Record payment" working={busy === 'kofi-settle'} disabled={!!busy || !form.member || !grossOk || !feeOk} onCancel={rows.close} />
-        </FormRow>}
-        {rows.is('dismiss', item.id) && <FormRow span={6} label="Dismiss event" onSubmit={(event) => dismiss(event, item)}>
-          <FormContext>Dismiss {payment(item)}. Nothing is posted and the event stops blocking net support.</FormContext>
-          <div className="sm:col-span-2"><Field label="Why is this not lab income? (required, stored privately)">
-            <input required minLength={3} maxLength={500} autoComplete="off" className={inputCls} {...rows.text('note')} /></Field></div>
-          <FormButtons danger label="Dismiss event" working={busy === 'kofi-dismiss'} disabled={!!busy || (form.note || '').trim().length < 3} onCancel={rows.close} />
-        </FormRow>}
-      </Fragment>)}
-    </TableShell>
-  </Section>;
+  return <FormDialog {...dialog} title={settle ? 'Record the payment in kroner' : 'Link the payment to a member'} submit={settle ? 'Record payment' : 'Link payment'} disabled={!form.member || (settle && (!grossOk || !feeOk))} onSubmit={save}>
+    <p className="break-words text-[13px] text-gray-400">{payment(item)}. {settle ? 'Nothing is converted here: read both amounts from the payout.' : 'It counts once you enter its fee.'}</p>
+    <Field label="Member"><MemberSelect none users={users} known={settle && item.matchedUserId != null ? { id: item.matchedUserId, username: item.matchedUsername } : null} {...text('member')} /></Field>
+    {settle && <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Kroner before the fee" hint="The converted amount in your payout." error={form.gross && !grossOk ? 'Enter an amount between 1,00 and 10.000,00.' : undefined}><Input mono inputMode="decimal" autoComplete="off" placeholder="37,25" {...text('gross')} /></Field>
+        <Field label="Fee in kroner" hint={FEE_HINT} error={form.fee && !feeOk ? 'The fee cannot be more than the amount before it.' : undefined}><Input mono inputMode="decimal" autoComplete="off" placeholder="1,95" {...text('fee')} /></Field>
+      </div>
+      <NetLine grossOre={grossOk ? grossOre : null} feeOre={feeOk ? feeOre : null} />
+      <Field label="Note" optional hint="Only administrators see it."><Input maxLength={500} autoComplete="off" {...text('note')} /></Field>
+    </>}
+    {canRemember && <Checkbox label="Remember this email for this member" hint="Later payments from it are matched by themselves." checked={form.remember} onChange={(event) => setForm((old) => ({ ...old, remember: event.target.checked }))} />}
+  </FormDialog>;
 }
 
-function Receipts({ list, failed, filter, onFilter, onMore, run, busy }) {
-  const rows = useRowForm();
-  const { form } = rows;
-  const feeOre = toOre(form.fee);
-  const creditOre = toOre(form.feeCredit);
-  const enterFee = (event, item) => {
-    event.preventDefault();
-    const note = (form.note || '').trim();
-    const body = { fee: decimal(form.fee), ...(note ? { note } : {}) };
-    run('kofi-fee', () => api.post(`${BASE}/receipts/${item.id}/fee`, body), rows.close);
-  };
-  // Reverse covers both: a posted receipt is reversed, an unresolved one is voided.
-  const reverse = (event, item) => {
-    event.preventDefault();
-    const credit = decimal(form.feeCredit);
-    const body = { reason: form.reason.trim(), ...(item.status === 'posted' && credit ? { feeCredit: credit } : {}) };
-    run('kofi-reverse', () => api.post(`${BASE}/receipts/${item.id}/reverse`, body), rows.close);
-  };
-  const member = (item) => item.username || (item.userId != null ? `#${item.userId}` : 'No member');
-  const label = (item) => <>receipt #{item.id} · <span className="font-mono text-gray-200">{money(item.grossOre)}</span> · {item.kind} · {member(item)}</>;
-  const reasonField = <div className="sm:col-span-2"><Field label="Reason (required, stored privately)">
-    <input required minLength={3} maxLength={500} autoComplete="off" className={inputCls} {...rows.text('reason')} /></Field></div>;
-  const reasonMissing = (form.reason || '').trim().length < 3;
-  return <Section title="Ko-fi receipts · live"
-    description="A receipt counts toward the budget only once its actual fee is entered; a missing fee is never treated as zero. Postings are never edited: reverse a posted receipt, or void one that is still awaiting its fee."
-    actions={<FilterSelect label="Receipts shown" value={filter} onChange={onFilter} options={RECEIPT_FILTERS} />}>
-    <TableShell list={list} failed={failed} busy={busy} onMore={onMore} empty={filter === 'net_unresolved' ? 'No Ko-fi receipts are awaiting a fee.' : 'No Ko-fi receipts to show.'}
-      columns={['Gross', 'Member', 'Effective', 'Status', 'Fee', 'Net', 'Note', 'Actions']}>
-      {list?.items.map((item) => {
-        const feeOk = feeOre != null && feeOre <= item.grossOre;
-        const creditOk = !form.feeCredit || (creditOre != null && creditOre <= (item.feeOre ?? 0));
-        const [tone, name] = RECEIPT_STATUS[item.status] || ['neutral', item.status];
-        return <Fragment key={item.id}>
-          <Row>
-            <Cell className="whitespace-nowrap"><span className="block text-gray-100">{money(item.grossOre)}</span>
-              {item.originalAmount && <span className="block font-mono text-xs text-gray-400">{item.originalAmount} {item.originalCurrency}</span>}
-              <span className="block text-xs text-gray-500">{item.kind}</span></Cell>
-            <Cell className="text-gray-300"><span className={clip}>{member(item)}</span></Cell>
-            <Cell className="text-gray-400 whitespace-nowrap">{when(item.effectiveAt)}</Cell>
-            <Cell><Badge tone={tone}><span className="font-mono whitespace-nowrap">{name}</span></Badge></Cell>
-            <Cell className="text-gray-300 whitespace-nowrap">{item.feeOre == null ? '—' : money(item.feeOre)}</Cell>
-            <Cell className="text-gray-300 whitespace-nowrap">{item.netOre == null ? '—' : money(item.netOre)}</Cell>
-            <Cell className="text-gray-400">{item.note ? <span className={clamp} title={item.note}>{item.note}</span> : '—'}</Cell>
-            <Cell><Actions>
-              {item.status === 'net_unresolved' && <>
-                <button type="button" disabled={!!busy} className={btnSm} onClick={() => rows.start('fee', item.id)}>Enter fee</button>
-                <button type="button" disabled={!!busy} className={btnSmDanger} onClick={() => rows.start('void', item.id)}>Void</button></>}
-              {item.status === 'posted' && <button type="button" disabled={!!busy} className={btnSmDanger} onClick={() => rows.start('reverse', item.id)}>Reverse</button>}
-            </Actions></Cell>
-          </Row>
-          {rows.is('fee', item.id) && <FormRow span={8} label="Enter fee" onSubmit={(event) => enterFee(event, item)}>
-            <FormContext>Confirm the fee for {label(item)}. Read it from the payout: a posted fee cannot be edited afterwards.</FormContext>
-            <ReadOnlyAmount label="DKK amount before fees">{money(item.grossOre)}{item.originalAmount && <span className="text-gray-500"> · {item.originalAmount} {item.originalCurrency}</span>}</ReadOnlyAmount>
-            <AmountField label="Fee in DKK" placeholder="e.g. 1,95" invalid={!!form.fee && !feeOk} {...rows.text('fee')}
-              hint={form.fee && !feeOk ? 'Enter a fee from 0,00 up to the amount before fees.' : 'The processor fee taken from this payment. Enter 0,00 if none was charged.'} />
-            <NetLine grossOre={item.grossOre} feeOre={feeOk ? feeOre : null} />
-            <div className="sm:col-span-2"><Field label="Note (optional, stored privately)"><input maxLength={500} autoComplete="off" className={inputCls} {...rows.text('note')} /></Field></div>
-            <FormButtons label="Post fee" working={busy === 'kofi-fee'} disabled={!!busy || !feeOk} onCancel={rows.close} />
-          </FormRow>}
-          {rows.is('void', item.id) && <FormRow span={8} label="Void receipt" onSubmit={(event) => reverse(event, item)}>
-            <FormContext>Void {label(item)}. Nothing is posted, and this Ko-fi transaction cannot be recorded again.</FormContext>
-            {reasonField}
-            <FormButtons danger label="Void receipt" working={busy === 'kofi-reverse'} disabled={!!busy || reasonMissing} onCancel={rows.close} />
-          </FormRow>}
-          {rows.is('reverse', item.id) && <FormRow span={8} label="Reverse receipt" onSubmit={(event) => reverse(event, item)}>
-            <FormContext>Reverse {label(item)}. A negative posting for the full amount is appended; this cannot be undone.</FormContext>
-            {reasonField}
-            <AmountField label="Fee credit in DKK (optional)" placeholder="0,00" invalid={!creditOk} {...rows.text('feeCredit')}
-              hint={creditOk ? `The part of the ${money(item.feeOre)} fee the processor returned. Leave blank for none.` : `Enter an amount from 0,00 up to the recorded fee of ${money(item.feeOre)}.`} />
-            <FormButtons danger label="Reverse receipt" working={busy === 'kofi-reverse'} disabled={!!busy || reasonMissing || !creditOk} onCancel={rows.close} />
-          </FormRow>}
-        </Fragment>;
-      })}
-    </TableShell>
-  </Section>;
+function ReasonDialog({ about, label, onSave, children, ...dialog }) {
+  const [reason, setReason] = useState('');
+  return <FormDialog {...dialog} kind="destroy" disabled={dialog.disabled || reason.trim().length < 3} onSubmit={() => onSave(reason.trim())}>
+    <p className="break-words text-[13px] text-gray-400">{about}</p>
+    <Field label={label} hint="Only administrators see it."><Input required minLength={3} maxLength={500} autoComplete="off" value={reason} onChange={(event) => setReason(event.target.value)} /></Field>
+    {children}
+  </FormDialog>;
 }
 
-function LinkedEmails({ members, failed, users, run, busy }) {
+function FeeDialog({ item, about, onSave, ...dialog }) {
+  const [fee, setFee] = useState('');
+  const [note, setNote] = useState('');
+  const feeOre = toOre(fee);
+  const ok = feeOre != null && feeOre <= item.grossOre;
+  return <FormDialog {...dialog} title="Enter the fee" submit="Count the payment" disabled={!ok} onSubmit={() => onSave({ fee: toAmount(fee), ...(note.trim() ? { note: note.trim() } : {}) })}>
+    <p className="break-words text-[13px] text-gray-400">{about}{item.originalAmount && `, paid as ${item.originalAmount} ${item.originalCurrency}`}. A fee cannot be changed afterwards.</p>
+    <Field label="Fee in kroner" hint={FEE_HINT} error={fee && !ok ? 'The fee cannot be more than the amount before it.' : undefined}><Input mono inputMode="decimal" autoComplete="off" placeholder="1,95" value={fee} onChange={(event) => setFee(event.target.value)} /></Field>
+    <NetLine grossOre={item.grossOre} feeOre={ok ? feeOre : null} />
+    <Field label="Note" optional hint="Only administrators see it."><Input maxLength={500} autoComplete="off" value={note} onChange={(event) => setNote(event.target.value)} /></Field>
+  </FormDialog>;
+}
+
+// Reverse covers both: a counted receipt is reversed, one without a fee is voided.
+function ReverseDialog({ item, about, onSave, ...dialog }) {
+  const [credit, setCredit] = useState('');
+  const counted = item.status === 'posted';
+  const creditOre = toOre(credit);
+  const ok = !credit || (creditOre != null && creditOre <= (item.feeOre ?? 0));
+  return <ReasonDialog {...dialog} title={counted ? 'Reverse the payment' : 'Void the payment'} submit={counted ? 'Reverse payment' : 'Void payment'} label="Why" disabled={!ok}
+    about={<>{about}. {counted ? 'An entry that takes back the full amount is added. This cannot be undone.' : 'Nothing is counted, and this payment cannot be recorded again.'}</>}
+    onSave={(reason) => onSave({ reason, ...(counted && credit ? { feeCredit: toAmount(credit) } : {}) })}>
+    {counted && <Field label="Fee you got back, in kroner" optional hint={`At most ${money(item.feeOre)}`} error={ok ? undefined : `Enter at most ${money(item.feeOre)}`}><Input mono inputMode="decimal" autoComplete="off" placeholder="0" value={credit} onChange={(event) => setCredit(event.target.value)} /></Field>}
+  </ReasonDialog>;
+}
+
+function Setup({ status, act, busy }) {
   const confirm = useConfirm();
-  const [member, setMember] = useState('');
-  const [email, setEmail] = useState('');
-  const add = (event) => {
+  const [pageUrl, setPageUrl] = useState(status.pageUrl || '');
+  const [token, setToken] = useState('');
+  const save = (event) => {
     event.preventDefault();
-    const body = { userId: Number(member), email: email.trim() };
-    run('kofi-member-add', () => api.post(`${BASE}/members`, body), () => { setMember(''); setEmail(''); });
+    const secret = token.trim();
+    act('kofi-save', () => api.post(`${BASE}/config`, { pageUrl: pageUrl.trim(), ...(secret ? { verificationToken: secret } : {}) }), { done: 'Ko-fi settings saved.', then: ({ data }) => { setToken(''); setPageUrl(data?.pageUrl || pageUrl.trim()); } });
   };
-  const remove = async (item) => {
-    if (!await confirm({ message: `Unlink ${item.emailHint} from ${item.username}? Later Ko-fi payments from that address are held for review.`, confirmLabel: 'Unlink', danger: true })) return;
-    run('kofi-member-remove', () => api.delete(`${BASE}/members/${item.id}`));
+  const toggle = async () => {
+    const enabled = !status.enabled;
+    if (!enabled && !await confirm({ title: 'Turn off Ko-fi?', message: 'Members do not see it any more. What Ko-fi reports while it is off is not stored here and does not come back later.', confirmLabel: 'Turn off Ko-fi', danger: true })) return;
+    act('kofi-toggle', () => api.post(`${BASE}/enabled`, { enabled }), { done: enabled ? 'Ko-fi is on.' : 'Ko-fi is off.' });
   };
-  return <Section title="Ko-fi linked emails"
-    description="A DKK payment from a linked email is recorded for that member without review. Only a keyed hash and the masked hint shown here are stored, never the address itself.">
-    {!members ? (failed ? <EmptyState>Unavailable until Ko-fi details load.</EmptyState> : <RowsSkeleton />)
-      : members.length === 0 ? <EmptyState>No emails linked yet.</EmptyState> :
-        <DataTable columns={['Email', 'Member', 'Source', 'Verified', 'Actions']}>{members.map((item) => <Row key={item.id}>
-          <Cell className="font-mono text-gray-200 whitespace-nowrap">{item.emailHint}</Cell>
-          <Cell className="text-gray-300"><span className={clip}>{item.username}</span></Cell>
-          <Cell className="text-gray-400 whitespace-nowrap">{SOURCES[item.source] || item.source}</Cell>
-          <Cell className="text-gray-400 whitespace-nowrap">{when(item.verifiedAt)}</Cell>
-          <Cell><button type="button" disabled={!!busy} className={btnSmDanger} onClick={() => remove(item)}>Remove</button></Cell>
-        </Row>)}</DataTable>}
-    <SubHead>Link an email in advance</SubHead>
-    <form onSubmit={add} aria-label="Link an email" className="grid gap-4 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] sm:items-end">
-      <Field label="Member"><select required value={member} onChange={(event) => setMember(event.target.value)} className={inputCls}>{memberOptions(users)}</select></Field>
-      <Field label="Email the member uses on Ko-fi"><input type="email" required maxLength={254} autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} className={inputCls} /></Field>
-      <div><button disabled={!!busy || !member || !email.trim()} className={btnSecondary}>{busy === 'kofi-member-add' ? 'Linking…' : 'Link email'}</button></div>
-    </form>
+  const counts = status.counts || {};
+  return <Section title="Settings" actions={<>
+    <Status tone={status.enabled ? 'ok' : 'off'}>{status.enabled ? 'On' : status.configured ? 'Off' : 'Not set up'}</Status>
+    <Button busy={busy === 'kofi-toggle'} disabled={!!busy || (!status.enabled && !status.configured)} onClick={toggle}>{status.enabled ? 'Turn off Ko-fi' : 'Turn on Ko-fi'}</Button>
+  </>}>
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <Panel title="Connection" about="At ko-fi.com/manage/webhooks, paste the address below and copy the verification token shown there.">
+        <div className="space-y-4">
+          {status.webhookUrl ? <div><p className="mb-1.5 text-xs text-gray-400">Webhook address</p><CopyLine text={status.webhookUrl} /></div> : <Callout tone="warning">{status.webhookUrlError ? codeText(status.webhookUrlError) : 'The webhook address is not available.'}</Callout>}
+          <form onSubmit={save} aria-label="Ko-fi settings" className="space-y-4">
+            <Field label="Your Ko-fi page"><Input required autoComplete="off" placeholder="https://ko-fi.com/yourpage" value={pageUrl} onChange={(event) => setPageUrl(event.target.value)} /></Field>
+            <Field label="Verification token" hint={status.tokenStored ? 'Leave it empty to keep the saved one. It is never shown again.' : 'Stored encrypted and never shown again.'}><Input type="password" mono autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} /></Field>
+            <Button type="submit" busy={busy === 'kofi-save'} disabled={!!busy}>Save Ko-fi settings</Button>
+          </form>
+        </div>
+      </Panel>
+      <Panel title="What came in"><dl>
+        <Fact label="Last event">{status.lastEventAt ? <><When at={status.lastEventAt} />, {EVENTS[status.lastEventType] || status.lastEventType}</> : 'None yet'}</Fact>
+        <Fact label="Last test"><When at={status.lastTestEventAt} /></Fact>
+        <Fact label="Last problem">{status.lastErrorAt ? <><When at={status.lastErrorAt} />: {codeText(status.lastErrorCode)}</> : 'None'}</Fact>
+        <Fact label="Token saved"><When at={status.tokenUpdatedAt} /></Fact>
+        <Fact label="Not handled yet">{counts.pending ?? '—'}</Fact>
+        <Fact label="To review">{counts.needsReview ?? '—'}</Fact>
+        <Fact label="Waiting for the fee">{counts.awaitingFee ?? '—'}</Fact>
+        <Fact label="Waiting for the amount in kroner">{counts.awaitingDkkAmount ?? '—'}</Fact>
+      </dl></Panel>
+    </div>
   </Section>;
 }
 
-// Ko-fi is live only, so nothing here follows the page's sandbox/live selector.
-// Every action goes through the page's `act`, which opens the identity check on
-// REAUTHENTICATION_REQUIRED and replays the request afterwards.
-// `configKey` changes when the page switches Ko-fi on or off from its own
-// controls; `onStatus` hands the page the setup status this panel loads.
-export default function KofiPanel({ act, busy, configKey = 0, onStatus }) {
-  const [status, setStatus] = useState(null);
+const clamp = 'line-clamp-3 md:max-w-56';
+
+// Ko-fi is live only, so nothing here follows the choice between the live and the
+// test account of PayPal. Every action goes through the page's `act`, which asks
+// for the password where the server wants it and runs the request again afterwards.
+export default function KofiPanel({ status, users, act: change, busy, refreshKey }) {
+  const confirm = useConfirm();
   const [review, setReview] = useState(null);
   const [receipts, setReceipts] = useState(null);
   const [members, setMembers] = useState(null);
-  const [users, setUsers] = useState([]);
   const [failed, setFailed] = useState({});
   const [reviewFilter, setReviewFilter] = useState('needs_review');
   const [receiptFilter, setReceiptFilter] = useState('net_unresolved');
+  const [open, setOpen] = useState(null); // { kind, item }
+  const [error, setError] = useState('');
+  const [link, setLink] = useState(null); // the form for an email, while its dialog is open
   // Each part settles on its own, and only the newest request for a part may apply its answer.
   const tickets = useRef({});
   const fetchPart = useCallback(async (key, request, apply) => {
@@ -455,42 +203,96 @@ export default function KofiPanel({ act, busy, configKey = 0, onStatus }) {
       apply(data); setFailed((old) => ({ ...old, [key]: false }));
     } catch { if (tickets.current[key] === ticket) setFailed((old) => ({ ...old, [key]: true })); }
   }, []);
-  const loadConfig = useCallback(() => fetchPart('config', () => api.get(`${BASE}/config`), setStatus), [fetchPart]);
   const loadReview = useCallback(() => fetchPart('review', () => api.get(`${BASE}/review`, { params: { status: reviewFilter } }), (data) => setReview(page(data))), [fetchPart, reviewFilter]);
   const loadReceipts = useCallback(() => fetchPart('receipts', () => api.get(`${BASE}/receipts`, { params: { status: receiptFilter } }), (data) => setReceipts(page(data))), [fetchPart, receiptFilter]);
   const loadMembers = useCallback(() => fetchPart('members', () => api.get(`${BASE}/members`), (data) => setMembers(page(data).items)), [fetchPart]);
-  const loadUsers = useCallback(() => fetchPart('users', () => api.get('/admin/users'),
-    (data) => setUsers(Array.isArray(data) ? [...data].sort((a, b) => String(a.username).localeCompare(String(b.username))) : [])), [fetchPart]);
-  useEffect(() => { loadConfig(); }, [loadConfig, configKey]);
-  useEffect(() => { if (status) onStatus?.(status); }, [status, onStatus]);
-  useEffect(() => { loadMembers(); loadUsers(); }, [loadMembers, loadUsers]);
-  useEffect(() => { setReview(null); loadReview(); }, [loadReview]);
-  useEffect(() => { setReceipts(null); loadReceipts(); }, [loadReceipts]);
-  const reload = () => Promise.all([loadConfig(), loadReview(), loadReceipts(), loadMembers()]);
-  const more = (key, path, filter, list, setList) => fetchPart(key, () => api.get(`${BASE}/${path}`, { params: { status: filter, offset: list.nextOffset } }),
+  // `refreshKey` changes after every action, so the lists are read again then.
+  useEffect(() => { loadMembers(); }, [loadMembers, refreshKey]);
+  useEffect(() => { loadReview(); }, [loadReview, refreshKey]);
+  useEffect(() => { loadReceipts(); }, [loadReceipts, refreshKey]);
+  const more = (key, filter, list, setList) => fetchPart(key, () => api.get(`${BASE}/${key}`, { params: { status: filter, offset: list.nextOffset } }),
     (data) => setList({ items: [...list.items, ...page(data).items.filter((item) => !list.items.some((old) => old.id === item.id))], nextOffset: page(data).nextOffset }));
-  // The follow-up and the reload live inside the request, so they also run when
-  // the page replays it after the identity check.
-  const run = (key, request, done) => act(key, async () => {
-    const response = await request();
-    done?.(response);
-    await reload();
-  });
-  const anyFailed = Object.values(failed).some(Boolean);
-  return <section id="kofi" aria-label="Ko-fi" className="space-y-6 scroll-mt-4 border-t border-gray-800 pt-6">
-    <div>
-      <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-orange-500">Ko-fi · live only</p>
-      <p className="text-sm text-gray-500 mt-1">Independent of the PayPal environment selected above. Ko-fi has no sandbox.</p>
-    </div>
-    {anyFailed && <div className="space-y-3">
-      <ErrorCallout error="Could not load some Ko-fi details." />
-      <button type="button" onClick={() => { reload(); loadUsers(); }} className={btnSm}>Try again</button>
-    </div>}
-    <SetupCard status={status} failed={failed.config} run={run} busy={busy} />
-    <ReviewQueue list={review} failed={failed.review} filter={reviewFilter} onFilter={setReviewFilter} users={users} run={run} busy={busy}
-      onMore={() => more('review', 'review', reviewFilter, review, setReview)} />
-    <Receipts list={receipts} failed={failed.receipts} filter={receiptFilter} onFilter={setReceiptFilter} run={run} busy={busy}
-      onMore={() => more('receipts', 'receipts', receiptFilter, receipts, setReceipts)} />
-    <LinkedEmails members={members} failed={failed.members} users={users} run={run} busy={busy} />
-  </section>;
+
+  const start = (kind, item) => { setError(''); setOpen({ kind, item }); };
+  const close = () => setOpen(null);
+  // From a dialog: it closes when the request has worked, and shows what went wrong otherwise.
+  const send = (path, done) => (body) => { setError(''); change('kofi', () => api.post(`${BASE}/${path}`, body), { done, then: close, failed: setError }); };
+  const event = (action) => `review/${encodeURIComponent(open.item.id)}/${action}`;
+  const unlink = async (item) => {
+    if (!await confirm({ title: `Unlink ${item.emailHint}?`, message: `Later Ko-fi payments from it are not matched to ${item.username} any more and wait for you.`, confirmLabel: 'Unlink', danger: true })) return;
+    change('kofi-unlink', () => api.delete(`${BASE}/members/${item.id}`), { done: 'Email unlinked.' });
+  };
+  const addLink = () => { setError(''); change('kofi', () => api.post(`${BASE}/members`, { userId: Number(link.member), email: link.email.trim() }), { done: 'Email linked.', then: () => setLink(null), failed: setError }); };
+  const member = (item) => item.username || (item.userId != null ? `#${item.userId}` : 'No member');
+  const receiptText = (item) => <><span className="font-mono text-gray-100">{money(item.grossOre)}</span> from {member(item)}, {day(item.effectiveAt)}</>;
+  const list = (key, data, setData, filter, table) => (!data ? (failed[key] ? <Empty title="Not available right now" /> : <Loading label="Loading…" />) : <>
+    {table}
+    {data.nextOffset != null && <Button size="small" onClick={() => more(key, filter, data, setData)}>Load more</Button>}
+  </>);
+  const dialog = { busy: busy === 'kofi', error, onClose: close };
+  // First things first: the settings stand on top until Ko-fi is set up, and below the payments afterwards.
+  const ready = status?.configured === true;
+  const setup = status && <Setup status={status} act={change} busy={busy} />;
+
+  return <>
+    {(Object.values(failed).some(Boolean) || status === null) && <ErrorCallout error="Some of the Ko-fi details could not be loaded. Reload the page to try again." />}
+    {status === undefined ? <Loading label="Loading the Ko-fi settings…" rows={4} /> : !ready && setup}
+    <Section title="Payments to look at" about="The portal could not match these by itself, and the net stays open until they are handled."
+      actions={<Segmented label="Events shown" value={reviewFilter} onChange={(value) => { setReview(null); setReviewFilter(value); }} options={options(REVIEW_FILTERS)} />}>
+      {list('review', review, setReview, reviewFilter, <Table label="Ko-fi payments to look at" rows={review?.items || []} empty={<Empty title={reviewFilter === 'needs_review' ? 'Nothing to look at' : 'Nothing here'} />} columns={[
+        { key: 'payment', title: 'Payment', render: (item) => <><span className="whitespace-nowrap font-mono">{item.amount != null ? `${item.amount} ${item.currency ?? ''}` : '—'}</span>
+          <span className="block text-xs font-normal text-gray-400">{[EVENTS[item.eventType] || item.eventType, item.tierName, item.isSubscriptionPayment && (item.isFirstSubscriptionPayment ? 'first payment' : 'recurring')].filter(Boolean).join(', ')}</span></> },
+        { key: 'payer', title: 'From', render: (item) => (item.payloadRetained === false ? 'Details removed' : <>
+          <span className="block text-gray-100">{item.fromName || '—'}</span>
+          <span className="block text-xs">{item.email || 'No email'}</span>
+          {item.matchedUsername && (item.matchedVerified ? <span className="block text-xs text-green-400">Linked to {item.matchedUsername}</span> : <span className="block text-xs text-yellow-400">Claimed by {item.matchedUsername}, not checked</span>)}</>) },
+        { key: 'message', title: 'Message', render: (item) => item.message && <span className={clamp} title={item.message}>{item.message}</span> },
+        { key: 'reason', title: 'Why it waits', render: (item) => REASONS[item.reason] || codeText(item.reason || 'REVIEW') },
+        { key: 'received', title: 'Received', className: 'whitespace-nowrap', render: (item) => <When at={item.receivedAt} /> },
+        ...(reviewFilter === 'needs_review' ? [] : [{ key: 'result', title: 'Result', render: (item) => (item.status === 'needs_review' ? 'Waits for you' : <>{capital(String(item.resolution || item.status).replaceAll('_', ' '))}{item.resolvedAt && <>, <When at={item.resolvedAt} /></>}</>) }]),
+      ]} actions={(item) => item.status === 'needs_review' && <>
+        {item.settleable && <Button size="small" disabled={!!busy} onClick={() => start('settle', item)}>Record in kroner</Button>}
+        {item.linkable && !item.settleable && <Button size="small" disabled={!!busy} onClick={() => start('link', item)}>Link</Button>}
+        <Button size="small" busy={busy === `kofi-retry-${item.id}`} disabled={!!busy} onClick={() => change(`kofi-retry-${item.id}`, () => api.post(`${BASE}/review/${encodeURIComponent(item.id)}/retry`), { done: 'It is tried again.' })}>Try again</Button>
+        <Button size="small" kind="danger" disabled={!!busy} onClick={() => start('dismiss', item)}>Dismiss</Button>
+      </>} />)}
+    </Section>
+
+    <Section title="Payments" about="One counts once its actual fee is entered. A fee that is missing is never taken as zero."
+      actions={<Select aria-label="Payments shown" className="w-auto" value={receiptFilter} onChange={(e) => { setReceipts(null); setReceiptFilter(e.target.value); }}>{RECEIPT_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select>}>
+      {list('receipts', receipts, setReceipts, receiptFilter, <Table label="Ko-fi payments" rows={receipts?.items || []} empty={<Empty title={receiptFilter === 'net_unresolved' ? 'No payment waits for its fee' : 'No payments here'} />} columns={[
+        { key: 'member', title: 'Member', render: (item) => <>{member(item)}<span className="block text-xs font-normal text-gray-400">{item.kind === 'subscription' ? 'Subscription' : 'Donation'}</span></> },
+        { key: 'date', title: 'Date', className: 'whitespace-nowrap', render: (item) => day(item.effectiveAt) },
+        { key: 'gross', title: 'Before the fee', mono: true, align: 'right', render: (item) => <>{money(item.grossOre)}{item.originalAmount && <span className="block text-xs">{item.originalAmount} {item.originalCurrency}</span>}</> },
+        { key: 'fee', title: 'Fee', mono: true, align: 'right', render: (item) => (item.feeOre == null ? '' : money(item.feeOre)) },
+        { key: 'net', title: 'Counts as', mono: true, align: 'right', render: (item) => (item.netOre == null ? '' : money(item.netOre)) },
+        { key: 'note', title: 'Note', render: (item) => item.note && <span className={clamp} title={item.note}>{item.note}</span> },
+        { key: 'status', title: 'Status', className: 'whitespace-nowrap', render: (item) => { const [tone, word] = RECEIPT_STATUS[item.status] || ['off', item.status]; return <Status tone={tone}>{word}</Status>; } },
+      ]} actions={(item) => <>
+        {item.status === 'net_unresolved' && <><Button size="small" disabled={!!busy} onClick={() => start('fee', item)}>Enter fee</Button><Button size="small" kind="danger" disabled={!!busy} onClick={() => start('reverse', item)}>Void</Button></>}
+        {item.status === 'posted' && <Button size="small" kind="danger" disabled={!!busy} onClick={() => start('reverse', item)}>Reverse</Button>}
+      </>} />)}
+    </Section>
+
+    <Section title="Emails of members" about="A payment in kroner from one of these is recorded for the member by itself. Only the masked version is kept, never the address."
+      actions={<Button disabled={!!busy} onClick={() => { setError(''); setLink({ member: '', email: '' }); }}>Link an email</Button>}>
+      {list('members', members && { items: members, nextOffset: null }, () => {}, '', <Table label="Emails of members" rows={members || []} empty={<Empty title="No emails linked yet" />} columns={[
+        { key: 'email', title: 'Email', render: (item) => <span className="font-mono">{item.emailHint}</span> },
+        { key: 'username', title: 'Member' },
+        { key: 'source', title: 'Where it comes from', render: (item) => SOURCES[item.source] || item.source },
+        { key: 'verified', title: 'Checked', render: (item) => <When at={item.verifiedAt} never="Not yet" /> },
+      ]} actions={(item) => <Button size="small" kind="danger" busy={busy === 'kofi-unlink'} disabled={!!busy} onClick={() => unlink(item)}>Unlink</Button>} />)}
+    </Section>
+
+    {ready && setup}
+
+    {(open?.kind === 'link' || open?.kind === 'settle') && <MatchDialog {...dialog} item={open.item} settle={open.kind === 'settle'} users={users} onSave={send(event(open.kind), open.kind === 'settle' ? 'Recorded. It counts now.' : 'Linked. Enter its fee next.')} />}
+    {open?.kind === 'dismiss' && <ReasonDialog {...dialog} title="Dismiss the payment" submit="Dismiss payment" label="Why is it no income of the lab?" about={<>{payment(open.item)}. Nothing is counted for it, and it waits no longer.</>} onSave={(note) => send(event('dismiss'), 'Dismissed.')({ note })} />}
+    {open?.kind === 'fee' && <FeeDialog {...dialog} item={open.item} about={receiptText(open.item)} onSave={send(`receipts/${open.item.id}/fee`, 'The payment counts now.')} />}
+    {open?.kind === 'reverse' && <ReverseDialog {...dialog} item={open.item} about={receiptText(open.item)} onSave={send(`receipts/${open.item.id}/reverse`, open.item.status === 'posted' ? 'Payment reversed.' : 'Payment is void.')} />}
+    {link && <FormDialog {...dialog} title="Link an email" submit="Link email" disabled={!link.member || !link.email.trim()} onClose={() => setLink(null)} onSubmit={addLink}>
+      <Field label="Member"><MemberSelect users={users} value={link.member} onChange={(e) => setLink((old) => ({ ...old, member: e.target.value }))} /></Field>
+      <Field label="Email the member uses on Ko-fi"><Input type="email" required maxLength={254} autoComplete="off" value={link.email} onChange={(e) => setLink((old) => ({ ...old, email: e.target.value }))} /></Field>
+    </FormDialog>}
+  </>;
 }

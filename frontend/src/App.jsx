@@ -188,7 +188,7 @@ const router = createBrowserRouter(createRoutesFromElements(
 
     <Route path="/welcome" element={<PrivateRoute><WelcomePage /></PrivateRoute>} />
     <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-    <Route path="/energy" element={<PrivateRoute><EnergyBudgetPage /></PrivateRoute>} />
+    <Route path="/energy/:tab?" element={<PrivateRoute><EnergyBudgetPage /></PrivateRoute>} />
     <Route path="/requests" element={<PrivateRoute><RequestsPage /></PrivateRoute>} />
     <Route path="/support" element={<PrivateRoute><SupportPage /></PrivateRoute>} />
 
@@ -209,12 +209,12 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="vlans" element={<AdminPermissionRoute path="/admin/vlans"><VLANsPage /></AdminPermissionRoute>} />
       <Route path="assignments" element={<AdminPermissionRoute path="/admin/assignments"><AssignmentsPage /></AdminPermissionRoute>} />
       <Route path="hosts" element={<AdminPermissionRoute path="/admin/hosts"><PVEHostsPage /></AdminPermissionRoute>} />
-      <Route path="energy-data" element={<AdminPermissionRoute path="/admin/energy-data"><EnergyDataPage /></AdminPermissionRoute>} />
-      <Route path="paypal" element={<AdminPermissionRoute path="/admin/paypal"><PayPalPage /></AdminPermissionRoute>} />
+      <Route path="energy-data/:tab?" element={<AdminPermissionRoute path="/admin/energy-data"><EnergyDataPage /></AdminPermissionRoute>} />
+      <Route path="paypal/:tab?" element={<AdminPermissionRoute path="/admin/paypal"><PayPalPage /></AdminPermissionRoute>} />
       <Route path="operations" element={<AdminPermissionRoute path="/admin/operations"><OperationsPage /></AdminPermissionRoute>} />
       <Route path="firewalls" element={<AdminPermissionRoute path="/admin/firewalls"><FirewallsPage /></AdminPermissionRoute>} />
-      <Route path="workflows" element={<AdminPermissionRoute path="/admin/workflows"><WorkflowsPage /></AdminPermissionRoute>} />
-      <Route path="policies" element={<AdminPermissionRoute path="/admin/policies"><PoliciesPage /></AdminPermissionRoute>} />
+      <Route path="workflows/:trigger?" element={<AdminPermissionRoute path="/admin/workflows"><WorkflowsPage /></AdminPermissionRoute>} />
+      <Route path="policies/:tab?" element={<AdminPermissionRoute path="/admin/policies"><PoliciesPage /></AdminPermissionRoute>} />
       <Route path="port-forwarding" element={<AdminPermissionRoute path="/admin/port-forwarding"><PortForwardingPage /></AdminPermissionRoute>} />
       <Route path="websites" element={<AdminPermissionRoute path="/admin/websites"><AdminWebsitesPage /></AdminPermissionRoute>} />
       <Route path="templates" element={<AdminPermissionRoute path="/admin/templates"><TemplatesPage /></AdminPermissionRoute>} />

@@ -474,7 +474,7 @@ async function forgetSourceConfig({ id, vmid, sourceNode }) {
   const host = hostId != null ? await getHost(hostId) : null;
   if (!hostHasSsh(host)) {
     await setStep(id, 'cleanup', 'skipped', 'no SSH configured for the source host');
-    return { ok: false, reason: 'Configure SSH on the source host (Admin → PVE Hosts) to remove it automatically next time.' };
+    return { ok: false, reason: 'Configure SSH on the source host (Admin → Proxmox hosts) to remove it automatically next time.' };
   }
   await setStep(id, 'cleanup', 'active');
   try {
@@ -874,7 +874,7 @@ router.post('/:id/cleanup-source', async (req, res) => {
   const { hostId } = decodeNodeRef(row.source_node);
   const host = hostId != null ? await getHost(hostId) : null;
   if (!hostHasSsh(host)) {
-    return res.status(400).json({ error: 'Configure SSH for the source host first (Admin → PVE Hosts)' });
+    return res.status(400).json({ error: 'Configure SSH for the source host first (Admin → Proxmox hosts)' });
   }
   try {
     const removed = await forgetSourceConfig({ id: row.id, vmid: row.vmid, sourceNode: row.source_node });

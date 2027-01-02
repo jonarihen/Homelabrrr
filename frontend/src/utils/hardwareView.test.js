@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPowerChart, connectionNotices, connectionStatusText, formatAge, telemetryState, testFailureText, tlsTrustText, writePrivilegeText } from './hardwareView.js';
+import { connectionNotices, connectionStatusText, formatAge, powerPoints, sensorTroubles, telemetryState, testFailureText, tlsTrustText, writePrivilegeText } from './hardwareView.js';
 
 test('every backend connection state has operator text', () => {
   for (const status of ['not_tested', 'online', 'unreachable', 'authentication_failed', 'insufficient_privilege', 'tls_failed', 'unsupported', 'unsupported_identity', 'identity_changed', 'invalid_target']) {
@@ -27,8 +27,8 @@ test('TLS-off and certificate problems are explained, never silently accepted', 
 });
 
 test('write privilege is reported as unverified, never as granted', () => {
-  assert.match(writePrivilegeText({ writePrivilege: 'unverified' }), /^unverified/);
-  assert.equal(writePrivilegeText(null), 'not tested');
+  assert.match(writePrivilegeText({ writePrivilege: 'unverified' }), /^Unverified/);
+  assert.equal(writePrivilegeText(null), 'Not tested');
 });
 
 test('telemetry panel states distinguish unsupported, disabled, waiting, offline, stale and online', () => {
@@ -50,38 +50,21 @@ test('telemetry panel states distinguish unsupported, disabled, waiting, offline
 const range = { start: '2026-10-08T00:00:00.000Z', end: '2026-10-08T01:00:00.000Z', binSeconds: 60 };
 const point = (minute, mean, min = mean, max = mean) => ({ at: new Date(Date.parse(range.start) + minute * 60_000).toISOString(), mean_watts: String(mean), min_watts: String(min), max_watts: String(max) });
 
-test('chart places bins by time and breaks the line at missing bins', () => {
-  const chart = buildPowerChart({ range, points: [point(0, 100), point(1, 100), point(2, 100), point(30, 200), point(31, 200)] }, { width: 600, height: 100, pad: 0 });
-  assert.equal(chart.segments.length, 2, 'a 28-minute outage is a gap, not a bridge');
-  assert.equal(chart.yMax, 200);
-  // Bin at minute 30 is centred at 30.5 min of a 60-min range = x 305.
-  assert.ok(chart.segments[1].startsWith('M305.0,0.0'), chart.segments[1]);
-  assert.ok(chart.segments[0].startsWith('M5.0,50.0'), chart.segments[0]);
-  assert.equal(chart.bands.length, 2);
+test('a reading that is missing stays missing and is never plotted as zero', () => {
+  const points = powerPoints({ range, points: [point(0, 100, 90, 120), { at: point(1, 0).at, mean_watts: null, min_watts: null, max_watts: null }, point(2, 110)] });
+  assert.deepEqual(points.map(({ watts, low, high }) => [watts, low, high]), [[100, 90, 120], [110, 110, 110]]);
+  assert.deepEqual(powerPoints(null), []);
 });
 
-test('chart has no geometry without data and drops non-numeric bins (never plotted as zero)', () => {
-  assert.deepEqual(buildPowerChart({ range, points: [] }).segments, []);
-  assert.deepEqual(buildPowerChart(null).segments, []);
-  const chart = buildPowerChart({ range, points: [point(0, 100), { at: point(1, 0).at, mean_watts: null, min_watts: null, max_watts: null }, point(2, 100)] });
-  assert.equal(chart.segments.length, 2);
-  assert.equal(chart.segments.join(' ').includes('NaN'), false);
-});
-
-test('mode changes become markers inside the visible range only', () => {
-  const chart = buildPowerChart({ range, points: [point(0, 100), point(1, 100)], modeChanges: [
-    { at: '2026-10-08T00:30:00.000Z', mode: 'high', previous_mode: 'low' },
-    { at: '2026-10-07T23:00:00.000Z', mode: 'low', previous_mode: 'high' },
-  ] }, { width: 600 });
-  assert.equal(chart.markers.length, 1);
-  assert.equal(chart.markers[0].x, 300);
-  assert.equal(chart.markers[0].mode, 'high');
-  assert.equal(chart.markers[0].previousMode, 'low');
+test('a sensor that calls itself unwell is named', () => {
+  assert.deepEqual(sensorTroubles({ temperatures: [{ name: 'Inlet', celsius: 21 }], fans: [{ name: 'Fan 2', health: 'Critical' }], powerSupplies: [{ name: 'PSU 1', health: 'OK' }], powerRedundancy: { health: 'Warning' } }),
+    ['Fan 2: Critical', 'Power redundancy: Warning']);
+  assert.deepEqual(sensorTroubles(undefined), []);
 });
 
 test('a failed test names the category and the backend diagnosis', () => {
   assert.equal(testFailureText({ status: 'unreachable', detail: 'connection refused — nothing is listening on that port (ECONNREFUSED)' }),
-    'Connection test failed: Unreachable — connection refused — nothing is listening on that port (ECONNREFUSED)');
+    'Connection test failed: Unreachable, connection refused — nothing is listening on that port (ECONNREFUSED)');
   assert.equal(testFailureText({ status: 'tls_failed' }), 'Connection test failed: TLS verification failed');
   assert.equal(testFailureText({ error: 'Connection not found' }), 'Connection not found');
   assert.equal(testFailureText(undefined), 'Connection test failed');
@@ -89,8 +72,8 @@ test('a failed test names the category and the backend diagnosis', () => {
 
 test('a pinned certificate is its own trust state', () => {
   const pin = 'AB:'.repeat(31) + 'CD';
-  assert.equal(tlsTrustText({ verify_tls: false, tls_fingerprint: pin }), 'pinned (SHA-256 AB:AB:AB:AB…)');
-  assert.equal(tlsTrustText({ verify_tls: true, has_ca_certificate: true }), 'verified (private CA)');
+  assert.equal(tlsTrustText({ verify_tls: false, tls_fingerprint: pin }), 'Pinned (SHA-256 AB:AB:AB:AB…)');
+  assert.equal(tlsTrustText({ verify_tls: true, has_ca_certificate: true }), 'Verified (private CA)');
   assert.equal(tlsTrustText({ verify_tls: false }), 'NOT verified');
   assert.deepEqual(connectionNotices({ verify_tls: false, tls_fingerprint: pin, last_status: 'online' }), [], 'pinning is not the break-glass warning');
   assert.match(connectionNotices({ verify_tls: false, tls_fingerprint: pin, last_status: 'tls_failed' })[0].text, /different certificate than the pinned one/);

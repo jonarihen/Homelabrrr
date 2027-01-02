@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../api.js';
+import { Switch } from '../../components/Field.jsx';
 import { Row, Rows, Section } from '../../components/sections.jsx';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
@@ -43,12 +44,9 @@ export default function VmBackupsSection() {
           {state.enabled
             ? 'Members choose the times on the Backups tab of their VM, and are reminded when a VM has had no backup for 14 days.'
             : 'Off: the portal starts no backups by itself, does not look for missing ones and reminds nobody. Right if Proxmox or a Proxmox Backup Server takes care of it.'}
-          {error && <span role="alert" className="mt-1 block text-red-300">{error}</span>}
+          {error && <span role="alert" className="mt-1 block text-red-400">{error}</span>}
         </>}>
-          <label className="flex items-center gap-2 text-xs text-gray-200 pointer-coarse:min-h-10">
-            <input type="checkbox" role="switch" aria-label="The portal makes backups at set times" checked={state.enabled} disabled={saving} onChange={(e) => change(e.target.checked)} className="h-4 w-4 accent-orange-600" />
-            {state.enabled ? 'On' : 'Off'}
-          </label>
+          <Switch label={state.enabled ? 'On' : 'Off'} aria-label="The portal makes backups at set times" checked={state.enabled} disabled={saving} onChange={(event) => change(event.target.checked)} />
         </Row>
       </Rows>
     </Section>

@@ -84,7 +84,7 @@ function checkPveHosts({ hosts, hostStatuses }) {
       id: 'pve_hosts',
       label: 'Proxmox host registered',
       status: 'missing',
-      detail: 'No Proxmox host is registered. The portal cannot list, create, or open a console on any VM until one is added under PVE Hosts.',
+      detail: 'No Proxmox host is registered. The portal cannot list, create, or open a console on any VM until one is added under Proxmox hosts.',
       href: HREF_HOSTS,
     };
   }

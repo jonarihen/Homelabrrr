@@ -1,15 +1,21 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api.js';
-import Field from '../../components/Field.jsx';
-import { Button, Panel, Row, Rows, Section } from '../../components/sections.jsx';
+import Callout, { Empty, Loading } from '../../components/Callout.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Checkbox, Input } from '../../components/Field.jsx';
+import Modal from '../../components/Modal.jsx';
+import { Button, Section } from '../../components/sections.jsx';
+import Status, { Tag } from '../../components/Status.jsx';
+import Table from '../../components/Table.jsx';
+import When from '../../components/When.jsx';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
+import { dateTime } from '../../utils/dates.js';
 import { startPolling } from '../../utils/polling.js';
 import { NAME_RULE, snapshotNameProblem, snapshotOutcome, snapshotRows } from '../../utils/snapshots.js';
 
 const EMPTY = { name: '', description: '', vmstate: false };
-const when = (snap) => new Date(snap.snaptime * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 // “pre-update” from 2 Jan 2027, 14:20
-const described = (snap) => `“${snap.name}”${snap.snaptime ? ` from ${when(snap)}` : ''}`;
+const described = (snap) => `“${snap.name}”${snap.snaptime ? ` from ${dateTime(snap.snaptime * 1000)}` : ''}`;
 
 export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
   const base = `/vms/${node}/${vmid}`;
@@ -20,6 +26,7 @@ export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [form, setForm] = useState(null); // null while the form is closed
+  const [refused, setRefused] = useState({}); // { name, error }: about the name, or from the server
   // What Proxmox is doing for us: { kind, name, upid }. It works on one thing per VM at a time.
   const [work, setWork] = useState(null);
 
@@ -32,7 +39,8 @@ export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
   }, [base]);
   useEffect(() => { loadSnapshots(); }, [loadSnapshots]);
 
-  const start = async (kind, name, request, details = {}) => {
+  // `fail` shows why it was refused, in the place where it was asked for.
+  const start = async (kind, name, request, { fail = setError, ...details } = {}) => {
     setError('');
     setWork({ kind, name, ...details });
     try {
@@ -41,7 +49,7 @@ export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
       return true;
     } catch (e) {
       setWork(null);
-      setError(e.response?.data?.error || 'The server did not answer. Try again.');
+      fail(e.response?.data?.error || 'The server did not answer. Try again.');
       return false;
     }
   };
@@ -80,12 +88,12 @@ export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
     return () => clearInterval(timer);
   }, [elsewhere, loadSnapshots]);
 
-  const create = async (event) => {
-    event.preventDefault();
+  const create = async () => {
     const body = { ...form, name: form.name.trim() };
     const problem = snapshotNameProblem(body.name, snapshots || []);
-    if (problem) { setError(problem); return; }
-    if (await start('create', body.name, () => api.post(`${base}/snapshots`, body), { description: body.description })) setForm(null);
+    setRefused({ name: problem });
+    if (problem) return;
+    if (await start('create', body.name, () => api.post(`${base}/snapshots`, body), { description: body.description, fail: (why) => setRefused({ error: why }) })) setForm(null);
   };
   const remove = async (snap) => {
     if (!await confirm({
@@ -106,65 +114,47 @@ export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
     start('rollback', snap.name, () => api.post(`${base}/snapshots/${encodeURIComponent(snap.name)}/rollback`));
   };
 
-  const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
-  const rows = snapshotRows(snapshots || [], work);
+  const set = (change) => setForm((current) => ({ ...current, ...change }));
 
   return (
     <Section
       title="Snapshots"
       about="Quick restore points on the same storage. They do not replace a backup."
-      actions={<Button onClick={() => { setError(''); setForm(form ? null : EMPTY); }} disabled={!form && !!work}>{form ? 'Cancel' : 'New snapshot'}</Button>}
+      actions={<Button onClick={() => { setRefused({}); setForm(EMPTY); }} disabled={!!work}>New snapshot</Button>}
     >
-      {error && <p role="alert" className="break-words border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{error}</p>}
+      <ErrorCallout error={error} />
+      {loadError && <Callout tone="danger" role="alert" title="Could not load the snapshots" actions={<Button size="small" onClick={loadSnapshots}>Try again</Button>}>{loadError}</Callout>}
+      {!snapshots ? !loadError && <Loading label="Loading the snapshots…" rows={2} /> : (
+        <Table
+          label="Snapshots" rowKey="name" rows={snapshotRows(snapshots, work)}
+          columns={[
+            { key: 'name', title: 'Name', mono: true },
+            { key: 'snaptime', title: 'Made', render: (snap) => snap.snaptime && <When at={snap.snaptime * 1000} exact /> },
+            { key: 'description', title: 'Description', render: (snap) => (snap.vmstate || snap.description) && <span className="inline-flex flex-wrap items-center gap-2 max-md:justify-end">{snap.description}{!!snap.vmstate && <Tag title="What was in the memory is kept too">with memory</Tag>}</span> },
+          ]}
+          actions={(snap) => (snap.doing ? <span role="status"><Status tone="busy">{snap.doing}</Status></span> : <>
+            <Button size="small" onClick={() => rollback(snap)} disabled={!!work} aria-label={`Roll back to ${snap.name}`}>Roll back</Button>
+            <Button size="small" kind="danger" onClick={() => remove(snap)} disabled={!!work} aria-label={`Delete ${snap.name}`}>Delete</Button>
+          </>)}
+          empty={!loadError && <Empty title="No snapshots yet">Make one before an update, so that you can go back.</Empty>}
+        />
+      )}
 
       {form && (
-        <Panel>
-          <form onSubmit={create} className="space-y-4" aria-label="New snapshot">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Name">
-                <input value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder="pre-update" autoFocus autoCapitalize="none" autoComplete="off" spellCheck="false" aria-describedby="snapshot-name-rule" className="input" />
-                <p id="snapshot-name-rule" className="mt-1.5 text-xs text-gray-400">{NAME_RULE}</p>
-              </Field>
-              <Field label="Description (optional)">
-                <input value={form.description} onChange={(e) => set('description')(e.target.value)} placeholder="Before applying updates" className="input" />
-              </Field>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {vm.type === 'lxc' ? <span /> : (
-                <label className="flex items-center gap-2 text-xs text-gray-300">
-                  <input type="checkbox" checked={form.vmstate} disabled={vm.status !== 'running'} onChange={(e) => set('vmstate')(e.target.checked)} className="h-4 w-4 accent-orange-600" />
-                  Include RAM state (VM must be running)
-                </label>
-              )}
-              <Button type="submit" kind="primary" disabled={!!work}>{work ? 'Starting…' : 'Create snapshot'}</Button>
-            </div>
-          </form>
-        </Panel>
-      )}
-
-      {loadError && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">
-          <p className="min-w-0 break-words">Could not load the snapshots. {loadError}</p>
-          <Button onClick={loadSnapshots}>Try again</Button>
-        </div>
-      )}
-      {!snapshots ? !loadError && <div className="h-16 animate-pulse bg-gray-800/50" /> : rows.length === 0 ? (
-        !loadError && <Panel><p className="text-sm text-gray-400">No snapshots yet. Make one before an update, so that you can go back.</p></Panel>
-      ) : (
-        <Rows>
-          {rows.map((snap) => (
-            <Row
-              key={snap.name}
-              title={<span className="break-all font-mono">{snap.name}</span>}
-              about={<span className="break-words">{[snap.snaptime ? when(snap) : '', snap.vmstate ? 'with RAM state' : '', snap.description].filter(Boolean).join(' · ')}</span>}
-            >
-              {snap.doing ? <span role="status" className="font-mono text-xs text-blue-300"><span aria-hidden="true" className="mr-2 inline-block h-1.5 w-1.5 animate-pulse bg-blue-400 align-middle" />{snap.doing}</span> : <>
-                <Button onClick={() => rollback(snap)} disabled={!!work} aria-label={`Roll back to ${snap.name}`}>Roll back</Button>
-                <Button kind="danger" onClick={() => remove(snap)} disabled={!!work} aria-label={`Delete ${snap.name}`}>Delete</Button>
-              </>}
-            </Row>
-          ))}
-        </Rows>
+        <Modal
+          title={`New snapshot of ${vmName}`} onClose={() => setForm(null)} onSubmit={create}
+          actions={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={!!work}>Create snapshot</Button></>}
+        >
+          <Field label="Name" hint={!refused.name && NAME_RULE} error={refused.name}><Input mono value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="pre-update" autoFocus autoCapitalize="none" autoComplete="off" spellCheck="false" /></Field>
+          <Field label="Description" optional><Input value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder="Before applying updates" /></Field>
+          {vm.type !== 'lxc' && (
+            <Checkbox
+              label="Keep what is in the memory too" checked={form.vmstate} disabled={vm.status !== 'running'} onChange={(e) => set({ vmstate: e.target.checked })}
+              hint={vm.status === 'running' ? 'After going back, the VM carries on running from that moment.' : 'Only while the VM is running.'}
+            />
+          )}
+          <ErrorCallout error={refused.error} />
+        </Modal>
       )}
     </Section>
   );

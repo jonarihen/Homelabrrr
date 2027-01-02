@@ -36,8 +36,8 @@ test('graphs have a value scale, a time scale, and read the same moment everywhe
 
   await expect(reading(page, 'CPU')).toHaveCount(0);
   const box = await graph(page, 'CPU').boundingBox();
-  const plotLeft = box.x + 68;
-  const plotWidth = box.width - 68 - 12;
+  const plotLeft = box.x + 76;
+  const plotWidth = box.width - 76 - 12;
   await page.mouse.move(plotLeft + plotWidth * 0.5, box.y + 80);
   await expect(reading(page, 'CPU')).toContainText('Tue 29 Dec, 10:50');
   await expect(reading(page, 'CPU')).toContainText('30.0%');
@@ -51,7 +51,7 @@ test('graphs have a value scale, a time scale, and read the same moment everywhe
   await page.mouse.move(box.x, box.y - 60);
   await expect(reading(page, 'CPU')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Show the last 24 hours' }).click();
+  await page.getByRole('button', { name: '24 hours' }).click();
   await expect(page.getByText(/one sample per 30 minutes/)).toBeVisible();
   expect(new Set(asked)).toEqual(new Set(['hour', 'day']));
 });
@@ -74,8 +74,8 @@ test('graphs are readable by keyboard and as a table', async ({ page }) => {
 test('a failed load says so and can be retried', async ({ page }) => {
   let broken = true;
   await openVm(page, (route) => (broken ? route.fulfill({ status: 502, json: { error: 'down' } }) : route.fulfill({ json: rows(60) })));
-  await expect(page.getByText('Could not load the performance data.')).toBeVisible();
+  await expect(page.getByRole('alert').getByText('Could not load the graphs')).toBeVisible();
   broken = false;
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('button', { name: 'Try again' }).click();
   await expect(graph(page, 'CPU')).toBeVisible();
 });

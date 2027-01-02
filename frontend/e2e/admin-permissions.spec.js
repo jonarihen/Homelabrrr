@@ -23,7 +23,7 @@ test('a user can sign in and reach the authenticated welcome flow', async ({ pag
   await page.locator('input[autocomplete="username"]').fill('operator');
   await page.locator('input[autocomplete="current-password"]').fill('correct-horse-battery-staple');
   await page.getByRole('button', { name: /sign in/i }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, operator' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
 });
 
 test('a direct admin URL is blocked before unauthorized page data loads', async ({ page }) => {
@@ -40,7 +40,7 @@ test('a delegated user can open the matching admin route', async ({ page }) => {
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user({ canManageUsers: true }) }));
   await page.route('**/api/admin/users', (route) => route.fulfill({ json: [] }));
   await page.goto('/admin/users');
-  await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible();
   const primary = page.getByRole('button', { name: 'Add member', exact: true });
   await expect(primary).toBeEnabled(); // off while the list loads, and then nothing can focus it
   await primary.focus();
@@ -63,7 +63,7 @@ test('refresh applies a permission change before protected page data is requeste
   await page.route('**/api/admin/users', (route) => { usersRequests += 1; return route.fulfill({ json: [] }); });
   await page.route('**/api/admin/user-usage', (route) => { usageRequests += 1; return route.fulfill({ json: {} }); });
   await page.goto('/admin/users');
-  await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible();
   // React StrictMode mounts the authorized page twice in development, so it
   // issues two /admin/users requests that reach this test as separate
   // route-handler calls. Snapshotting after the first one races the second.

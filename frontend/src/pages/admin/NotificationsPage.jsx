@@ -1,306 +1,123 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import api from '../../api.js';
-import Modal from '../../components/Modal.jsx';
 import MailServerSection from '../../components/admin/MailServerSection.jsx';
-import useDocumentTitle from '../../hooks/useDocumentTitle.js';
-import { useConfirm } from '../../contexts/FeedbackContext.jsx';
+import { Empty, Loading } from '../../components/Callout.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Checkbox, FieldGroup, Input } from '../../components/Field.jsx';
+import Modal from '../../components/Modal.jsx';
+import Page from '../../components/Page.jsx';
+import { Button, Row, Rows, Section } from '../../components/sections.jsx';
+import { Tag } from '../../components/Status.jsx';
+import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 
-
-const CATEGORY_LABELS = {
-  deployment: 'Deployments',
-  backup: 'Backups',
-  health: 'Node health',
-  notice: 'Notices',
-  security: 'Security',
-  lease: 'Leases',
-  alarm: 'VM alarms',
+const CATEGORIES = {
+  deployment: 'New VMs', backup: 'Backups', alarm: 'VM alarms', lease: 'Leases', health: 'Hosts and hardware', security: 'Security',
+  request: 'Requests', notice: 'Notices', energy: 'Electricity',
 };
+const HOW_TO = 'In Discord: Edit channel, Integrations, Webhooks.';
 
 export default function NotificationsPage() {
   const confirm = useConfirm();
-  useDocumentTitle('Notifications');
-  const [webhooks, setWebhooks] = useState([]);
-  const [eventTypes, setEventTypes] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editWebhook, setEditWebhook] = useState(null);
-  const [testResult, setTestResult] = useState({}); // id -> { ok, msg }
+  const toast = useToast();
+  const [data, setData] = useState(null); // { channels, events }
+  const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(null); // { channel }, without one for a new one
   const [testing, setTesting] = useState(null);
 
   const load = async () => {
     try {
-      const [whRes, etRes] = await Promise.all([
-        api.get('/notifications/webhooks'),
-        api.get('/notifications/event-types'),
-      ]);
-      setWebhooks(whRes.data);
-      setEventTypes(etRes.data);
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
+      const [channels, events] = await Promise.all([api.get('/notifications/webhooks'), api.get('/notifications/event-types')]);
+      setData({ channels: channels.data, events: events.data });
+      setError(null);
+    } catch (err) { setError(err); }
   };
-
   useEffect(() => { load(); }, []);
 
-  const del = async (wh) => {
-    if (!await confirm({ message: `Delete webhook "${wh.name}"? Events routed only to it will stop being sent.`, confirmLabel: 'Delete', danger: true })) return;
+  const remove = async (channel) => {
+    if (!await confirm({ title: `Delete ${channel.name}?`, message: 'The portal posts nothing to it any more. To bring it back you need its webhook address again.', confirmLabel: 'Delete', danger: true })) return;
     try {
-      await api.delete(`/notifications/webhooks/${wh.id}`);
+      await api.delete(`/notifications/webhooks/${channel.id}`);
+      toast.success(`Deleted ${channel.name}.`);
       load();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to delete');
-    }
+    } catch (err) { toast.error(err.response?.data?.error || `${channel.name} could not be deleted.`); }
   };
-
-  const sendTest = async (wh) => {
-    setTesting(wh.id);
-    setTestResult(r => ({ ...r, [wh.id]: null }));
+  const test = async (channel) => {
+    setTesting(channel.id);
     try {
-      await api.post(`/notifications/webhooks/${wh.id}/test`);
-      setTestResult(r => ({ ...r, [wh.id]: { ok: true, msg: 'Test message sent' } }));
-    } catch (e) {
-      setTestResult(r => ({ ...r, [wh.id]: { ok: false, msg: e.response?.data?.error || 'Test failed' } }));
-    } finally {
-      setTesting(null);
-    }
+      await api.post(`/notifications/webhooks/${channel.id}/test`);
+      toast.success(`Posted a test to ${channel.name}.`);
+    } catch (err) { toast.error(`${channel.name}: ${err.response?.data?.error || 'Discord did not answer.'}`); }
+    finally { setTesting(null); }
   };
 
-  const labelFor = (key) => eventTypes.find(e => e.key === key)?.label || key;
+  const posts = ({ eventTypes }) => {
+    if (eventTypes.length === 0) return <span className="text-yellow-400">No events are chosen, so nothing is posted.</span>;
+    if (data.events.every((event) => eventTypes.includes(event.key))) return 'Every event';
+    return eventTypes.map((key) => data.events.find((event) => event.key === key)?.label || key).join(', ');
+  };
 
   return (
-    <div className="p-6">
-      <h1 className="aaris-display mb-6 text-lg text-gray-100">Notifications</h1>
-      <div className="mb-10 max-w-3xl"><MailServerSection /></div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="aaris-display text-sm text-gray-100">Discord channels</h2>
-          <p className="mt-1.5 text-xs text-gray-400">
-            Portal events posted to Discord webhooks. Everyone in the channel can read them.
-          </p>
-        </div>
-        <button
-          onClick={() => { setEditWebhook(null); setModalOpen(true); }}
-          className="flex items-center gap-2 btn-primary px-4 py-2 rounded-lg text-sm font-medium"
-        >
-          + New Webhook
-        </button>
-      </div>
-
-      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
-
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2].map(i => <div key={i} className="h-20 bg-gray-900 rounded-xl animate-pulse" />)}
-        </div>
-      ) : webhooks.length === 0 ? (
-        <div className="border border-gray-800 bg-gray-900 px-4 py-10 text-center text-sm text-gray-400">
-          <p>No webhooks configured yet.</p>
-          <p className="text-sm mt-1">Create a Discord webhook in your server (Channel → Integrations → Webhooks) and paste its URL here.</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {webhooks.map(wh => {
-            const res = testResult[wh.id];
-            return (
-              <div key={wh.id} className="bg-gray-900 border border-gray-800 rounded-xl p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className={`w-1.5 h-1.5 rounded-full ${wh.enabled ? 'bg-green-400' : 'bg-gray-600'}`} />
-                      <span className="text-white font-medium">{wh.name}</span>
-                      {!wh.enabled && (
-                        <span className="text-[11px] uppercase tracking-wider text-gray-400 bg-gray-800 border border-gray-700 px-2 py-0.5 rounded-full">
-                          Disabled
-                        </span>
-                      )}
-                    </div>
-                    <p className="font-mono text-xs text-gray-500 mt-1 truncate">{wh.urlHint}</p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => sendTest(wh)}
-                      disabled={testing === wh.id}
-                      className="text-xs text-orange-400 hover:text-orange-300 bg-orange-500/10 hover:bg-orange-500/20 px-3 py-1.5 rounded transition-colors disabled:opacity-50"
-                    >
-                      {testing === wh.id ? 'Sending...' : 'Send test'}
-                    </button>
-                    <button
-                      onClick={() => { setEditWebhook(wh); setModalOpen(true); }}
-                      className="text-xs text-blue-400 hover:text-blue-300 px-3 py-1.5 rounded hover:bg-gray-700 transition-colors"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => del(wh)}
-                      className="text-xs text-red-500 hover:text-red-400 px-3 py-1.5 rounded hover:bg-gray-700 transition-colors"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-
-                {wh.eventTypes.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {wh.eventTypes.map(key => (
-                      <span key={key} className="text-[11px] text-gray-300 bg-gray-800 border border-gray-700 px-2 py-0.5 rounded">
-                        {labelFor(key)}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-amber-400/80 mt-3">No event types selected — this webhook receives nothing.</p>
-                )}
-
-                {res && (
-                  <p className={`text-xs mt-3 ${res.ok ? 'text-green-400' : 'text-red-400'}`}>{res.msg}</p>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {modalOpen && (
-        <WebhookFormModal
-          webhook={editWebhook}
-          eventTypes={eventTypes}
-          onClose={() => setModalOpen(false)}
-          onSaved={() => { setModalOpen(false); load(); }}
-        />
-      )}
-    </div>
+    <Page title="Notifications" about="How the portal tells people what has happened." width="form">
+      <MailServerSection />
+      <Section title="Discord channels" about="Everyone in a channel can read what is posted there." actions={<Button onClick={() => setEditing({})} disabled={!data}>Add a channel</Button>}>
+        <ErrorCallout error={error} fallback="The channels could not be loaded." />
+        {!data && !error && <Loading label="Loading the channels…" rows={2} />}
+        {data?.channels.length === 0 && <Empty title="No channels yet">Make a webhook for a channel and give its address to the portal. {HOW_TO}</Empty>}
+        {data?.channels.length > 0 && (
+          <Rows>
+            {data.channels.map((channel) => (
+              <Row key={channel.id} title={<>{channel.name}{!channel.enabled && <Tag className="ml-2">off</Tag>}</>}
+                about={<><span className="block font-mono wrap-anywhere">{channel.urlHint}</span><span className="mt-0.5 block">{posts(channel)}</span></>}>
+                <Button size="small" onClick={() => test(channel)} busy={testing === channel.id}>Send a test</Button>
+                <Button size="small" onClick={() => setEditing({ channel })}>Change</Button>
+                <Button size="small" kind="danger" onClick={() => remove(channel)}>Delete</Button>
+              </Row>
+            ))}
+          </Rows>
+        )}
+      </Section>
+      {editing && <ChannelModal channel={editing.channel} events={data.events} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+    </Page>
   );
 }
 
-function WebhookFormModal({ webhook, eventTypes, onClose, onSaved }) {
-  const isEdit = !!webhook;
-  const [form, setForm] = useState({
-    name: webhook?.name || '',
-    url: '',
-    enabled: webhook ? webhook.enabled : true,
-  });
-  const [selected, setSelected] = useState(new Set(webhook?.eventTypes || eventTypes.map(e => e.key)));
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
+function ChannelModal({ channel, events, onClose, onSaved }) {
+  const toast = useToast();
+  const [form, setForm] = useState({ name: channel?.name || '', url: '', enabled: channel ? channel.enabled : true });
+  const [chosen, setChosen] = useState(() => new Set(channel?.eventTypes || events.map((event) => event.key)));
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const toggle = (key, on) => setChosen((current) => { const next = new Set(current); if (on) next.add(key); else next.delete(key); return next; });
+  const groups = Map.groupBy(events, (event) => event.category);
 
-  const toggle = (key) => {
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  };
-
-  // Group event types by category for the checklist
-  const groups = eventTypes.reduce((acc, et) => {
-    (acc[et.category] = acc[et.category] || []).push(et);
-    return acc;
-  }, {});
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    // The address is never sent back to the browser, so it only goes along when a new one was typed.
+    const body = { name: form.name, eventTypes: [...chosen], enabled: form.enabled, ...(form.url.trim() && { url: form.url.trim() }) };
     try {
-      const payload = {
-        name: form.name,
-        eventTypes: [...selected],
-        enabled: form.enabled,
-      };
-      // Only send the URL when creating, or when the admin typed a new one on edit.
-      if (form.url.trim()) payload.url = form.url.trim();
-      if (isEdit) {
-        await api.put(`/notifications/webhooks/${webhook.id}`, payload);
-      } else {
-        await api.post('/notifications/webhooks', payload);
-      }
+      await (channel ? api.put(`/notifications/webhooks/${channel.id}`, body) : api.post('/notifications/webhooks', body));
+      toast.success(`${form.name} saved.`);
       onSaved();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
+    } catch (err) { setError(err); setBusy(false); }
   };
 
   return (
-    <Modal title={isEdit ? `Edit ${webhook.name}` : 'New Webhook'} onClose={onClose} size="md">
-      <form onSubmit={submit} className="p-5 space-y-4">
-        <div>
-          <label className="block text-xs text-gray-400 mb-1.5">Name</label>
-          <input
-            type="text"
-            required
-            value={form.name}
-            onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-            placeholder="e.g. #lab-alerts"
-            className="input"
-            autoFocus
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs text-gray-400 mb-1.5">
-            Discord Webhook URL {isEdit && <span className="text-gray-400">(leave blank to keep current)</span>}
-          </label>
-          <input
-            type="password"
-            required={!isEdit}
-            value={form.url}
-            onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
-            placeholder={isEdit ? '••••••••' : 'https://discord.com/api/webhooks/…'}
-            className={`input font-mono`}
-            autoComplete="off"
-          />
-          <p className="mt-1.5 text-xs text-gray-500">Stored encrypted at rest. Create one in Discord under Channel → Integrations → Webhooks.</p>
-        </div>
-
-        <div>
-          <label className="block text-xs text-gray-400 mb-2">Events to send</label>
-          <div className="space-y-3 max-h-64 overflow-y-auto border border-gray-800 rounded-lg p-3">
-            {Object.entries(groups).map(([cat, items]) => (
-              <div key={cat}>
-                <p className="text-[11px] uppercase tracking-wider text-gray-400 mb-1.5">{CATEGORY_LABELS[cat] || cat}</p>
-                <div className="space-y-1.5">
-                  {items.map(et => (
-                    <label key={et.key} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={selected.has(et.key)}
-                        onChange={() => toggle(et.key)}
-                        className="accent-blue-500"
-                      />
-                      <span className="text-sm text-gray-300">{et.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.enabled}
-            onChange={e => setForm(f => ({ ...f, enabled: e.target.checked }))}
-            className="accent-green-500"
-          />
-          <span className="text-sm text-gray-300">Enabled</span>
-        </label>
-
-        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full btn-primary rounded-lg py-2.5 text-sm font-medium"
-        >
-          {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Create Webhook'}
-        </button>
-      </form>
+    <Modal title={channel ? `Change ${channel.name}` : 'Add a Discord channel'} onClose={onClose} onSubmit={save} actions={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button type="submit" kind="primary" busy={busy}>{channel ? 'Save' : 'Add channel'}</Button>
+    </>}>
+      <Field label="Name"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required placeholder="#lab-alerts" autoFocus /></Field>
+      <Field label="Webhook address" optional={!!channel} hint={channel ? 'Leave it empty to keep the one you have.' : `${HOW_TO} Whoever knows the address can post to the channel, so it is stored encrypted.`}>
+        <Input mono type="password" value={form.url} onChange={(event) => setForm({ ...form, url: event.target.value })} required={!channel} autoComplete="off" placeholder="https://discord.com/api/webhooks/…" />
+      </Field>
+      <Checkbox checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} label="Post to this channel" />
+      {[...groups].map(([category, entries]) => (
+        <FieldGroup key={category} title={CATEGORIES[category] || category}>
+          {entries.map((event) => <Checkbox key={event.key} checked={chosen.has(event.key)} onChange={(change) => toggle(event.key, change.target.checked)} label={event.label} />)}
+        </FieldGroup>
+      ))}
+      <ErrorCallout error={error} fallback="The channel could not be saved." />
     </Modal>
   );
 }

@@ -8,7 +8,7 @@ const vm = (id, name, status = 'running') => ({ id, name, vmid: 100 + id, hostNa
 const hosts = [vm(1, 'api-01'), vm(2, 'db-01'), vm(3, 'web-01'), vm(4, 'build-runner', 'stopped'), { ...vm(5, 'media-01'), id: null }];
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const tab = (page, name) => page.getByRole('tab', { name, exact: true });
-const saved = (page) => expect(page.getByText('✓ Autosaved')).toBeVisible();
+const saved = (page) => expect(page.getByRole('status').getByText('Saved', { exact: true })).toBeVisible();
 
 async function setup(page, options = {}) {
   const seen = { saves: [], connects: [], sockets: [], closed: 0, messages: [], projects: [] };
@@ -84,16 +84,16 @@ async function setup(page, options = {}) {
 
 test('build a workspace, keep servers open, autosave, reload and start again from the preset', async ({ page }) => {
   const seen = await setup(page, { delay: 75 });
-  await page.getByLabel('Search servers').fill('db-');
+  await page.getByLabel('Search my VMs').fill('db-');
   await expect(button(page, 'Open api-01')).toHaveCount(0);
   await page.getByRole('button', { name: /New workspace/ }).click();
-  await page.getByLabel('Workspace name').fill('Storefront');
+  await page.getByLabel('Name', { exact: true }).fill('Storefront');
   await button(page, 'Create workspace').click();
   await button(page, 'Open api-01').click();
   await page.getByRole('button', { name: /^tmux/ }).click();
   await page.getByRole('button', { name: /^deploy/ }).click();
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
-  await button(page, 'My servers').click();
+  await button(page, 'My VMs').click();
   await button(page, 'Open db-01').click();
   await expect(tab(page, 'Shell')).toBeVisible();
   await expect(tab(page, 'deploy')).toHaveCount(0);
@@ -104,7 +104,7 @@ test('build a workspace, keep servers open, autosave, reload and start again fro
   expect(seen.connects.map((r) => r.workspaceServer)).toEqual([1, 2]);
   await button(page, 'Save preset').click();
   await expect(button(page, 'Update preset')).toBeVisible();
-  await button(page, 'My servers').click();
+  await button(page, 'My VMs').click();
   await button(page, 'Open web-01').click();
   await expect(button(page, 'web-01, Connected')).toBeVisible();
   await expect.poll(() => seen.projects[0].layout.servers[2]?.identity).toBe(identity);
@@ -114,7 +114,7 @@ test('build a workspace, keep servers open, autosave, reload and start again fro
   expect(seen.connects).toHaveLength(4);
   await button(page, 'Close workspace').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
-  await button(page, 'From preset').click();
+  await button(page, 'From preset: Storefront').click();
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => seen.messages.filter((m) => m.type === 'open' && m.session === '$8').length).toBe(2);
   expect(seen.projects[0].layout.servers.map((s) => s.id)).toEqual([1, 2]);
@@ -129,28 +129,28 @@ test('a saved admin workspace cannot reconnect a server removed from My servers'
   const seen = await setup(page, options);
   await expect(button(page, 'api-01, Connected')).toBeVisible();
   await expect(button(page, 'Connect all')).toHaveCount(0);
-  await button(page, 'My servers').click();
+  await button(page, 'My VMs').click();
   options.directory = [];
   await button(page, 'Refresh').click();
-  await expect(page.getByText('No assigned servers to show.')).toBeVisible();
+  await expect(page.getByText('You have no VMs yet')).toBeVisible();
   await button(page, 'Unavailable #1, Unavailable').click();
-  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await expect(page.getByText(/This VM is not available/)).toBeVisible();
   await expect(page.getByText(/api-01|192\.0\.2\./)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await expect(page.getByText(/This VM is not available/)).toBeVisible();
   expect(seen.connects).toHaveLength(1);
 });
 
 test('missing sessions stay in place until the user chooses to create them', async ({ page }) => {
   const seen = await setup(page, { servers: [entry(1, 'expired'), entry(4), entry(22)] });
-  await expect(page.getByText(/was not found on this server/)).toBeVisible();
+  await expect(page.getByText(/was not found on this VM/)).toBeVisible();
   expect(seen.messages.some((m) => m.action === 'create' || m.type === 'open')).toBe(false);
   await button(page, 'Create new session').click();
   await expect.poll(() => seen.messages.find((m) => m.type === 'open')?.session).toBe('$20');
-  await button(page, 'build-runner, Stopped').click();
-  await expect(page.getByText('This server is stopped.')).toBeVisible();
+  await button(page, 'build-runner, Off').click();
+  await expect(page.getByText('build-runner is off.')).toBeVisible();
   await button(page, 'Unavailable #22, Unavailable').click();
-  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await expect(page.getByText(/This VM is not available/)).toBeVisible();
   expect(seen.connects).toHaveLength(1);
 });
 
@@ -177,7 +177,7 @@ test('a server added in another browser tab joins, and the shells here go on', a
   project.layout = { active: 2, servers: [...project.layout.servers, entry(2)] };
   project.revision += 1;
   await button(page, 'New shell on this connection').click();
-  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await expect(button(page, 'db-01, Not connected')).toBeVisible();
   await saved(page);
   await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
   expect(project.layout.servers.map((server) => [server.id, server.tabs.length])).toEqual([[1, 2], [2, 1]]);
@@ -221,13 +221,13 @@ test('reconnect uses current session IDs, and closing a server does not kill its
   seen.sockets[0].socket.close();
   await button(page, 'Reconnect').click();
   await expect.poll(attached).toEqual(['$7', '$8']);
-  await page.getByRole('button', { name: /Close server/ }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Close server' }).click();
+  await button(page, 'Close api-01').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close console' }).click();
   await expect.poll(() => seen.projects[0].layout.servers).toEqual([]);
   expect(seen.messages.some((m) => m.action === 'kill')).toBe(false);
   await saved(page);
   await button(page, 'Close workspace').click();
-  await button(page, 'Delete').click();
+  await button(page, 'Delete Storefront').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Storefront')).toHaveCount(0);
   expect(seen.projects).toHaveLength(0);
@@ -254,7 +254,7 @@ test('split view keeps both connections, persists the focused pane and shows jus
   await expect(api.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
   await button(page, 'Save preset').click();
   await expect.poll(() => seen.projects[0].preset?.split).toEqual([1, 2]);
-  await button(page, 'web-01, On demand').click();
+  await button(page, 'web-01, Not connected').click();
   await expect.poll(() => seen.projects[0].layout.split).toEqual([3, 2]);
   await expect(tab(db, 'logs')).toBeVisible();
   await button(page, 'api-01, Connected').click();
@@ -278,16 +278,16 @@ test('split view keeps both connections, persists the focused pane and shows jus
   await button(page, 'Close workspace').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
   await page.setViewportSize({ width: 375, height: 760 });
-  await button(page, 'From preset').click();
+  await button(page, 'From preset: Storefront').click();
   await expect(tab(api, 'Shell')).toBeVisible();
-  await button(page, 'Servers, api-01').click();
-  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await button(page, 'VMs, api-01').click();
+  await expect(button(page, 'db-01, Not connected')).toBeVisible();
   await page.keyboard.press('Escape');
   await button(page, 'More actions').click();
-  await page.getByRole('menuitem', { name: 'Close server' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Close server' }).click();
+  await page.getByRole('menuitem', { name: 'Close api-01' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close console' }).click();
   await expect.poll(() => seen.projects[0].layout.active).toBeNull();
-  await expect(page.getByRole('heading', { name: /My servers/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'My VMs' })).toBeVisible();
   expect(seen.connects).toHaveLength(6);
 });
 
@@ -385,7 +385,7 @@ test('server and tab dragging stays in its own group and preserves the login she
   const order = () => seen.projects[0].layout.servers.map((s) => s.id);
   const apiTabs = () => seen.projects[0].layout.servers.find((s) => s.id === 1).tabs;
   await expect(button(page, 'api-01, Connected')).toBeVisible();
-  await button(page, 'api-01, Connected').dragTo(button(page, 'db-01, On demand'));
+  await button(page, 'api-01, Connected').dragTo(button(page, 'db-01, Not connected'));
   await expect.poll(order).toEqual([2, 1]);
   await button(page, 'api-01, Connected').press('Alt+Shift+ArrowUp');
   await expect.poll(order).toEqual([1, 2]);
@@ -410,16 +410,16 @@ test('server and tab dragging stays in its own group and preserves the login she
 test('quick switch finds labels and tabs and shortcuts never reach the shell', async ({ page }) => {
   const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2, 'logs'), entry(99, 'hidden')] });
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
-  await button(page, 'Edit api-01 appearance').click();
-  await page.getByLabel('Environment label').fill('Production');
-  await button(page, 'Use #f87171').click();
-  await button(page, 'Apply').click();
+  await button(page, 'Label and colour of api-01').click();
+  await page.getByLabel('Label', { exact: true }).fill('Production');
+  await button(page, 'Red').click();
+  await button(page, 'Save').click();
   await button(page, 'New shell on this connection').click();
   await expect.poll(() => seen.projects[0].layout.servers[0].tabs.length).toBe(3);
   expect(seen.projects[0].layout.servers[0]).toMatchObject({ label: 'Production', color: '#f87171' });
   await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
   await page.keyboard.press('Control+k');
-  const search = page.getByRole('combobox', { name: 'Find a server or terminal' });
+  const search = page.getByRole('combobox', { name: 'Find a VM or terminal' });
   await expect(search).toBeFocused();
   await expect(page.getByRole('option', { name: /hidden|Unavailable/ })).toHaveCount(0);
   await search.fill('logs');
@@ -443,7 +443,7 @@ test('quick switch finds labels and tabs and shortcuts never reach the shell', a
 test('background output marks the specific tab and server without saving activity', async ({ page }) => {
   const seen = await setup(page, { servers: [entry(1, 'deploy'), entry(2)] });
   await expect(tab(page, 'deploy')).toHaveAttribute('aria-selected', 'true');
-  await button(page, 'db-01, On demand').click();
+  await button(page, 'db-01, Not connected').click();
   await expect(button(page, 'db-01, Connected')).toBeVisible();
   await saved(page);
   const count = seen.saves.length;
@@ -549,7 +549,7 @@ test('keyboard focus cannot stay on the old shell while another pane has a missi
   await expect(button(page, 'api-01, Connected')).toBeVisible();
   await button(page, 'Split view').click();
   await page.getByRole('option', { name: /db-01/ }).click();
-  await expect(page.getByText(/was not found on this server/)).toBeVisible();
+  await expect(page.getByText(/was not found on this VM/)).toBeVisible();
   await button(page, 'api-01, Connected').click();
   await expect(api.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
   await page.keyboard.press('Control+Shift+ArrowDown');
@@ -633,7 +633,7 @@ test('minimizing keeps both panes live while browsing home and a VM without capt
   await page.keyboard.press('Control+Shift+ArrowUp');
   await page.keyboard.press('Control+k');
   await page.keyboard.type('sentinel');
-  await expect(page.getByRole('combobox', { name: 'Find a server or terminal', includeHidden: true })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Find a VM or terminal', includeHidden: true })).toHaveCount(0);
   // Outside the workspace the shortcut searches the portal, which can bring the workspace back.
   await expect(page.getByRole('combobox', { name: 'Search the portal' })).toHaveValue('sentinel');
   await page.getByRole('combobox', { name: 'Search the portal' }).fill('restore');
@@ -641,7 +641,7 @@ test('minimizing keeps both panes live while browsing home and a VM without capt
   await page.keyboard.press('Escape');
   print('while minimized');
   await expect(restore).toHaveAccessibleDescription('New output');
-  await page.getByRole('button', { name: /web-01/ }).click();
+  await page.getByRole('link', { name: /^web-01/ }).click();
   await expect(page).toHaveURL(/\/vm\/3~pve3\/103$/);
   await expect(page.getByRole('navigation', { name: 'VM sections' })).toBeVisible();
   await expect(restore).toHaveAccessibleDescription('New output');
@@ -675,7 +675,7 @@ test('the portal is searched from quick switch, and the workspace stays connecte
   await expect(button(page, 'api-01, Connected')).toBeVisible();
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: 'Find a server or terminal' }).fill('db-01');
+  await page.getByRole('combobox', { name: 'Find a VM or terminal' }).fill('db-01');
   await button(page, 'Search the portal instead').click();
   const search = page.getByRole('combobox', { name: 'Search the portal' });
   await expect(search).toHaveValue('db-01');
@@ -703,11 +703,11 @@ test('restoring an admin workspace drops a VM unassigned while minimized', async
   options.directory = [];
   await page.route('**/api/ssh/workspaces/servers', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await page.getByRole('button', { name: /Restore workspace Storefront/i }).click();
-  await expect(page.getByText('Could not verify your assigned servers.')).toBeVisible();
+  await expect(page.getByText('Could not check which VMs you may use.')).toBeVisible();
   await expect(button(page, 'api-01, Connected')).toBeHidden();
   await expect(page.locator('.xterm:visible')).toHaveCount(0);
-  await button(page, 'Retry verification').click();
-  await expect(page.getByText(/Server unavailable/)).toBeVisible();
+  await button(page, 'Try again').click();
+  await expect(page.getByText(/This VM is not available/)).toBeVisible();
   await expect.poll(() => seen.closed).toBe(1);
   expect(seen.connects).toHaveLength(1);
 });
@@ -720,7 +720,7 @@ test('Back to a former minimize destination keeps the changes in a reopened work
   await expect(button(page, 'api-01, Connected')).toBeVisible();
   await button(page, 'Close workspace').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close workspace' }).click();
-  await expect(page.getByRole('heading', { name: 'SSH Workspaces' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'SSH workspaces' })).toBeVisible();
   await expect.poll(() => seen.closed).toBe(1);
   await page.goBack();
   await expect(button(page, 'api-01, Connected')).toBeVisible();
@@ -761,7 +761,7 @@ test('logging out with a minimized workspace disconnects SSH and removes the ter
   await page.getByRole('menuitem', { name: 'Minimize workspace' }).click();
   await expect(page.getByRole('button', { name: /Restore workspace Storefront/i })).toBeInViewport();
   await button(page, 'Open navigation').click();
-  await button(page, 'Logout').click();
+  await button(page, 'Sign out').click();
   await expect(page).toHaveURL(/\/login$/);
   await expect.poll(() => seen.closed).toBe(1);
   await expect(page.locator('.xterm')).toHaveCount(0);

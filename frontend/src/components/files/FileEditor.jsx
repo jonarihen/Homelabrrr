@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import { indentLines, indentUnit, readText, saveProblem, writeText } from '../../utils/fileText.js';
 import { parentOf, shellQuote } from '../../utils/remotePath.js';
 import { isTouch } from '../../utils/touchDevice.js';
-import { Button } from '../sections.jsx';
-import { ICONS, IconButton } from './icons.jsx';
+import { Button, IconButton } from '../sections.jsx';
+import { FINGER_ICON, ICONS } from './icons.jsx';
 
 /** What is open instead of the list: a bar with the name and what can be done, and the content. */
 export function FileView({ name, path, status, onClose, actions, onKeyDown, children }) {
@@ -13,7 +13,7 @@ export function FileView({ name, path, status, onClose, actions, onKeyDown, chil
     // Takes the focus when its bar is clicked, so that the keys still arrive here.
     <section aria-label={name} tabIndex={-1} onKeyDown={onKeyDown} className="absolute inset-0 z-20 flex flex-col bg-gray-950 outline-none!">
       <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-gray-800 bg-gray-900 pr-3 pointer-coarse:min-h-12">
-        <IconButton label="Close the file" icon={ICONS.close} onClick={onClose} className="pointer-coarse:w-10" />
+        <IconButton label="Close the file" icon={ICONS.close} onClick={onClose} className={FINGER_ICON} />
         <div className="min-w-0 flex-1">
           <p title={path} className="truncate font-mono text-xs text-gray-100">{name}</p>
           <p role="status" className="truncate text-xs text-gray-400 empty:hidden">{status}</p>
@@ -48,6 +48,7 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
   const server = useRef({ text: file.text, original: file.original, hash: file.hash });
   const unit = useRef(indentUnit(file.text, file.name));
   const tabLeaves = useRef(false);
+  const asked = useRef(false); // Ctrl+S while the last save was still on its way
 
   useUnloadGuard(unsaved);
   useEffect(() => { onUnsaved(unsaved); return () => onUnsaved(false); }, [unsaved, onUnsaved]);
@@ -84,6 +85,12 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
     }
   };
   const saveHere = (replace = false) => save((bytes) => onSave(at.path, bytes, { hash: server.current.hash, replace }));
+  const saveRest = useEffectEvent(() => { if (unsaved && !problem) saveHere(); });
+  useEffect(() => {
+    if (saving || !asked.current) return;
+    asked.current = false;
+    saveRest();
+  }, [saving]);
   const saveCopy = (folder) => save(async (bytes) => {
     const copy = await onCopy(at.name, folder, bytes);
     toast.success(`Saved a copy as ${copy.path}. You are editing the copy now.`);
@@ -97,7 +104,8 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
   const onKeyDown = (event) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      if (unsaved) saveHere();
+      if (saving) asked.current = true;
+      else if (unsaved) saveHere();
     }
   };
   const onTextKey = (event) => {
@@ -123,14 +131,14 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
     <FileView
       name={at.name} path={at.path} status={status} onClose={close} onKeyDown={onKeyDown}
       actions={<>
-        <Button aria-pressed={wrap} onClick={() => setWrap(!wrap)} className="aria-pressed:bg-gray-800 aria-pressed:text-white">Wrap lines</Button>
-        <Button kind="primary" disabled={!unsaved || saving} onClick={() => saveHere()} title="Ctrl+S">Save</Button>
+        <Button aria-pressed={wrap} onClick={() => setWrap(!wrap)} className="aria-pressed:bg-gray-700">Wrap lines</Button>
+        <Button kind="primary" busy={saving} disabled={!unsaved} onClick={() => saveHere()} title="Ctrl+S">Save</Button>
       </>}
     >
       {problem && (
-        <div role={problem.kind === 'copied' ? 'status' : 'alert'} className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-800 bg-gray-900 px-4 py-3">
-          <div className="min-w-0 flex-1 basis-64 text-xs">
-            <p className="text-gray-100">{problem.title}</p>
+        <div role={problem.kind === 'copied' ? 'status' : 'alert'} className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-l-2 border-gray-800 border-l-yellow-500 bg-gray-900 px-4 py-3">
+          <div className="min-w-0 flex-1 basis-64 text-[13px]">
+            <p className="font-medium text-gray-100">{problem.title}</p>
             {problem.detail && <p className="mt-0.5 text-gray-400">{problem.detail}</p>}
             {problem.command && <p className="mt-1 select-all break-all font-mono text-gray-100">{problem.command}</p>}
           </div>
@@ -145,7 +153,7 @@ export default function FileEditor({ file, home, active, onSave, onCopy, onClose
       <div className="flex min-h-0 flex-1 font-mono text-[13px] leading-5 pointer-coarse:text-base pointer-coarse:leading-6">
         {/* inert also keeps the numbers out of the browser's own search. */}
         {!wrap && (
-          <div inert className="shrink-0 select-none overflow-hidden border-r border-gray-800 bg-gray-900/60 text-right text-gray-500">
+          <div inert className="shrink-0 select-none overflow-hidden border-r border-gray-800 bg-gray-900 text-right text-gray-500">
             <pre ref={numbers} className="whitespace-pre px-2.5 py-3 pointer-coarse:px-1.5">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
           </div>
         )}

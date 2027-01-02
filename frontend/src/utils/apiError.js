@@ -29,6 +29,10 @@ export function normalizeApiError(input, fallback = 'Something went wrong') {
 
   // axios error → the response body; anything else is treated as the body.
   const data = input.response?.data ?? input;
+  // The portal itself did not answer: no connection, or nginx's own page while the backend restarts.
+  if ((input.isAxiosError && !input.response) || (typeof data === 'string' && data.trimStart().startsWith('<'))) {
+    return { ...blank, detail: 'The portal does not answer right now. Try again in a moment.' };
+  }
 
   if (typeof data === 'string') {
     return str(data) ? { ...blank, title: str(data) } : blank;

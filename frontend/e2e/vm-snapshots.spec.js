@@ -108,7 +108,7 @@ test('deleting and rolling back ask first and name what is lost', async ({ page 
   await expect(section(page).getByRole('status')).toHaveText('Being deleted…');
   await page.clock.runFor(6000);
   await expect(page.getByText('Snapshot “pre-update” is deleted.')).toBeVisible();
-  await expect(section(page).getByText('No snapshots yet.')).toBeVisible();
+  await expect(section(page).getByText('No snapshots yet')).toBeVisible();
   expect(seen.sent.filter((entry) => !entry.startsWith?.('snapshot-tasks'))).toEqual(['rollback', 'delete']);
 });
 
@@ -117,7 +117,7 @@ test('a list that cannot be loaded does not read as empty', async ({ page }) => 
   await expect(section(page).getByText('pre-update', { exact: true })).toBeVisible();
   seen.broken = true;
   await page.reload();
-  await expect(section(page).getByRole('alert')).toContainText('Could not load the snapshots. The Proxmox host could not be reached.');
+  await expect(section(page).getByRole('alert')).toContainText(/Could not load the snapshots.*The Proxmox host could not be reached\./);
   await expect(section(page).getByText(/No snapshots/)).toHaveCount(0);
   seen.broken = false;
   await section(page).getByRole('button', { name: 'Try again' }).click();

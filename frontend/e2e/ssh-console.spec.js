@@ -166,7 +166,7 @@ test('tmux sessions are browsed, opened beside the shell, created and ended', as
   await connected(page);
   const menu = page.getByRole('button', { name: /^tmux/ });
   await menu.click();
-  await expect(page.getByText('2 windows, codex, active 5 min ago')).toBeVisible();
+  await expect(page.getByText('2 windows, codex, active 5 minutes ago')).toBeVisible();
   await page.getByRole('button', { name: /^work/ }).click();
   const tab = page.getByRole('tab', { name: 'work' });
   await expect(tab).toHaveAttribute('aria-selected', 'true');

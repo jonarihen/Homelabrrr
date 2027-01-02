@@ -30,12 +30,12 @@ export function connectionNotices(connection) {
   if (!connection) return [];
   const notices = [];
   if (connection.verify_tls === false && !connection.tls_fingerprint) {
-    notices.push({ tone: 'warn', text: 'TLS verification is OFF for this iLO. Credentials are sent to whoever answers at this address. Prefer adding the private CA certificate and re-enabling verification.' });
+    notices.push({ tone: 'warn', text: 'TLS verification is OFF for this iLO: its password goes to whoever answers at this address. Pin the certificate or add the private CA.' });
   }
   switch (connection.last_status) {
     case 'tls_failed':
       notices.push({ tone: 'error', text: connection.tls_fingerprint
-        ? 'The iLO presented a different certificate than the pinned one, so nothing was sent to it. If you replaced or regenerated the iLO certificate, fetch and confirm the new one under Edit Host; otherwise treat it as a possible impersonation.'
+        ? 'The iLO presented a different certificate than the pinned one, so nothing was sent to it. If you replaced the certificate of the iLO, fetch and confirm the new one where you edit the host. If you did not, somebody may be posing as it.'
         : connection.verify_tls === false
         ? 'The TLS handshake with the iLO failed even without certificate verification. Older iLO 4 firmware offers only legacy TLS settings that the backend refuses; update the iLO firmware.'
         : connection.has_ca_certificate
@@ -77,42 +77,40 @@ export function connectionNotices(connection) {
 // diagnosis (socket/TLS error code, HTTP status or Redfish path).
 export function testFailureText(body) {
   if (!body?.status) return body?.error || 'Connection test failed';
-  return `Connection test failed: ${connectionStatusText(body.status)}${body.detail ? ` — ${body.detail}` : ''}`;
+  return `Connection test failed: ${connectionStatusText(body.status)}${body.detail ? `, ${body.detail}` : ''}`;
 }
 
 export function tlsTrustText(connection) {
-  if (connection?.tls_fingerprint) return `pinned (SHA-256 ${connection.tls_fingerprint.slice(0, 11)}…)`;
-  if (connection?.verify_tls) return connection.has_ca_certificate ? 'verified (private CA)' : 'verified';
+  if (connection?.tls_fingerprint) return `Pinned (SHA-256 ${connection.tls_fingerprint.slice(0, 11)}…)`;
+  if (connection?.verify_tls) return connection.has_ca_certificate ? 'Verified (private CA)' : 'Verified';
   return 'NOT verified';
 }
 
 export function writePrivilegeText(capabilities) {
   // Discovery never writes to find out, so it can only ever report unverified.
-  return capabilities?.writePrivilege === 'unverified' ? 'unverified (proven only by an explicit controlled change)' : 'not tested';
+  return capabilities?.writePrivilege === 'unverified' ? 'Unverified until the mode is changed once' : 'Not tested';
+}
+
+// Anything a sensor itself calls wrong, in words, so that it is seen without opening the list.
+export function sensorTroubles(health) {
+  const all = [...(health?.temperatures || []), ...(health?.fans || []), ...(health?.powerSupplies || []), { name: 'Power redundancy', health: health?.powerRedundancy?.health }];
+  return all.filter((item) => item.health && item.health !== 'OK').map((item) => `${item.name}: ${item.health}`);
 }
 
 // One state for the telemetry panel. Order matters: an unsupported metric
 // or disabled collection is not "offline", and missing data is never zero.
 export function telemetryState(connection, telemetry) {
-  if (!telemetry) return { state: 'loading', text: 'Loading hardware history…' };
-  if (connection?.capabilities?.monitoring === 'unsupported') return { state: 'unsupported', text: 'This iLO does not report actual input watts' };
-  const latest = telemetry.latest;
-  if (!telemetry.collectionEnabled) {
-    return latest ? { state: 'disabled', text: 'Collection disabled · showing last stored reading' } : { state: 'disabled', text: 'Collection disabled' };
-  }
-  if (!latest) {
-    return telemetry.lastErrorCode
-      ? { state: 'offline', text: `No reading yet · last attempt failed (${telemetry.lastErrorCode})` }
-      : { state: 'no_data', text: 'Waiting for the first reading' };
-  }
+  if (!telemetry) return { state: 'loading', text: 'Loading the readings…' };
+  if (connection?.capabilities?.monitoring === 'unsupported') return { state: 'unsupported', text: 'This iLO does not report watts' };
+  const { latest } = telemetry;
+  const failed = telemetry.lastErrorCode ? telemetry.lastErrorCode.replaceAll('_', ' ') : '';
+  if (!telemetry.collectionEnabled) return { state: 'disabled', text: latest ? 'Not collecting, this is the last reading' : 'Not collecting' };
+  if (!latest) return failed ? { state: 'offline', text: `No reading yet, the last try failed (${failed})` } : { state: 'no_data', text: 'Waiting for the first reading' };
   if (latest.stale) {
-    return telemetry.lastErrorCode
-      ? { state: 'offline', text: `Offline · last reading ${formatAge(latest.ageSeconds)} old (${telemetry.lastErrorCode})` }
-      : { state: 'stale', text: `Stale · last reading ${formatAge(latest.ageSeconds)} old` };
+    const age = formatAge(latest.ageSeconds);
+    return failed ? { state: 'offline', text: `Offline, last reading ${age} ago (${failed})` } : { state: 'stale', text: `Stale, last reading ${age} ago` };
   }
-  return telemetry.lastErrorCode
-    ? { state: 'degraded', text: `Degraded · last attempt failed (${telemetry.lastErrorCode})` }
-    : { state: 'online', text: 'Collecting' };
+  return failed ? { state: 'degraded', text: `The last try failed (${failed})` } : { state: 'online', text: 'Collecting' };
 }
 
 export function formatAge(seconds) {
@@ -128,42 +126,9 @@ export function formatWatts(value) {
   return value == null || !Number.isFinite(Number(value)) ? '—' : `${Number(value).toFixed(0)} W`;
 }
 
-// Time-based chart geometry. Bins are placed by their timestamp within the
-// requested range; a missing bin breaks the line so outages show as gaps
-// instead of being bridged. Mode changes become vertical markers.
-export function buildPowerChart(telemetry, { width = 300, height = 85, pad = 5 } = {}) {
-  const points = Array.isArray(telemetry?.points) ? telemetry.points : [];
-  const start = Date.parse(telemetry?.range?.start);
-  const end = Date.parse(telemetry?.range?.end);
-  const binMs = Number(telemetry?.range?.binSeconds) * 1000;
-  if (!points.length || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !(binMs > 0)) {
-    return { segments: [], bands: [], markers: [], yMax: null };
-  }
-  // Number(null) is 0: treat absent values as missing, never as a zero reading.
-  const num = (value) => (value == null || value === '' ? NaN : Number(value));
-  const parsed = points.map((p) => ({ at: Date.parse(p.at), mean: num(p.mean_watts), min: num(p.min_watts), max: num(p.max_watts) }))
-    .filter((p) => Number.isFinite(p.at) && Number.isFinite(p.mean) && Number.isFinite(p.min) && Number.isFinite(p.max))
-    .sort((a, b) => a.at - b.at);
-  const yMax = Math.max(1, ...parsed.map((p) => p.max));
-  // Bins are labelled by their start; plot at the bin centre.
-  const x = (at) => Math.min(width, Math.max(0, ((at - start) / (end - start)) * width));
-  const y = (watts) => height - pad - (watts / yMax) * (height - 2 * pad);
-  const groups = [];
-  for (const p of parsed) {
-    const current = groups[groups.length - 1];
-    if (current && p.at - current[current.length - 1].at <= binMs * 1.5) current.push(p);
-    else groups.push([p]);
-  }
-  const fmt = (n) => n.toFixed(1);
-  const segments = groups.map((g) => g.map((p, i) => `${i ? 'L' : 'M'}${fmt(x(p.at + binMs / 2))},${fmt(y(p.mean))}`).join(' '));
-  const bands = groups.filter((g) => g.length > 1).map((g) => {
-    const top = g.map((p, i) => `${i ? 'L' : 'M'}${fmt(x(p.at + binMs / 2))},${fmt(y(p.max))}`).join(' ');
-    const bottom = [...g].reverse().map((p) => `L${fmt(x(p.at + binMs / 2))},${fmt(y(p.min))}`).join(' ');
-    return `${top} ${bottom} Z`;
-  });
-  const markers = (Array.isArray(telemetry?.modeChanges) ? telemetry.modeChanges : [])
-    .map((change) => ({ at: Date.parse(change.at), mode: change.mode, previousMode: change.previous_mode }))
-    .filter((m) => Number.isFinite(m.at) && m.at >= start && m.at <= end)
-    .map((m) => ({ ...m, x: Number(fmt(x(m.at))) }));
-  return { segments, bands, markers, yMax };
+/** The readings of the last day as the shared chart wants them. Number(null) is 0, so what is missing stays missing. */
+export function powerPoints(telemetry) {
+  const number = (value) => (value == null || value === '' ? NaN : Number(value));
+  return (telemetry?.points || []).map((point) => ({ at: point.at, watts: number(point.mean_watts), low: number(point.min_watts), high: number(point.max_watts) }))
+    .filter((point) => Number.isFinite(point.watts));
 }

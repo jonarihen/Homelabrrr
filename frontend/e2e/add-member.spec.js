@@ -43,7 +43,7 @@ test('a member with a role, a new network and a VM is one form, ending with a te
   const rows = form.getByRole('group', { name: /^VMs/ }).getByRole('checkbox');
   await expect(rows).toHaveCount(3);
   await expect(rows.last()).toBeDisabled();
-  await expect(form.getByText('VM 101, belongs to maja')).toBeVisible();
+  await expect(form.getByText('VM 101 on pve, belongs to maja')).toBeVisible();
   await form.getByRole('checkbox', { name: /web-01/ }).check();
   await expect(form.getByText('web-01 is on the network shop.')).toBeVisible();
   await form.getByRole('button', { name: 'Give the network too' }).click();
@@ -82,8 +82,8 @@ test('the link shows what it gives and suggests the name', async ({ page }) => {
   await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401, json: {} }));
   await page.route('**/api/auth/invite/one-time', (route) => route.fulfill({ json: { requires2fa: false, preset: { ...preset, username: 'tobias' } } }));
   await page.goto('/invite/one-time');
-  await expect(page.getByLabel('Choose a username')).toHaveValue('tobias');
-  await expect(page.getByText('VM: web-01')).toBeVisible();
+  await expect(page.getByLabel('Username')).toHaveValue('tobias');
+  await expect(page.getByText('web-01', { exact: true })).toBeVisible();
 });
 
 test('with a password one is made up, and a refusal keeps the form', async ({ page }) => {
@@ -99,6 +99,7 @@ test('with a password one is made up, and a refusal keeps the form', async ({ pa
   await expect(form.getByRole('textbox', { name: /^User name/ })).toHaveValue('tobias');
   await form.getByRole('button', { name: 'Add member' }).click();
   const done = page.getByRole('dialog', { name: 'tobias can sign in now' });
+  await expect(done).toBeVisible();
   const sent = seen.posts[1];
   expect(sent.to).toBe('users');
   await expect(done.getByLabel('Text to send')).toHaveValue(new RegExp(`User name: tobias\nPassword: ${sent.body.password}`));

@@ -193,3 +193,10 @@ test('fixed plus tariffs contracts require a fixed rate, VAT and valid component
   const withMargin = await post({ spotMarginDkkPerKwh: '0.050000' });
   assert.equal(withMargin.body.spot_margin_dkk_per_kwh, '0.050000');
 });
+
+test('a rate may be typed with a comma', async () => {
+  const created = await admin(request(app).post(`${base}/contracts`)).send({ label: 'Comma', kind: 'fixed_all_in', area: 'DK2',
+    validFrom: '2031-01-01T00:00:00Z', fixedDkkPerKwh: '2,5', fixedMonthlyOre: 0, fixedFeeAllocation: 'manual_share', fixedFeeManualShare: ' 0,25', provenance: 'fixture agreement', active: false });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual([created.body.fixed_dkk_per_kwh, created.body.fixed_fee_manual_share].map(Number), [2.5, 0.25]);
+});

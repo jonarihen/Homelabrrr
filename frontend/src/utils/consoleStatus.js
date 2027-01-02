@@ -5,7 +5,7 @@
 // never be resumed — it can only be replaced by minting a fresh token and
 // reconnecting. The panels use `canReconnect` to decide when to offer that.
 
-export const CONNECTING = 'Connecting...';
+export const CONNECTING = 'Connecting…';
 export const CONNECTED = 'Connected';
 export const DISCONNECTED = 'Disconnected';
 export const CONNECTION_LOST = 'Connection lost';
@@ -17,6 +17,9 @@ const RECONNECTABLE = new Set([DISCONNECTED, CONNECTION_LOST, CONNECTION_ERROR])
 export function isConnected(status) {
   return status === CONNECTED;
 }
+
+/** The tone of its light (components/Status.jsx). */
+export const consoleTone = (status) => (isConnected(status) ? 'ok' : canReconnect(status) ? 'danger' : status ? 'busy' : 'off');
 
 /**
  * True when a fresh connection attempt makes sense.

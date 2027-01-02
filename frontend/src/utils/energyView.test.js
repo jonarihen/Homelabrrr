@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dkk, fundingProgress, shiftMonth, currentMonth, wattPath, historyPath, savedMeterId, monthEstimateView } from './energyView.js';
+import { dkk, fundingProgress, shiftMonth, currentMonth, wattPath, historyPath, savedMeterId, monthEstimateView, localTime, hourTime, toZoneInput, fromZoneInput, boundary, period, powerHint, coverageHint } from './energyView.js';
 
 test('money and progress preserve unknowns and avoid misleading percentages', () => {
   assert.equal(dkk(null), 'Unknown');
@@ -37,11 +37,11 @@ test('time-based energy trend leaves gaps rather than connecting missing coverag
 import { basisLabel, costStatusLabel, decisionText, fundingStatusLabel, markerPositions, progressView, reasonText } from './energyView.js';
 
 test('decision text explains the resolved mode and reason in plain words', () => {
-  assert.equal(decisionText({ mode: 'dynamic', reason: 'price_high', validUntil: '2026-10-08T12:15:00Z' }), 'Dynamic: price exceeds the expensive-price limit until 14:15');
-  assert.equal(decisionText({ mode: 'high', reason: 'price_low' }), 'High: cheap-price boost');
+  assert.equal(decisionText({ mode: 'dynamic', reason: 'price_high', validUntil: '2026-10-08T12:15:00Z' }), 'Dynamic: the price is above the upper limit until 14:15');
+  assert.equal(decisionText({ mode: 'high', reason: 'price_low' }), 'High: the price is below the lower limit');
   assert.equal(decisionText({ mode: 'low', reason: 'schedule', validUntil: '2026-10-08T12:15:00Z' }), 'Low: weekly schedule');
-  assert.equal(decisionText({ mode: null, reason: 'paused' }), 'No mode selected: automation paused');
-  assert.equal(reasonText('drift_hold'), 'held after an external change');
+  assert.equal(decisionText({ mode: null, reason: 'paused' }), 'No mode selected: automation is paused');
+  assert.equal(reasonText('drift_hold'), 'held after a change on the server itself');
   assert.equal(reasonText('something_new'), 'something new');
 });
 test('basis and status labels are readable and never blank', () => {
@@ -49,7 +49,7 @@ test('basis and status labels are readable and never blank', () => {
   assert.match(basisLabel('spot_only_excluding_retail_additions'), /Spot price only/);
   assert.equal(basisLabel(null), 'Price basis not configured');
   assert.equal(costStatusLabel('finalized_partial'), 'Finalized, partial coverage');
-  assert.equal(fundingStatusLabel('recalculation_pending'), 'Recalculation pending');
+  assert.equal(fundingStatusLabel('recalculation_pending'), 'The cost changed, so the payments are matched again');
   assert.equal(costStatusLabel(undefined), 'Unavailable');
 });
 test('progress uses only the server percentage and rejects impossible values', () => {
@@ -87,4 +87,28 @@ test('monthEstimateView shows the guess with its range, or why there is none', (
   assert.equal(monthEstimateView({ status: 'insufficient_data', totalOre: null }).value, 'Not yet');
   assert.equal(monthEstimateView({ status: 'price_unavailable', totalOre: null }).note, 'A price is missing for part of the month.');
   assert.equal(monthEstimateView({ status: 'unavailable', totalOre: null }).note, 'The estimate could not be calculated.');
+});
+
+test('times are Danish wherever the browser is, in text and in date fields', () => {
+  assert.equal(localTime('2026-10-08T12:00:00Z'), '8 Oct 2026, 14:00');
+  assert.equal(localTime(null), 'Unknown');
+  assert.equal(hourTime('2026-10-08T22:15:00Z'), 'Fri 9 Oct, 00:15');
+  assert.equal(toZoneInput('2026-12-31T23:30:00Z'), '2027-01-01T00:30');
+  for (const at of ['2026-01-15T11:00:00.000Z', '2026-07-15T11:00:00.000Z', '2026-03-29T00:59:00.000Z', '2026-03-29T01:00:00.000Z', '2026-10-25T02:00:00.000Z']) {
+    assert.equal(fromZoneInput(toZoneInput(at)), at);
+  }
+  assert.equal(fromZoneInput(''), '');
+  assert.equal(boundary('2026-09-30T22:00:00Z'), '1 Oct 2026');
+  assert.equal(period('2026-08-31T22:00:00Z', '2026-09-30T22:00:00Z'), '1 Sept 2026 to 30 Sept 2026');
+  assert.equal(boundary('2026-09-30T20:00:00Z'), '30 Sept 2026, 22:00');
+});
+test('the watts say how fresh they are and how many servers they cover', () => {
+  const now = Date.parse('2026-10-08T12:05:00Z');
+  const at = { observedAt: '2026-10-08T12:00:00Z', monitoredHosts: 1, configuredHosts: 3 };
+  assert.equal(powerHint({ status: 'measured', ...at }, now), 'All servers, read 5 minutes ago');
+  assert.equal(powerHint({ status: 'partial', ...at }, now), '1 of 3 servers, read 5 minutes ago');
+  assert.equal(powerHint({ status: 'unconfigured' }), 'No server is measured yet.');
+  assert.equal(powerHint(undefined), 'No fresh reading.');
+  assert.equal(coverageHint({ coveragePercent: 99.6, retiredHostsInPeriod: 1 }), '100% of the time measured, with 1 retired server');
+  assert.equal(coverageHint({ coveragePercent: null }), 'Nothing measured.');
 });

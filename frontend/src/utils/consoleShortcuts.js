@@ -18,10 +18,10 @@ export const inField = (element) => element.isContentEditable
 
 // What the "?" of a workspace lists.
 export const SHORTCUTS = [
-  { title: 'Servers', keys: [
+  { title: 'VMs', keys: [
     ['Quick switch', 'Ctrl + K'],
-    ['Previous or next server', 'Ctrl + Shift + ↑ / ↓'],
-    ['Split view, or back to one server', KEYS_FOR.split],
+    ['Previous or next VM', 'Ctrl + Shift + ↑ / ↓'],
+    ['Split view, or back to one VM', KEYS_FOR.split],
     ['Swap the two sides', KEYS_FOR.swap],
   ] },
   { title: 'Terminals', keys: [
@@ -34,7 +34,7 @@ export const SHORTCUTS = [
     ['From the search field back to the terminal', 'Esc'],
   ] },
   { title: 'With the focus on it', keys: [
-    ['Move a server', 'Alt + Shift + ↑ / ↓'],
+    ['Move a VM', 'Alt + Shift + ↑ / ↓'],
     ['Move a tab', 'Alt + Shift + ← / →'],
     ['Move the divider of a split', '← / →'],
     ['Put the divider in the middle', 'Enter'],

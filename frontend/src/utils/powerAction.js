@@ -10,6 +10,15 @@ export function powerQuestion(action, name) {
   }[action];
 }
 
+/** The same for several at once, which says which ones they are. */
+export function manyQuestion(action, names) {
+  const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return {
+    shutdown: { title: `Shut down ${names.length} VMs`, message: `Shut down ${list}? They cannot be reached until someone starts them again.`, confirmLabel: 'Shut down' },
+    stop: { title: `Stop ${names.length} VMs`, message: `Cut the power of ${list}? Unsaved data in them is lost. Use Shut down for a clean stop.`, confirmLabel: 'Stop', danger: true },
+  }[action];
+}
+
 export const WATCHING = { start: 'Starting…', reboot: 'Rebooting…', shutdown: 'Shutting down…', stop: 'Stopping…' };
 // Proxmox itself gives up on an operating system that does not react after three minutes.
 const GIVE_UP_SECONDS = 200;

@@ -62,7 +62,7 @@ test('the agent is switched on from the settings, then the VM rebooted', async (
 
   const dialog = page.getByRole('dialog', { name: 'Guest agent' });
   await expect(dialog.getByLabel('Use the QEMU guest agent')).toBeChecked();
-  await expect(dialog.getByText(/must also be installed inside the guest/)).toBeVisible();
+  await expect(dialog.getByText(/must also be installed in the VM/)).toBeVisible();
   await dialog.getByLabel('Trim after a disk move or migration').check();
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByText(/takes effect after a reboot from the portal/)).toBeVisible();
@@ -79,7 +79,7 @@ test('a silent agent explains the risk and how to install it', async ({ page }) 
   await openVm(page, { agent: () => ({ state: 'not_responding', canConfigure: true, restartRequired: false, settings }) });
   const section = page.locator('#vm-guest');
   await expect(section.getByText(/Shutdown and Reboot can time out/)).toBeVisible();
-  await section.getByRole('button', { name: 'Fedora / RHEL' }).click();
+  await section.getByLabel(/Install it in the VM/).selectOption('Fedora / RHEL');
   await expect(section.getByText(/dnf install -y qemu-guest-agent/)).toBeVisible();
 });
 

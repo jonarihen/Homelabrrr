@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '../../api.js';
+import { Switch } from '../../components/Field.jsx';
 import { Button, Row, Rows, Section } from '../../components/sections.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 import { describeBackupSchedule } from '../../utils/backupSchedule.js';
 import BackupScheduleModal from './BackupScheduleModal.jsx';
 
-const Problem = ({ children }) => children && <span role="alert" className="mt-1 block text-red-300">{children}</span>;
+const Problem = ({ children }) => children && <span role="alert" className="mt-1 block text-red-400">{children}</span>;
 
 function Schedule({ base }) {
   const confirm = useConfirm();
@@ -47,12 +48,12 @@ function Schedule({ base }) {
   return (
     <>
       <Row title={title} about={<>
-        {off && <span className="block text-yellow-300">Switched off: an administrator has turned automatic backups off for the whole portal.</span>}
-        {!off && details.map(({ text, bad }) => <span key={text} className={`block ${bad ? 'text-yellow-300' : ''}`}>{text}</span>)}
+        {off && <span className="block text-yellow-400">Switched off: an administrator has turned automatic backups off for the whole portal.</span>}
+        {!off && details.map(({ text, bad }) => <span key={text} className={`block ${bad ? 'text-yellow-400' : ''}`}>{text}</span>)}
         <Problem>{error}</Problem>
       </>}>
         {canEdit && schedule && <Button onClick={remove} aria-label="Remove the backup schedule">Remove</Button>}
-        {canEdit && !off && <Button kind={schedule ? 'plain' : 'primary'} onClick={() => setEditing(true)} disabled={!storages?.length}>{schedule ? 'Change' : 'Set up'}</Button>}
+        {canEdit && !off && <Button onClick={() => setEditing(true)} disabled={!storages?.length}>{schedule ? 'Change' : 'Set up'}</Button>}
       </Row>
       {editing && <BackupScheduleModal url={url} schedule={schedule} storages={storages} onClose={() => setEditing(false)} onSaved={load} />}
     </>
@@ -78,10 +79,7 @@ function Reminder({ base, initial }) {
       Shown on your overview when there is no backup from the last 14 days. Switch it off for a VM that needs none.
       <Problem>{error}</Problem>
     </>}>
-      <label className="flex items-center gap-2 text-xs text-gray-200 pointer-coarse:min-h-10">
-        <input type="checkbox" role="switch" aria-label="Remind me of missing backups" checked={enabled} disabled={saving || !initial.canChange} onChange={(e) => change(e.target.checked)} className="h-4 w-4 accent-orange-600" />
-        {enabled ? 'On' : 'Off'}
-      </label>
+      <Switch aria-label="Remind me of missing backups" checked={enabled} disabled={saving || !initial.canChange} onChange={(e) => change(e.target.checked)} />
     </Row>
   );
 }

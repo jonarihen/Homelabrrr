@@ -25,23 +25,28 @@ test('a new token comes with a line to try it and the calls it may make', async 
   });
   await page.goto('/account/api');
   await expect(page.getByText(`${baseURL}/api`, { exact: true })).toBeVisible();
-  await page.getByText('What a token with these rights can call').click();
-  await expect(page.getByText('GET /api/vms', { exact: true })).toBeVisible();
-  await expect(page.getByText('POST /api/vms/:node/:vmid/action')).toHaveCount(0);
-  await page.getByLabel('Operate VMs').check();
-  await expect(page.getByText('POST /api/vms/:node/:vmid/action')).toBeVisible();
-  await expect(page.getByText('{"action":"reboot"}')).toBeVisible();
+  await button(page, 'New token').click();
+  const dialog = page.getByRole('dialog', { name: 'New token' });
+  await dialog.getByText('What a token with these rights can call').click();
+  await expect(dialog.getByText('GET /api/vms', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('POST /api/vms/:node/:vmid/action')).toHaveCount(0);
+  await dialog.getByLabel('Operate VMs').check();
+  await expect(dialog.getByText('POST /api/vms/:node/:vmid/action')).toBeVisible();
+  await expect(dialog.getByText('{"action":"reboot"}')).toBeVisible();
+  await expect(dialog.getByLabel('Administer the portal')).toHaveCount(0); // only for administrators
 
-  await page.getByLabel('Token name').fill('ci');
-  await button(page, 'Create Token').click();
+  await dialog.getByLabel('Name', { exact: true }).fill('ci');
+  await dialog.getByLabel('Expires').selectOption('Never');
+  await dialog.getByRole('button', { name: 'Create token' }).click();
   await button(page, 'Copy the command').click();
+  expect(asked).toEqual([{ name: 'ci', expiresInDays: null, scopes: ['read', 'vm:operate'] }]);
   await expect(button(page, 'Copied')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`curl -H 'Authorization: Bearer hlr_demo' ${baseURL}/api/vms`);
-  // The list is about the token that was made, not about the next one.
-  await expect(page.getByLabel('Operate VMs')).not.toBeChecked();
+  // The list is about the token that was made, and about every right once it is saved.
+  await page.getByText('What a token with these rights can call').click();
   await expect(page.getByText('POST /api/vms/:node/:vmid/action')).toBeVisible();
   await expect(page.getByText('POST /api/websites/sites')).toHaveCount(0);
   await button(page, 'I have saved it, close this').click();
   await expect(page.getByText('hlr_demo')).toHaveCount(0);
-  await expect(page.getByText('POST /api/vms/:node/:vmid/action')).toHaveCount(0);
+  await expect(page.getByText('POST /api/websites/sites')).toBeVisible();
 });

@@ -24,7 +24,7 @@ Administrator routes (`requireAdmin`):
 - `PUT /admin/household-share` `{ mode: off|invoiced|paid }` — recent reauthentication and same-origin required, audited. Default (and any unknown stored value) is `off`. When on, members see only the chosen total of the non-void settlement bills (or, if none, advance bills) covering exactly that month, plus kind and paid status. The setting is read on every request, so turning it off hides the total immediately; there is no server cache.
 - `GET /admin/export.csv?from=YYYY-MM&to=YYYY-MM` — recent reauthentication required, audited. Every cost-statement and allocation revision in the range with selected calculation fields only (never the raw statement JSON, which embeds household comparison/bill details). Allocations are live-only, so sandbox money never appears. The PayPal ledger has its own export at `/api/payments/admin/export.csv`.
 
-The member UI lives at `/energy`; administrators additionally see the setup/coverage panel, the sharing toggle and the exports there.
+The member UI lives at `/energy`; administrators additionally see the state of the sources, the sharing choice and the exports there, under **Administration** (`/energy/admin`).
 
 ## Month estimate
 

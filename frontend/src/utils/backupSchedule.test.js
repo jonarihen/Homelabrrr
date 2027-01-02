@@ -8,7 +8,7 @@ test('a schedule is one sentence with its next run and last result', () => {
   const { title, details } = describeBackupSchedule(schedule, 'Europe/Copenhagen');
   assert.equal(title, 'Every day at 03:00, keeps 7');
   assert.equal(details.length, 1);
-  assert.match(details[0].text, /^Next: Sun.* 3 Jan[^(]*, to nas$/);
+  assert.match(details[0].text, /^Next: 3 Jan 2027, \d\d:\d\d, to nas$/);
   // Somewhere else the clock shows another time than the schedule.
   assert.match(describeBackupSchedule(schedule, 'Asia/Tokyo').details[0].text, / your time \(03:00 in Europe\/Copenhagen\), to nas$/);
   assert.equal(describeBackupSchedule({ ...schedule, days: 0b0101010, keep: 1 }).title, 'Mon, Wed, Fri at 03:00, keeps 1');

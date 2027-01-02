@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api.js';
 import ErrorCallout from './ErrorCallout.jsx';
 import Modal from './Modal.jsx';
-import { Button } from './sections.jsx';
+import { Input } from './Field.jsx';
+import Meter from './Meter.jsx';
+import { Button, IconButton } from './sections.jsx';
 import FileEditor from './files/FileEditor.jsx';
 import FileList from './files/FileList.jsx';
 import ImagePreview from './files/ImagePreview.jsx';
 import PathField from './files/PathField.jsx';
-import { ICONS, IconButton } from './files/icons.jsx';
+import { FINGER_ICON, ICONS } from './files/icons.jsx';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import { normalizeApiError } from '../utils/apiError.js';
@@ -46,23 +48,23 @@ function saveAs(blob, name) {
 function ReplaceDialog({ names, others, onChoose, onClose }) {
   const one = names.length === 1;
   return (
-    <Modal title={one ? 'Replace this file?' : 'Replace these files?'} onClose={onClose} size="sm">
-      <div className="space-y-4 p-5">
-        <p className="break-words text-sm text-gray-300">
-          {one ? <><span className="font-mono text-gray-100">{names[0]}</span> is already in this folder.</> : `${names.length} of your files are already in this folder:`}
-        </p>
-        {!one && (
-          <ul className="max-h-40 overflow-y-auto border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-xs text-gray-300">
-            {names.map((name, i) => <li key={i} className="break-all py-0.5">{name}</li>)}
-          </ul>
-        )}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button autoFocus onClick={onClose}>Cancel</Button>
-          {others > 0 && <Button onClick={() => onChoose('skip')}>{one ? 'Skip it' : 'Skip them'}</Button>}
-          <Button onClick={() => onChoose('keep')}>Keep both</Button>
-          <Button kind="danger" onClick={() => onChoose('replace')}>Replace</Button>
-        </div>
-      </div>
+    <Modal
+      title={one ? 'Replace this file?' : 'Replace these files?'} onClose={onClose} size="sm"
+      actions={<>
+        <Button autoFocus onClick={onClose}>Cancel</Button>
+        {others > 0 && <Button onClick={() => onChoose('skip')}>{one ? 'Skip it' : 'Skip them'}</Button>}
+        <Button onClick={() => onChoose('keep')}>Keep both</Button>
+        <Button kind="destroy" onClick={() => onChoose('replace')}>Replace</Button>
+      </>}
+    >
+      <p className="break-words text-sm text-gray-400">
+        {one ? <><span className="font-mono text-gray-100">{names[0]}</span> is already in this folder.</> : `${names.length} of your files are already in this folder:`}
+      </p>
+      {!one && (
+        <ul className="max-h-40 overflow-y-auto border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-xs text-gray-100">
+          {names.map((name, i) => <li key={i} className="break-all py-0.5">{name}</li>)}
+        </ul>
+      )}
     </Modal>
   );
 }
@@ -74,15 +76,9 @@ const NOT_SHOWN = {
 };
 function NotShownDialog({ file, onDownload, onClose }) {
   return (
-    <Modal title="Download this file?" onClose={onClose} size="sm">
-      <div className="space-y-4 p-5">
-        <p className="break-all font-mono text-sm text-gray-100">{file.name}</p>
-        <p className="text-sm text-gray-300">{NOT_SHOWN[file.why](file)}</p>
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" autoFocus onClick={onDownload}>Download</Button>
-        </div>
-      </div>
+    <Modal title="Download this file?" onClose={onClose} size="sm" actions={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" autoFocus onClick={onDownload}>Download</Button></>}>
+      <p className="break-all font-mono text-sm text-gray-100">{file.name}</p>
+      <p className="text-sm text-gray-400">{NOT_SHOWN[file.why](file)}</p>
     </Modal>
   );
 }
@@ -585,7 +581,7 @@ export default function SFTPBrowser({ vm, token, onReconnect, active = true, foc
     <div
       ref={rootRef}
       tabIndex={-1}
-      className={`relative h-full min-h-0 outline-none! ${dragOver ? 'ring-2 ring-inset ring-blue-500/50' : ''}`}
+      className={`relative h-full min-h-0 outline-none! ${dragOver ? 'ring-2 ring-inset ring-orange-700' : ''}`}
       onKeyDown={onKeyDown}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -601,10 +597,10 @@ export default function SFTPBrowser({ vm, token, onReconnect, active = true, foc
             type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter" aria-label="Filter this folder"
             onKeyDown={(e) => { if (e.key === 'Escape' && filter) { e.stopPropagation(); setFilter(''); } }}
             autoComplete="off" autoCapitalize="off" spellCheck="false"
-            className="h-9 w-36 min-w-0 border border-gray-800 bg-gray-950 px-3 text-xs text-gray-100 scheme-dark @max-2xl:flex-1 pointer-coarse:h-11"
+            className="h-9 w-36 min-w-0 border border-gray-700 bg-gray-800 px-3 text-[13px] text-gray-100 scheme-dark focus:border-orange-600 focus:outline-none @max-2xl:flex-1 pointer-coarse:h-11"
           />
-          <IconButton label="Refresh" icon={ICONS.refresh} onClick={() => lookAgain()} />
-          <IconButton label="New folder" icon={ICONS.newFolder} onClick={() => setShowMkdir(!showMkdir)} disabled={mutationsDisabled} />
+          <IconButton className={FINGER_ICON} label="Refresh" icon={ICONS.refresh} onClick={() => lookAgain()} />
+          <IconButton className={FINGER_ICON} label="New folder" icon={ICONS.newFolder} onClick={() => setShowMkdir(!showMkdir)} disabled={mutationsDisabled} />
           <Button kind="primary" onClick={() => fileInputRef.current?.click()} disabled={mutationsDisabled || uploading} className="h-9 pointer-coarse:h-11">
             {uploading ? 'Uploading…' : 'Upload'}
           </Button>
@@ -624,10 +620,10 @@ export default function SFTPBrowser({ vm, token, onReconnect, active = true, foc
 
         {showMkdir && (
           <form className="flex shrink-0 items-center gap-2 border-b border-gray-800 bg-gray-900 px-3 py-2" onSubmit={(e) => { e.preventDefault(); createDir(); }}>
-            <input
+            <Input
               value={mkdirName} onChange={(e) => setMkdirName(e.target.value)} placeholder="New folder name" aria-label="New folder name" autoFocus
               onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setShowMkdir(false); setMkdirName(''); } }}
-              autoComplete="off" autoCapitalize="off" spellCheck="false" className="input min-w-0 flex-1 !py-1.5"
+              autoComplete="off" autoCapitalize="off" spellCheck="false" className="min-w-0 flex-1"
             />
             <Button type="submit" kind="primary" disabled={mutationsDisabled}>Create</Button>
             <Button onClick={() => { setShowMkdir(false); setMkdirName(''); }}>Cancel</Button>
@@ -636,27 +632,21 @@ export default function SFTPBrowser({ vm, token, onReconnect, active = true, foc
 
         {uploadProgress && (
           <div className="shrink-0 border-b border-gray-800 bg-gray-900 px-4 py-2">
-            <div className="flex items-center justify-between gap-3 text-xs text-gray-400">
-              <span className="truncate">
-                Uploading <span className="text-gray-100">{uploadProgress.name}</span>
-                {uploadProgress.total > 1 && ` (${uploadProgress.index} of ${uploadProgress.total})`}
-              </span>
-              {/* At 100% the browser is done sending but the backend is still
-                  flushing to the guest — say so instead of sitting on "100%". */}
-              <span className="shrink-0 font-mono">{uploadProgress.percent === 100 ? 'Writing…' : `${uploadProgress.percent}%`}</span>
-            </div>
-            <div className="mt-1.5 h-1 overflow-hidden bg-gray-800">
-              <div className="h-full bg-orange-600 transition-[width] duration-150" style={{ width: `${uploadProgress.percent}%` }} />
-            </div>
+            {/* At 100% the browser is done sending but the backend is still
+                flushing to the guest — say so instead of sitting on "100%". */}
+            <Meter
+              percent={uploadProgress.percent} text={uploadProgress.percent === 100 ? 'Writing…' : `${uploadProgress.percent}%`} warn={101} danger={101}
+              label={<>Uploading <span className="break-all text-gray-100">{uploadProgress.name}</span>{uploadProgress.total > 1 && ` (${uploadProgress.index} of ${uploadProgress.total})`}</>}
+            />
           </div>
         )}
 
         {error && <div className="shrink-0 whitespace-pre-line px-3 py-2"><ErrorCallout error={error} /></div>}
 
         {sessionExpired && (
-          <div role="alert" className="flex shrink-0 items-center gap-3 border-b border-gray-800 bg-gray-900 px-4 py-2 text-xs text-gray-200">
+          <div role="alert" className="flex shrink-0 items-center gap-3 border-b border-l-2 border-gray-800 border-l-yellow-500 bg-gray-900 px-4 py-2 text-[13px] text-gray-100">
             <p className="min-w-0 flex-1">The file browser session expired. Reconnect to keep browsing.</p>
-            {onReconnect && <Button kind="primary" onClick={reconnect} disabled={reconnecting}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</Button>}
+            {onReconnect && <Button kind="primary" onClick={reconnect} busy={reconnecting}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</Button>}
           </div>
         )}
 
@@ -707,7 +697,7 @@ export default function SFTPBrowser({ vm, token, onReconnect, active = true, foc
       )}
 
       {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-orange-600 bg-orange-500/10">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center border-2 border-dashed border-orange-600 bg-orange-950">
           <p className="text-sm font-medium text-gray-100">Drop files to upload</p>
         </div>
       )}

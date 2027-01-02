@@ -1,5 +1,28 @@
 # Changelog
 
+## 2027-01-02 — One design for the whole portal
+
+- Every page now looks and works like the VM page: names as they are instead of capitals, text that is easy to read, visible borders, and one orange button for the main thing on a page.
+- **Overview** shows your VMs, what needs attention and the notices first. Hosts and setup come last.
+- **My VMs** shows up to 6 VMs as cards and more as a table you can sort. Select several to start, shut down or restart them from a bar at the bottom.
+- **New VM** is one form. What you have used and what the new VM adds stay in view, and nothing has to be typed again after a mistake.
+- Tables turn into cards on a phone instead of scrolling sideways, and the menu, buttons and fields are large enough for a finger everywhere.
+- Administration: **Members** (before: Users), **Networks** (VLANs), **Network rules** (Policies), **Port forwards**, **Proxmox hosts**. The same words are used in the menu, on the pages and in messages.
+- Energy, support payments and the account page have tabs instead of one long page.
+- The portal brings its own fonts and loads nothing from Google any more.
+- Fixed: a planned maintenance ended an hour or two late. Previewing power rules threw unsaved changes away. Changing the PayPal account cleared the webhook ID. Commas could not be typed in lists of a workflow. A pasted sign-in code with a space was cut off.
+
+![Overview](docs/screenshots/changelog/2027-01-02-design-overview.png)
+![My VMs](docs/screenshots/changelog/2027-01-02-design-vms.png)
+![New VM](docs/screenshots/changelog/2027-01-02-design-new-vm.png)
+![A VM](docs/screenshots/changelog/2027-01-02-design-vm.png)
+![Members](docs/screenshots/changelog/2027-01-02-design-members.png)
+![Proxmox hosts](docs/screenshots/changelog/2027-01-02-design-hosts.png)
+![Network rules](docs/screenshots/changelog/2027-01-02-design-rules.png)
+![Energy and budget](docs/screenshots/changelog/2027-01-02-design-energy.png)
+![Overview on a phone](docs/screenshots/changelog/2027-01-02-design-overview-phone.png)
+![My VMs on a phone](docs/screenshots/changelog/2027-01-02-design-vms-phone.png)
+
 ## 2027-01-02 — Full disks: the alert goes when there is room again
 
 - The alert on the page of a VM follows what the VM reports right now, also after **Refresh**. On the overview and in My VMs it goes within a few minutes. Before, it could stay for up to 15 minutes.
@@ -54,6 +77,7 @@
 ![Members and VMs of a network](docs/screenshots/changelog/2027-01-02-network-usage.png)
 ![Adding a member](docs/screenshots/changelog/2027-01-02-add-member.png)
 ![The text to send](docs/screenshots/changelog/2027-01-02-add-member-text.png)
+
 ## 2027-01-02 — Automatic backups stay off until you switch them on
 
 - The portal no longer offers backups at set times by itself. An administrator switches them on under Operations. While they are off, it starts and deletes no backups, does not read the lists of backups in the background, and reminds nobody of missing ones. That is right where Proxmox jobs or a Proxmox Backup Server take care of it.

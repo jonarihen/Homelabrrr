@@ -261,23 +261,23 @@ test('when the shells are gone, a phone starts a new one and says so', async ({ 
 test('one bar holds the servers and the actions, and nothing sticks out', async ({ page }) => {
   const { seen } = await setup(page);
   await prompt(page);
-  await page.getByRole('button', { name: 'Servers, api-01' }).tap();
+  await page.getByRole('button', { name: 'VMs, api-01' }).tap();
   const sheet = page.getByRole('dialog', { name: 'Storefront' });
   await expect(sheet.getByRole('button', { name: 'api-01, Connected' })).toHaveAttribute('aria-current', 'true');
-  await sheet.getByRole('button', { name: 'db-01, On demand' }).tap();
-  await expect(page.getByRole('button', { name: 'Servers, db-01' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'db-01, Not connected' }).tap();
+  await expect(page.getByRole('button', { name: 'VMs, db-01' })).toBeVisible();
   await expect.poll(() => seen.connects.length).toBe(2);
   // Output elsewhere shows on the button that leads there.
   seen.sockets[0].print('done');
-  await page.getByRole('button', { name: 'Servers, db-01' }).tap();
+  await page.getByRole('button', { name: 'VMs, db-01' }).tap();
   await expect(sheet.getByRole('button', { name: 'api-01, Connected' })).toHaveAccessibleDescription('New output');
-  await sheet.getByRole('button', { name: 'Add a server' }).tap();
+  await sheet.getByRole('button', { name: 'Open another VM' }).tap();
   await page.getByRole('button', { name: 'Open web-01' }).tap();
-  await expect(page.getByRole('button', { name: 'Servers, web-01' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'VMs, web-01' })).toBeVisible();
   await expect.poll(() => seen.project.layout.servers.length).toBe(3);
   await page.getByRole('button', { name: 'More actions' }).tap();
-  await page.getByRole('menuitem', { name: 'Close server' }).tap();
-  await page.getByRole('button', { name: 'Close server', exact: true }).tap();
+  await page.getByRole('menuitem', { name: 'Close web-01' }).tap();
+  await page.getByRole('button', { name: 'Close console', exact: true }).tap();
   await expect.poll(() => seen.project.layout.servers.length).toBe(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
@@ -299,7 +299,7 @@ test('the open tab is in view with its close button, however many there are', as
 test('Back keeps the sessions, and asks where that is not possible', async ({ page }) => {
   const { seen } = await setup(page, { url: '/welcome' });
   await page.getByRole('button', { name: 'Open navigation' }).tap();
-  await page.getByRole('link', { name: 'SSH Workspaces' }).tap();
+  await page.getByRole('link', { name: 'SSH workspaces' }).tap();
   await page.getByRole('link', { name: 'Resume' }).tap();
   await prompt(page);
   // The list of workspaces is the same page, so going there ends them.

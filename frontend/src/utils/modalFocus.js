@@ -74,7 +74,7 @@ function focusInitial(entry, moveOn = false) {
   const activeElement = dialog.ownerDocument.activeElement;
   if (!moveOn && dialog.contains(activeElement) && activeElement.closest('[role="dialog"]') === dialog && canFocus(activeElement)) return;
   const elements = getFocusableElements(dialog);
-  const target = elements.find((element) => element.hasAttribute('autofocus'))
+  const target = (!moveOn && elements.find((element) => element === entry.start || element.hasAttribute('autofocus')))
     || elements.find((element) => content.contains(element))
     || dialog;
   // What had the focus was replaced. A finger did not ask for the keyboard that
@@ -114,15 +114,16 @@ function waitForControl(entry) {
   return true;
 }
 
-export function refreshModalFocus(dialog) {
+export function refreshModalFocus(dialog, content) {
   const entry = modalStates.get(dialog?.ownerDocument)?.entries.at(-1);
   if (!entry || entry.dialog !== dialog) return;
+  if (content) entry.content = content;
   const { waiting } = entry;
   // What it waited for is gone: on to what took its place.
   if (!waitForControl(entry)) focusInitial(entry, !!waiting && dialog.ownerDocument.activeElement === dialog);
 }
 
-export function activateModal({ dialog, content, trigger, onClose }) {
+export function activateModal({ dialog, content, trigger, start = null, onClose }) {
   const doc = dialog.ownerDocument;
   let state = modalStates.get(doc);
   if (!state) {
@@ -152,7 +153,7 @@ export function activateModal({ dialog, content, trigger, onClose }) {
     doc.addEventListener('keydown', state.keydown, true);
     doc.addEventListener('focusin', state.focusin, true);
   }
-  const entry = { dialog, content, trigger, onClose, lastFocused: null, waiting: null };
+  const entry = { dialog, content, trigger, start, onClose, lastFocused: null, waiting: null };
   const childIndex = state.entries.findIndex((other) => dialog.contains(other.dialog));
   state.entries.splice(childIndex === -1 ? state.entries.length : childIndex, 0, entry);
   const unlock = lockBackgroundScroll(doc, dialog);

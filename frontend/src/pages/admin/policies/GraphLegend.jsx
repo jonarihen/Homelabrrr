@@ -1,34 +1,19 @@
-import { SERVICES, SERVICE_COLORS, DENY_COLOR, badgeStyle } from './services.js';
+// The three kinds of line on the map, told apart by more than their colour.
+export const LINES = {
+  all: { stroke: 'var(--ink-2)', say: 'allows everything' },
+  some: { stroke: 'var(--ink-2)', strokeDasharray: '7 5', say: 'allows some services' },
+  blocked: { stroke: 'var(--danger)', strokeDasharray: '2 5', say: 'blocks' },
+};
 
-export default function GraphLegend({ usedServices, hasDeny }) {
+export default function GraphLegend() {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {SERVICES.map(service => {
-        const used = !usedServices || usedServices.has(service.name);
-        return (
-          <span
-            key={service.name}
-            title={used ? undefined : 'No policy currently uses this service'}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em] transition-opacity ${used ? '' : 'opacity-40'}`}
-            style={badgeStyle(service.name)}
-          >
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: SERVICE_COLORS[service.name] }}
-            />
-            {service.label}
-          </span>
-        );
-      })}
-      {hasDeny && (
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.16em]"
-          style={badgeStyle('DENY', 'deny')}
-        >
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: DENY_COLOR }} />
-          Deny
-        </span>
-      )}
-    </div>
+    <ul className="flex flex-wrap gap-x-5 gap-y-1">
+      {Object.entries(LINES).map(([kind, { say, ...line }]) => (
+        <li key={kind} className="flex items-center gap-2">
+          <svg aria-hidden="true" className="h-2 w-8"><line x1="0" y1="4" x2="32" y2="4" strokeWidth="2" {...line} /></svg>
+          {say}
+        </li>
+      ))}
+    </ul>
   );
 }

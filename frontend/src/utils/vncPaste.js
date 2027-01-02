@@ -41,16 +41,14 @@ export function pressInVnc(rfb, key, held = {}) {
   for (const name of down.reverse()) rfb.sendKey(HELD[name], null, false);
 }
 
+/** The text of the clipboard, or null where the browser does not let the page read it. */
 export async function readClipboardText() {
   if (navigator.clipboard?.readText) {
     try {
       return await navigator.clipboard.readText();
-    } catch {
-      // Permission denied or unsupported (e.g. older Firefox) — fall through
-      // to a manual prompt, which still lets the user Ctrl+V the text in.
-    }
+    } catch { /* permission denied, or not supported, as in an older Firefox */ }
   }
-  return window.prompt('Paste the text to send to the VM:') ?? '';
+  return null;
 }
 
 // Types `text` into the guest one key press/release at a time. The small

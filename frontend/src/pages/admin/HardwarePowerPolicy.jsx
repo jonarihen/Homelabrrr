@@ -1,284 +1,254 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '../../api.js';
+import Callout, { Empty, Loading } from '../../components/Callout.jsx';
+import DayPicker from '../../components/DayPicker.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Checkbox, Input, Select } from '../../components/Field.jsx';
+import Fold from '../../components/Fold.jsx';
+import FormDialog from '../../components/FormDialog.jsx';
+import { Button, Panel, Row, Rows } from '../../components/sections.jsx';
+import Status from '../../components/Status.jsx';
+import Table from '../../components/Table.jsx';
+import TimezoneField from '../../components/TimezoneField.jsx';
+import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
+import { capital, hourTime, localTime, quantity, reasonText } from '../../utils/energyView.js';
 import { manualPowerDurationRequest } from '../../utils/manualPowerDuration.js';
-import { POWER_MODES as modes, controlStatusLines, modeLabel, outcomeLabel, policyRequest } from '../../utils/powerPolicyView.js';
 import { displayNode } from '../../utils/nodeRef.js';
-import { useConfirm } from '../../contexts/FeedbackContext.jsx';
+import { POWER_MODES, controlStatusLines, modeLabel, outcomeLabel, policyRequest } from '../../utils/powerPolicyView.js';
 
-const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const toneClass = { warning: 'text-amber-400', error: 'text-red-400', info: 'text-gray-400' };
-const BTN = 'shrink-0 border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
-const BTN_ACCENT = 'shrink-0 border border-orange-500/40 px-3 py-1.5 text-xs font-medium text-orange-400 transition-colors hover:bg-orange-500/10 disabled:cursor-not-allowed disabled:opacity-50';
-const BTN_DANGER = 'shrink-0 border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50';
-const SUBPANEL = 'space-y-4 border border-gray-800 bg-gray-800/40 p-4';
-const SUBHEAD = 'text-sm font-semibold text-gray-100';
-const CHIP = 'border px-2 py-1 text-xs';
-const TH = 'px-3 py-2 text-left font-medium';
-const TD = 'px-3 py-2';
-const preset = () => [
+const ALL = '/admin/power-control/global/pause';
+const FEW = 48;
+const TONES = { warning: 'warning', error: 'danger', info: 'info' };
+const suggested = () => [
   { days: 0b0111110, start: '16:00', end: '02:00', mode: 'high' },
   { days: 0b1000001, start: '12:00', end: '22:00', mode: 'high' },
 ];
-const copenhagenTime = (value) => value ? new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Copenhagen', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-  timeZoneName: 'shortOffset',
-}).format(new Date(value)) : 'Not known';
+const fresh = (policy) => ({ ...policy, schedule: structuredClone(policy.schedule), pricePolicy: structuredClone(policy.pricePolicy) });
+const same = (a, b) => JSON.stringify({ ...policyRequest(a), version: 0 }) === JSON.stringify({ ...policyRequest(b), version: 0 });
 
-// Label wrapping a control (including ModeSelect, which Field cannot tag by id).
-function Lbl({ text, className = '', children }) {
-  return <label className={`block ${className}`}><span className="mb-1.5 block text-xs text-gray-400">{text}</span>{children}</label>;
-}
-function Check({ checked, onChange, children }) {
-  return <label className="flex items-center gap-2 text-sm text-gray-200"><input type="checkbox" checked={checked} onChange={onChange} className="h-4 w-4 accent-orange-500" /> {children}</label>;
+function ModeSelect({ value, onChange, omitHigh = false, placeholder = null }) {
+  return <Select value={value || ''} onChange={(event) => onChange(event.target.value || undefined)}>
+    {placeholder && <option value="">{placeholder}</option>}
+    {POWER_MODES.filter(([mode]) => !omitHigh || mode !== 'high').map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+  </Select>;
 }
 
-function PowerPreviewTimeline({ preview }) {
-  const [showAll, setShowAll] = useState(false);
+// What the rules would do over the next seven days. Reading only.
+function Preview({ preview }) {
+  const [all, setAll] = useState(false);
   const timeline = preview.sevenDayPreview;
   const segments = timeline?.segments || [];
-  const visible = showAll ? segments : segments.slice(0, 48);
-  return <section className={SUBPANEL} aria-label="Seven-day power mode preview">
-    <h4 className={SUBHEAD}>{preview.draft ? 'Unsaved draft' : 'Saved policy'} · next seven days</h4>
-    <div className="space-y-1 text-sm">
-      <p className="text-gray-300">At {copenhagenTime(preview.at)} · observed {preview.observedMode === 'unknown' ? 'Unknown' : preview.observedMode === 'os_control' ? 'OS Control' : modeLabel(preview.observedMode)} · selected {preview.selectedMode ? modeLabel(preview.selectedMode) : 'No automatic change'} · reason {preview.reason.replaceAll('_', ' ')}.</p>
-      <p className="text-gray-400">Next schedule change: {copenhagenTime(timeline?.nextScheduleTransition)} · next known selected-mode change: {copenhagenTime(timeline?.nextKnownTransition)}.</p>
-      {preview.policyError && <p className="text-red-400">Stored policy invalid: {preview.policyError}. Automation only restricts until it is fixed.</p>}
-      {preview.ifEnabled && preview.reason === 'disabled' && <p className="text-gray-400">If control and automation were enabled: {modeLabel(preview.ifEnabled.selectedMode)} ({preview.ifEnabled.reason.replaceAll('_', ' ')}).</p>}
+  return <section className="space-y-3" aria-label="Seven-day power mode preview">
+    <h4 className="text-sm font-medium text-gray-100">The next seven days, {preview.draft ? 'with the rules above, which are not saved' : 'with the saved rules'}</h4>
+    <div className="space-y-1 text-[13px] text-gray-400">
+      <p>Now the server is in {modeLabel(preview.observedMode)}. Chosen: {preview.selectedMode ? modeLabel(preview.selectedMode) : 'no automatic change'} ({reasonText(preview.reason)}).</p>
+      {preview.ifEnabled && preview.reason === 'disabled' && <p>If live control and automation were on: {modeLabel(preview.ifEnabled.selectedMode)} ({reasonText(preview.ifEnabled.reason)}).</p>}
+      <p>Next change of the weekly schedule: {timeline?.nextScheduleTransition ? hourTime(timeline.nextScheduleTransition) : 'not known'}. Next known change of the mode: {timeline?.nextKnownTransition ? hourTime(timeline.nextKnownTransition) : 'not known'}.</p>
+      {preview.policyError && <p className="text-red-400">The saved policy is not valid: {preview.policyError}. Until it is corrected, automation only lowers the mode.</p>}
+      <p>What comes after the published prices is unknown. Nothing is changed by looking at this.</p>
     </div>
-    <p className="border-l-2 border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-400">Future selections after published price coverage are unknown. This preview is read-only and matches what the worker would do{preview.draft ? '; the draft is not saved' : ''}.</p>
-    {segments.length === 0
-      ? <p className="text-sm text-gray-500">No intervals in this preview.</p>
-      : <div className="max-h-80 overflow-auto border border-gray-800 bg-gray-900">
-        <table className="w-full min-w-[760px] border-collapse text-left text-sm"><caption className="sr-only">Copenhagen time, baseline, selected mode, reason and applicable price for each policy interval</caption>
-          <thead className="sticky top-0 bg-gray-900"><tr className="border-b border-gray-800 text-xs uppercase tracking-wider text-gray-500"><th className={TH}>From</th><th className={TH}>Until</th><th className={TH}>Baseline</th><th className={TH}>Selected mode</th><th className={TH}>Reason</th><th className={TH}>Price</th></tr></thead>
-          <tbody>{visible.map((segment) => <tr key={segment.startUtc} className="border-t border-gray-800 align-top hover:bg-gray-800/30">
-            <td className={TD}>{copenhagenTime(segment.startUtc)}</td><td className={TD}>{copenhagenTime(segment.endUtc)}</td><td className={TD}>{modeLabel(segment.baseMode)}</td>
-            <td className={`${TD} ${segment.futurePriceUnknown ? 'text-amber-400' : 'text-gray-100'}`}>{segment.futurePriceUnknown ? 'Unknown after published prices' : modeLabel(segment.selectedMode)}</td>
-            <td className={TD}>{segment.reason.replaceAll('_', ' ')}</td><td className={`${TD} font-mono`}>{segment.priceDkkPerKwh == null ? 'Unavailable' : `${segment.priceDkkPerKwh} kr./kWh`}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
-    {segments.length > 48 && <div><button type="button" onClick={() => setShowAll((value) => !value)} className={BTN_ACCENT}>{showAll ? 'Show first 48 intervals' : `Show all ${segments.length} intervals`}</button></div>}
+    <Table label="Power mode over the next seven days" rows={all ? segments : segments.slice(0, FEW)} rowKey="startUtc" empty={<Empty title="Nothing planned in the next seven days" />} columns={[
+      { key: 'from', title: 'From', render: (segment) => hourTime(segment.startUtc) },
+      { key: 'until', title: 'Until', render: (segment) => hourTime(segment.endUtc) },
+      { key: 'mode', title: 'Mode', render: (segment) => (segment.futurePriceUnknown ? <span className="text-yellow-400">Unknown after the published prices</span> : modeLabel(segment.selectedMode)) },
+      { key: 'why', title: 'Why', render: (segment) => capital(reasonText(segment.reason)) },
+      { key: 'base', title: 'Weekly schedule', render: (segment) => modeLabel(segment.baseMode) },
+      { key: 'price', title: 'kr./kWh', mono: true, align: 'right', render: (segment) => (segment.priceDkkPerKwh == null ? 'Unknown' : quantity(Number(segment.priceDkkPerKwh), 4)) },
+    ]}>
+      {segments.length > FEW && <><span>{all ? `All ${segments.length}` : `The first ${FEW} of ${segments.length}`}</span><Button size="small" onClick={() => setAll((value) => !value)}>{all ? 'Show fewer' : 'Show all'}</Button></>}
+    </Table>
   </section>;
 }
 
-function ModeSelect({ value, onChange, omitHigh = false, placeholder = null }) {
-  return <select value={value || ''} onChange={(event) => onChange(event.target.value || undefined)} className="input">
-    {placeholder && <option value="">{placeholder}</option>}
-    {modes.filter(([mode]) => !omitHigh || mode !== 'high').map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
-  </select>;
+function ManualDialog({ node, scheduled, ...dialog }) {
+  const [mode, setMode] = useState('low');
+  const [kind, setKind] = useState('minutes');
+  const [minutes, setMinutes] = useState(180);
+  return <FormDialog {...dialog} title={`Set the mode of ${node}`} submit="Apply now" onSubmit={() => dialog.onSubmit(manualPowerDurationRequest(mode, kind, minutes))}>
+    <p className="text-[13px] text-gray-400">This changes the server itself, at once. It goes before the weekly schedule and the price rules, and never restarts the server or a VM.</p>
+    <Field label="Mode"><ModeSelect value={mode} onChange={setMode} /></Field>
+    {mode === 'high' && <Callout tone="warning">High by hand also ignores the upper price limit.</Callout>}
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label="For how long" hint={scheduled ? undefined : 'Without a saved weekly schedule there is no next change to wait for.'}><Select value={kind} onChange={(event) => setKind(event.target.value)}>
+        <option value="minutes">A number of minutes</option>
+        <option value="next_schedule_boundary" disabled={!scheduled}>Until the weekly schedule changes</option>
+        <option value="until_cleared">Until I clear it</option>
+      </Select></Field>
+      {kind === 'minutes' && <Field label="Minutes"><Input type="number" required min="1" max="1440" value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} /></Field>}
+    </div>
+  </FormDialog>;
 }
 
+function PriceLimit({ rule, title, label, hint, onChange, children }) {
+  return <div className="space-y-4 border-t border-gray-800 pt-4">
+    <Checkbox label={title} checked={rule.enabled} onChange={(event) => onChange({ enabled: event.target.checked })} />
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <Field label={label}><Input mono inputMode="decimal" value={rule.threshold} onChange={(event) => onChange({ threshold: event.target.value })} /></Field>
+      <Field label="Margin, kr./kWh" hint={hint}><Input mono inputMode="decimal" value={rule.hysteresis} onChange={(event) => onChange({ hysteresis: event.target.value })} /></Field>
+      {children}
+    </div>
+  </div>;
+}
+
+/** How the portal changes the power mode of a real server: whether it may, when, and what it did. */
 export default function HardwarePowerPolicy({ connection, onConnectionChange }) {
   const confirm = useConfirm();
+  const toast = useToast();
   const [record, setRecord] = useState(null);
   const [draft, setDraft] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [manualMode, setManualMode] = useState('low');
-  const [durationKind, setDurationKind] = useState('minutes');
-  const [duration, setDuration] = useState(180);
+  const [manual, setManual] = useState(false); // the dialog
   const [preview, setPreview] = useState(null);
   const [operations, setOperations] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  const refresh = useCallback(async () => {
-    const { data } = await api.get(`/admin/power-control/${connection.id}`);
+  const url = `/admin/power-control/${connection.id}`;
+  const node = displayNode(connection.node_ref);
+
+  // Rules that are being edited stay when something else on the server changes,
+  // unless the saved rules themselves are not the ones the edit began with.
+  const take = useCallback((data, before) => {
     setRecord(data);
-    setOperations(null);
-    setDraft({ ...data.policy, schedule: structuredClone(data.policy.schedule), pricePolicy: structuredClone(data.policy.pricePolicy) });
-  }, [connection.id]);
-  useEffect(() => { setLoadFailed(false); refresh().catch(() => { setLoadFailed(true); setError('Could not load power policy'); }); }, [refresh]);
-  const change = (section, patch) => setDraft((current) => ({ ...current, [section]: { ...current[section], ...patch } }));
-  const priceRule = (name, patch) => setDraft((current) => ({ ...current, pricePolicy: {
-    ...current.pricePolicy, [name]: { ...current.pricePolicy[name], ...patch },
-  } }));
-  const action = async (fn) => {
-    setBusy(true); setError(''); setNotice('');
-    try { await fn(); await refresh(); }
-    catch (err) { setError(err.response?.data?.error || 'Power policy request failed'); }
-    finally { setBusy(false); }
+    setDraft((old) => (old && before && same(before, data.policy) && !same(old, before) ? { ...old, version: data.policy.version } : fresh(data.policy)));
+  }, []);
+  const load = useCallback(() => {
+    setLoadFailed(false); setError('');
+    api.get(url).then(({ data }) => { if (!data.policy) throw new Error('no policy'); take(data); }).catch(() => setLoadFailed(true));
+  }, [url, take]);
+  useEffect(() => { load(); }, [load]);
+
+  const say = (err) => setError(err.response?.data?.error || 'That did not work. Try again.');
+  // Something that changes the server or its rules; what is on screen is read again afterwards.
+  const act = async (key, request, done) => {
+    setBusy(key); setError('');
+    try {
+      const answer = await request();
+      toast.success(typeof done === 'function' ? done(answer?.data) : done);
+      take((await api.get(url)).data, record.policy);
+      return true;
+    } catch (err) { say(err); return false; }
+    finally { setBusy(''); }
   };
-  const save = () => action(async () => {
-    await api.put(`/admin/power-control/${connection.id}`, policyRequest(draft));
-    setNotice('Power policy saved. Hardware changes still require separate enablement.');
-    setPreview(null);
-  });
-  const control = (enable) => action(async () => {
-    if (enable && !await confirm(`Enable live iLO Power Regulator changes for ${displayNode(connection.node_ref)}? The server and VMs stay running.`)) return;
-    await api.post(`/admin/power-control/${connection.id}/${enable ? 'enable' : 'disable'}`, enable ? { acknowledgeLiveControl: true } : {});
-    onConnectionChange({ ...connection, control_enabled: enable });
-    setNotice(enable ? 'Live mode control enabled.' : 'Live mode control disabled. In-flight commands cannot be recalled.');
-  });
-  const mutateVersion = (path, body) => action(async () => {
-    const { data } = await api.post(`/admin/power-control/${connection.id}/${path}`, { version: record.policy.version, ...body });
-    setNotice(data?.adoptedMode ? `Resumed. Current iLO mode ${modeLabel(data.adoptedMode)} is now the verified baseline.` : 'Power control state updated.');
-  });
-  const previewDraft = () => action(async () => {
-    setPreview((await api.post(`/admin/power-control/${connection.id}/preview`, policyRequest(draft))).data);
-  });
-  const loadOperations = () => action(async () => {
-    const { data } = await api.get(`/admin/power-control/${connection.id}/operations`);
-    setOperations(data.operations);
-  });
-  if (!draft || !record) {
-    if (loadFailed) return <section className="space-y-3 border border-gray-800 bg-gray-900 p-4">
-      <h3 className="font-mono text-xs uppercase tracking-widest text-orange-400">Power policy</h3>
-      <p role="alert" className="bg-red-900/20 p-2 text-xs text-red-400">{error}</p>
-      <button type="button" onClick={() => { setError(''); setLoadFailed(false); refresh().catch(() => { setLoadFailed(true); setError('Could not load power policy'); }); }} className={BTN}>Retry</button>
-    </section>;
-    return <section role="status" aria-label="Loading power policy" className="space-y-3 border border-gray-800 bg-gray-900 p-4">
-      <h3 className="font-mono text-xs uppercase tracking-widest text-orange-400">Power policy</h3>
-      <div className="h-6 w-2/3 animate-pulse bg-gray-800/60" />
-      <div className="h-24 animate-pulse border border-gray-800 bg-gray-800/40" />
-      <p className="text-xs text-gray-500">Loading power policy…</p>
-    </section>;
-  }
-  const schedule = draft.schedule;
-  const policy = draft.pricePolicy;
-  const setWindow = (index, patch) => change('schedule', { windows: schedule.windows.map((item, i) => i === index ? { ...item, ...patch } : item) });
-  return <section className="space-y-5 border border-gray-800 bg-gray-900 p-4 text-sm text-gray-300">
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 className="font-mono text-xs uppercase tracking-widest text-orange-400">Power policy</h3>
-        <div className="flex flex-wrap gap-2">
-          <span className={`${CHIP} border-gray-700 text-gray-300`}>Actual last verified: {record.policy.lastVerifiedMode ? modeLabel(record.policy.lastVerifiedMode) : 'unknown'}</span>
-          <span className={`${CHIP} border-gray-700 text-gray-300`}>Last outcome: {outcomeLabel(record.policy.lastOutcome)}</span>
-          <span className={`${CHIP} ${record.controlEnabled ? 'border-amber-500/40 text-amber-400' : 'border-gray-700 text-gray-300'}`}>Control: {record.controlEnabled ? 'enabled' : 'disabled'}</span>
-          <span className={`${CHIP} ${record.globalPaused ? 'border-amber-500/40 text-amber-400' : 'border-gray-700 text-gray-300'}`}>Global automation: {record.globalPaused ? 'paused' : 'running'}</span>
-        </div>
-      </div>
-      {controlStatusLines(record.policy).map((line) => <p key={line.text} className={`text-xs ${toneClass[line.tone]}`}>{line.text}</p>)}
-      {error && <p role="alert" className="bg-red-900/20 p-2 text-xs text-red-400">{error}</p>}
-      {notice && <p role="status" className="bg-green-900/20 p-2 text-xs text-green-400">{notice}</p>}
-    </div>
+  const look = async (key, request, show) => {
+    setBusy(key); setError('');
+    try { show((await request()).data); } catch (err) { say(err); } finally { setBusy(''); }
+  };
+  const mutate = (key, path, body, done) => act(key, () => api.post(`${url}/${path}`, { version: record.policy.version, ...body }), done);
+  const control = async (enable) => {
+    if (enable && !await confirm({ title: `Turn on live control for ${node}?`, message: 'The portal then changes the iLO Power Regulator of this server by itself, as the rules say. The server and its VMs keep running.', confirmLabel: 'Turn on live control' })) return;
+    if (await act('control', () => api.post(`${url}/${enable ? 'enable' : 'disable'}`, enable ? { acknowledgeLiveControl: true } : {}), enable ? 'Live control is on.' : 'Live control is off. A request that was already sent cannot be taken back.')) onConnectionChange({ ...connection, control_enabled: enable });
+  };
+  const loadOperations = () => look('history', () => api.get(`${url}/operations`), (data) => setOperations(data.operations));
 
-    <div className={SUBPANEL}>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <h4 className={SUBHEAD}>Live control</h4>
-          <div className="flex flex-wrap gap-2">
-            <button disabled={busy || record.controlEnabled || record.capability !== 'supported'} onClick={() => control(true)} className={BTN_ACCENT}>Enable live control</button>
-            <button disabled={busy || !record.controlEnabled} onClick={() => control(false)} className={BTN_DANGER}>Disable live control</button>
-          </div>
-        </div>
-        <div className="space-y-2">
-          <h4 className={SUBHEAD}>Automation</h4>
-          <div className="flex flex-wrap gap-2">
-            <button disabled={busy} onClick={() => mutateVersion('pause', { paused: !record.policy.paused })} className={BTN}>{record.policy.paused ? 'Resume node automation' : 'Pause node automation'}</button>
-            {record.policy.driftHold && <button disabled={busy} onClick={() => mutateVersion('resume-drift', {})} className="shrink-0 border border-amber-500/40 px-3 py-1.5 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50">Resume after external mode change</button>}
-            <button disabled={busy} onClick={() => action(async () => { await api.post('/admin/power-control/global/pause', { paused: !record.globalPaused }); setNotice(record.globalPaused ? 'All automatic power changes resumed.' : 'All automatic power changes paused.'); })} className={BTN}>{record.globalPaused ? 'Resume all automation' : 'Pause all automation'}</button>
-          </div>
-        </div>
-      </div>
-      <p className="text-xs text-gray-500">Pause stops all automatic changes (weekly and price) and leaves the hardware as it is. Disabling only the weekly schedule keeps an explicitly enabled price-only policy running. Disabling live control stops all writes; an already-sent request cannot be recalled.</p>
-    </div>
+  const heading = <h3 className="text-sm font-medium text-gray-100">Power mode</h3>;
+  if (!draft || !record) return <section className="space-y-3" aria-label="Power mode">{heading}
+    {loadFailed ? <><ErrorCallout error="The rules for the power mode could not be loaded." /><Button size="small" onClick={load}>Try again</Button></> : <Loading label="Loading the rules for the power mode…" />}
+  </section>;
 
-    <div className="grid gap-5 xl:grid-cols-2">
-      <div className={SUBPANEL}>
-        <h4 className={SUBHEAD}>Weekly schedule</h4>
-        <Check checked={schedule.enabled} onChange={(event) => change('schedule', { enabled: event.target.checked })}>Enable weekly schedule</Check>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Lbl text="Time zone"><input value={schedule.timezone} onChange={(event) => change('schedule', { timezone: event.target.value })} className="input" /></Lbl>
-          <Lbl text="Outside windows"><ModeSelect value={schedule.defaultMode} onChange={(mode) => change('schedule', { defaultMode: mode })} /></Lbl>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => change('schedule', { windows: preset(), timezone: 'Europe/Copenhagen', defaultMode: 'low' })} className={BTN_ACCENT}>Load requested preset</button>
-          <button onClick={() => change('schedule', { windows: [...schedule.windows, { days: 2, start: '16:00', end: '22:00', mode: 'high' }] })} className={BTN}>Add window</button>
-        </div>
-        <p className="text-xs text-gray-500">Overnight windows belong to their start day. Monday–Friday 16:00–02:00, Saturday–Sunday 12:00–22:00.</p>
-        {schedule.windows.length === 0 && <p className="border border-dashed border-gray-700 p-3 text-center text-xs text-gray-500">No windows yet. Add one or load the requested preset.</p>}
-        {schedule.windows.map((window, index) => <div key={index} className="space-y-3 border border-gray-800 bg-gray-900 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs uppercase tracking-wider text-gray-500">Window {index + 1}</span>
-            <button onClick={() => change('schedule', { windows: schedule.windows.filter((_, i) => i !== index) })} aria-label={`Remove window ${index + 1}`} className={BTN_DANGER}>Remove</button>
-          </div>
-          <div className="flex flex-wrap gap-2">{days.map((day, number) => <label key={day} className={`${CHIP} flex cursor-pointer items-center gap-1.5 border-gray-700 text-gray-300 has-[:checked]:border-orange-500/60 has-[:checked]:text-orange-400`}><input type="checkbox" checked={Boolean(window.days & (1 << number))} onChange={(event) => setWindow(index, { days: event.target.checked ? window.days | (1 << number) : window.days & ~(1 << number) })} className="accent-orange-500" /> {day}</label>)}</div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Lbl text="Start"><input aria-label="Window start" type="time" value={window.start} onChange={(event) => setWindow(index, { start: event.target.value })} className="input" /></Lbl>
-            <Lbl text="End"><input aria-label="Window end" type="time" value={window.end} onChange={(event) => setWindow(index, { end: event.target.value })} className="input" /></Lbl>
-            <Lbl text="Mode"><ModeSelect value={window.mode} onChange={(mode) => setWindow(index, { mode })} /></Lbl>
-          </div>
-        </div>)}
-      </div>
+  const { policy: saved, controlEnabled, globalPaused, capability } = record;
+  const { schedule, pricePolicy: price } = draft;
+  const change = (part, patch) => setDraft((old) => ({ ...old, [part]: { ...old[part], ...patch } }));
+  const rule = (name) => (patch) => change('pricePolicy', { [name]: { ...price[name], ...patch } });
+  const setWindow = (index, patch) => change('schedule', { windows: schedule.windows.map((item, i) => (i === index ? { ...item, ...patch } : item)) });
+  const [automation, automationTone] = saved.paused ? ['Paused', 'warning'] : saved.driftHold ? ['Waiting for you', 'warning'] : !saved.automationEnabled ? ['Not allowed', 'off'] : ['On', 'ok'];
+  const unsaved = !same(draft, saved);
+  return <section className="space-y-3" aria-label="Power mode">
+    {heading}
+    <ErrorCallout error={error} />
+    {controlStatusLines(saved).map((line) => <Callout key={line.text} tone={TONES[line.tone]}>{line.text}</Callout>)}
+    <Rows>
+      <Row title="Live control" about={controlEnabled ? 'The portal may change the mode of this server. Turning it off stops every change; a request that was already sent cannot be taken back.' : capability === 'supported' ? 'The portal only reads. Turn it on to let the portal change the mode of this server; the server and its VMs keep running.' : 'This iLO cannot change the mode while the server runs, or has not been tested yet.'}>
+        <Status tone={controlEnabled ? 'ok' : 'off'}>{controlEnabled ? 'On' : 'Off'}</Status>
+        {controlEnabled ? <Button size="small" kind="danger" busy={busy === 'control'} disabled={!!busy} onClick={() => control(false)}>Turn off live control</Button>
+          : <Button size="small" busy={busy === 'control'} disabled={!!busy || capability !== 'supported'} onClick={() => control(true)}>Turn on live control</Button>}
+      </Row>
+      <Row title="Automation on this server" about="Follows the weekly schedule and the price rules below. Pausing leaves the mode as it is.">
+        <Status tone={automationTone}>{automation}</Status>
+        {saved.driftHold && <Button size="small" disabled={!!busy} busy={busy === 'drift'} onClick={() => mutate('drift', 'resume-drift', {}, (data) => (data?.adoptedMode ? `Automation goes on. It starts from ${modeLabel(data.adoptedMode)}, the mode the iLO is in.` : 'Automation goes on.'))}>Accept the change and resume</Button>}
+        <Button size="small" busy={busy === 'pause'} disabled={!!busy} onClick={() => mutate('pause', 'pause', { paused: !saved.paused }, saved.paused ? 'Automation goes on.' : 'Automation on this server is paused.')}>{saved.paused ? 'Resume' : 'Pause'}</Button>
+      </Row>
+      <Row title="Automation on all servers" about="One switch for every server at once.">
+        <Status tone={globalPaused ? 'warning' : 'ok'}>{globalPaused ? 'Paused' : 'On'}</Status>
+        <Button size="small" busy={busy === 'all'} disabled={!!busy} onClick={() => act('all', () => api.post(ALL, { paused: !globalPaused }), globalPaused ? 'Automation goes on, on every server.' : 'Automation is paused on every server.')}>{globalPaused ? 'Resume all' : 'Pause all'}</Button>
+      </Row>
+      <Row title="Mode by hand" about={saved.manualMode ? `${modeLabel(saved.manualMode)} until ${saved.manualExpiresAt ? localTime(saved.manualExpiresAt) : 'you clear it'}. It goes before the schedule and the price rules.` : controlEnabled ? 'Goes before the schedule and the price rules for a while.' : 'Needs live control.'}>
+        {saved.manualMode && <Button size="small" busy={busy === 'clear'} disabled={!!busy} onClick={() => act('clear', () => api.delete(`${url}/manual`, { data: { version: saved.version } }), 'The mode follows the rules again.')}>Clear</Button>}
+        <Button size="small" disabled={!!busy || !controlEnabled} onClick={() => { setError(''); setManual(true); }}>Set a mode</Button>
+      </Row>
+      <Row title="Last mode set" about={saved.lastOutcomeAt ? `${outcomeLabel(saved.lastOutcome)}, ${localTime(saved.lastOutcomeAt)}` : outcomeLabel(saved.lastOutcome)}>
+        <span className="text-[13px] text-gray-100">{saved.lastVerifiedMode ? modeLabel(saved.lastVerifiedMode) : 'Unknown'}</span>
+      </Row>
+    </Rows>
+    {manual && <ManualDialog node={node} scheduled={saved.schedule.enabled} busy={busy === 'manual'} error={error} onClose={() => setManual(false)}
+      onSubmit={async (body) => { if (await mutate('manual', 'manual', body, `${modeLabel(body.mode)} is requested. The iLO is read again to check it.`)) setManual(false); }} />}
 
-      <div className={SUBPANEL}>
-        <h4 className={SUBHEAD}>Electricity price rules</h4>
-        <Check checked={policy.enabled} onChange={(event) => change('pricePolicy', { enabled: event.target.checked })}>Enable price-aware selection</Check>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Lbl text="Price basis"><select value={policy.basis} onChange={(event) => change('pricePolicy', { basis: event.target.value })} className="input"><option value="variable_retail_including_vat">Variable retail incl. VAT</option><option value="spot_only_excluding_retail_additions">Spot only (excludes retail charges)</option></select></Lbl>
-          <Lbl text="Area"><input value={policy.area} onChange={(event) => change('pricePolicy', { area: event.target.value })} placeholder="Configured contract area" className="input" /></Lbl>
-          <Lbl text="Contract reference"><input value={policy.contractRef} onChange={(event) => change('pricePolicy', { contractRef: event.target.value })} className="input" /></Lbl>
-          <Lbl text="Price-only default"><ModeSelect value={policy.priceOnlyDefault} placeholder="Choose a mode…" onChange={(mode) => change('pricePolicy', { priceOnlyDefault: mode })} /></Lbl>
-          <Lbl text="Minimum automatic upshift minutes"><input type="number" min="0" max="1440" value={policy.minAutomaticUpshiftMinutes ?? 5} onChange={(event) => change('pricePolicy', { minAutomaticUpshiftMinutes: Number(event.target.value) })} className="input" /></Lbl>
-        </div>
-        <div className="space-y-3 border-t border-gray-800 pt-4">
-          <Check checked={policy.expensive.enabled} onChange={(event) => priceRule('expensive', { enabled: event.target.checked })}>Above upper price, cap performance</Check>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Lbl text="Upper kr./kWh"><input inputMode="decimal" value={policy.expensive.threshold} onChange={(event) => priceRule('expensive', { threshold: event.target.value })} className="input" /></Lbl>
-            <Lbl text="Hysteresis"><input inputMode="decimal" value={policy.expensive.hysteresis} onChange={(event) => priceRule('expensive', { hysteresis: event.target.value })} className="input" /></Lbl>
-            <Lbl text="Cap mode"><ModeSelect value={policy.expensive.capMode} omitHigh onChange={(capMode) => priceRule('expensive', { capMode })} /></Lbl>
+    <Fold title={`Weekly schedule and price rules${unsaved ? ', not saved yet' : ''}`}>
+      <Panel>
+        <form className="space-y-6" onSubmit={(event) => { event.preventDefault(); act('save', () => api.put(url, policyRequest(draft)), 'The rules are saved. They change the server only while live control is on.').then((ok) => ok && setPreview(null)); }}>
+          <div className="space-y-4">
+            <Checkbox label="Change the mode by a weekly schedule" checked={schedule.enabled} onChange={(event) => change('schedule', { enabled: event.target.checked })} />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <TimezoneField value={schedule.timezone} onChange={(timezone) => change('schedule', { timezone })} />
+              <Field label="Mode outside these times"><ModeSelect value={schedule.defaultMode} onChange={(mode) => change('schedule', { defaultMode: mode })} /></Field>
+            </div>
+            {schedule.windows.map((window, index) => <fieldset key={index} className="space-y-4 border-t border-gray-800 pt-4">
+              <legend className="sr-only">Time {index + 1}</legend>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <DayPicker value={window.days} onChange={(days) => setWindow(index, { days })} />
+                <div className="grid grid-cols-2 items-start gap-4 sm:grid-cols-3">
+                  <Field label="From"><Input type="time" value={window.start} onChange={(event) => setWindow(index, { start: event.target.value })} /></Field>
+                  <Field label="Until"><Input type="time" value={window.end} onChange={(event) => setWindow(index, { end: event.target.value })} /></Field>
+                  <Field label="Mode" className="max-sm:col-span-2"><ModeSelect value={window.mode} onChange={(mode) => setWindow(index, { mode })} /></Field>
+                </div>
+              </div>
+              <Button size="small" onClick={() => change('schedule', { windows: schedule.windows.filter((_, i) => i !== index) })} aria-label={`Remove time ${index + 1}`}>Remove</Button>
+            </fieldset>)}
+            {schedule.windows.length === 0 && <p className="text-[13px] text-gray-400">No times yet.</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="small" onClick={() => change('schedule', { windows: [...schedule.windows, { days: 2, start: '16:00', end: '22:00', mode: 'high' }] })}>Add a time</Button>
+              <Button size="small" onClick={() => change('schedule', { windows: suggested(), timezone: 'Europe/Copenhagen', defaultMode: 'low' })}>Use the suggested times</Button>
+              <p className="basis-full text-xs text-gray-400">Suggested: High from 16:00 to 02:00 on weekdays and from 12:00 to 22:00 on weekends, Low otherwise. A time that runs past midnight belongs to the day it starts.</p>
+            </div>
           </div>
-        </div>
-        <div className="space-y-3 border-t border-gray-800 pt-4">
-          <Check checked={policy.cheap.enabled} onChange={(event) => priceRule('cheap', { enabled: event.target.checked })}>Below lower price, boost to High</Check>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Lbl text="Lower kr./kWh"><input inputMode="decimal" value={policy.cheap.threshold} onChange={(event) => priceRule('cheap', { threshold: event.target.value })} className="input" /></Lbl>
-            <Lbl text="Hysteresis"><input inputMode="decimal" value={policy.cheap.hysteresis} onChange={(event) => priceRule('cheap', { hysteresis: event.target.value })} className="input" /></Lbl>
+
+          <div className="space-y-4 border-t border-gray-800 pt-6">
+            <Checkbox label="Also follow the electricity price" hint="Only while the price of the hour is known. Without one, the weekly schedule counts, or the mode below." checked={price.enabled} onChange={(event) => change('pricePolicy', { enabled: event.target.checked })} />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="Which price"><Select value={price.basis} onChange={(event) => change('pricePolicy', { basis: event.target.value })}><option value="variable_retail_including_vat">With tariffs, taxes and VAT</option><option value="spot_only_excluding_retail_additions">The spot price alone</option></Select></Field>
+              <Field label="Number of the contract" hint="Under Energy data, Prices."><Input mono value={price.contractRef} onChange={(event) => change('pricePolicy', { contractRef: event.target.value })} /></Field>
+              <Field label="Price area" hint="That of the contract, such as DK2."><Input mono value={price.area} onChange={(event) => change('pricePolicy', { area: event.target.value })} /></Field>
+              <Field label="Mode without a schedule"><ModeSelect value={price.priceOnlyDefault} placeholder="Choose a mode…" onChange={(mode) => change('pricePolicy', { priceOnlyDefault: mode })} /></Field>
+              <Field label="Minutes between two automatic raises"><Input type="number" min="0" max="1440" value={price.minAutomaticUpshiftMinutes ?? 5} onChange={(event) => change('pricePolicy', { minAutomaticUpshiftMinutes: Number(event.target.value) })} /></Field>
+            </div>
+            <PriceLimit rule={price.expensive} onChange={rule('expensive')} title="When electricity is expensive, limit the mode" label="Upper limit, kr./kWh" hint="The price has to fall this far below the limit before it ends.">
+              <Field label="At most"><ModeSelect value={price.expensive.capMode} omitHigh onChange={(capMode) => rule('expensive')({ capMode })} /></Field>
+            </PriceLimit>
+            <PriceLimit rule={price.cheap} onChange={rule('cheap')} title="When electricity is cheap, use High" label="Lower limit, kr./kWh" hint="The price has to rise this far above the limit before it ends." />
+            <p className="text-xs text-gray-400">These limits only choose the power mode. They are no limit on watts and never shut a server down.</p>
           </div>
-        </div>
-        <div className="space-y-1 text-xs text-gray-500">
-          <p>Price rules use valid current DKK/kWh intervals only. Missing or incomplete prices fall back to the weekly schedule or chosen default. Comma decimals are accepted and stored as exact values.</p>
-          <p>This price cap only limits the selected Power Regulator mode. It is not an iLO watt cap and never shuts a server down.</p>
-        </div>
-      </div>
-    </div>
 
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-gray-800 pt-4">
-      <Check checked={draft.automationEnabled} onChange={(event) => setDraft((current) => ({ ...current, automationEnabled: event.target.checked }))}>Allow automatic changes</Check>
-      <div className="flex flex-wrap items-center gap-2">
-        <button disabled={busy} onClick={save} className="btn-primary px-4 py-2 text-sm font-medium">Save policy</button>
-        <button disabled={busy || !record.policy.version} onClick={() => action(async () => { setPreview((await api.get(`/admin/power-control/${connection.id}/preview`)).data); })} className={`${BTN} py-2 text-sm`}>Preview saved policy</button>
-        <button disabled={busy} onClick={previewDraft} className={`${BTN} py-2 text-sm`}>Preview draft</button>
-      </div>
-    </div>
-    {preview && <PowerPreviewTimeline preview={preview} />}
+          <div className="space-y-4 border-t border-gray-800 pt-6">
+            <Checkbox label="Let the portal follow these rules by itself" hint="Also needs live control." checked={draft.automationEnabled} onChange={(event) => setDraft((old) => ({ ...old, automationEnabled: event.target.checked }))} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" kind={unsaved ? 'primary' : 'plain'} busy={busy === 'save'} disabled={!!busy}>Save rules</Button>
+              <Button busy={busy === 'draft'} disabled={!!busy} onClick={() => look('draft', () => api.post(`${url}/preview`, policyRequest(draft)), setPreview)}>Preview these rules</Button>
+              <Button busy={busy === 'saved'} disabled={!!busy || !saved.version} onClick={() => look('saved', () => api.get(`${url}/preview`), setPreview)}>Preview the saved rules</Button>
+            </div>
+          </div>
+        </form>
+      </Panel>
+      {preview && <div className="mt-4"><Preview preview={preview} /></div>}
+    </Fold>
 
-    <div className={SUBPANEL}>
-      <h4 className={SUBHEAD}>Manual mode override</h4>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Lbl text="Mode"><ModeSelect value={manualMode} onChange={setManualMode} /></Lbl>
-        <Lbl text="Duration">
-          <select aria-label="Override duration" value={durationKind} onChange={(event) => setDurationKind(event.target.value)} className="input">
-            <option value="minutes">Fixed minutes</option>
-            <option value="next_schedule_boundary" disabled={!record.policy.schedule.enabled}>Until next weekly boundary</option>
-            <option value="until_cleared">Until I clear it</option>
-          </select>
-        </Lbl>
-        {durationKind === 'minutes' && <Lbl text="Minutes"><input type="number" min="1" max="1440" value={duration} onChange={(event) => setDuration(Number(event.target.value))} className="input" /></Lbl>}
-        <div className="flex items-end"><button disabled={busy || !record.controlEnabled || (durationKind === 'next_schedule_boundary' && !record.policy.schedule.enabled)} onClick={() => mutateVersion('manual', manualPowerDurationRequest(manualMode, durationKind, duration))} className={`${BTN_ACCENT} py-2 text-sm`}>Apply now</button></div>
-      </div>
-      {record.policy.manualMode && <div className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-amber-500/40 bg-amber-500/5 px-3 py-2">
-        <span className="text-xs text-amber-400">Override: {record.policy.manualMode} until {record.policy.manualExpiresAt ? new Date(record.policy.manualExpiresAt).toLocaleString() : 'cleared manually'}</span>
-        <button disabled={busy} onClick={() => action(async () => { await api.delete(`/admin/power-control/${connection.id}/manual`, { data: { version: record.policy.version } }); setNotice('Manual override cleared.'); })} className={BTN}>Clear override</button>
-      </div>}
-      {!record.policy.schedule.enabled && <p className="text-xs text-gray-500">Save an enabled weekly schedule to use its next boundary.</p>}
-      <p className="text-xs text-amber-400">An explicit manual High selection can bypass the expensive-price cap. It never reboots a server or VM.</p>
-    </div>
-
-    <div className={SUBPANEL}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h4 className={SUBHEAD}>Mode change history</h4>
-        <button disabled={busy} onClick={loadOperations} className={BTN}>{busy && !operations ? 'Loading…' : operations ? 'Refresh' : 'Show last 50'}</button>
-      </div>
-      {operations && (operations.length === 0 ? <p className="border border-dashed border-gray-700 p-3 text-center text-xs text-gray-500">No mode operations recorded.</p>
-        : <div className="max-h-64 overflow-auto border border-gray-800 bg-gray-900"><table className="w-full min-w-[720px] text-left text-sm"><thead className="sticky top-0 bg-gray-900"><tr className="border-b border-gray-800 text-xs uppercase tracking-wider text-gray-500"><th className={TH}>When</th><th className={TH}>Actor</th><th className={TH}>Change</th><th className={TH}>Reason</th><th className={TH}>Outcome</th><th className={TH}>Price</th></tr></thead>
-          <tbody>{operations.map((op) => <tr key={op.id} className="border-t border-gray-800 hover:bg-gray-800/30">
-            <td className={TD}>{copenhagenTime(op.occurred_at)}</td><td className={TD}>{op.actor}{op.actor_user_id ? ` #${op.actor_user_id}` : ''}</td>
-            <td className={TD}>{op.prior_mode || '?'} → {op.target_mode || '?'}</td><td className={TD}>{op.reason.replaceAll('_', ' ')}</td>
-            <td className={TD}>{outcomeLabel(op.outcome)}{op.error_category ? ` (${op.error_category.replaceAll('_', ' ')})` : ''}</td>
-            <td className={`${TD} font-mono`}>{op.price_dkk_per_kwh == null ? '—' : `${op.price_dkk_per_kwh} kr./kWh`}</td>
-          </tr>)}</tbody></table></div>)}
-    </div>
+    <Fold title="Mode changes" onOpen={loadOperations}>
+      {!operations ? busy === 'history' && <Loading label="Loading the mode changes…" /> : <Table label="Mode changes" rows={operations} empty={<Empty title="No mode changes yet" />} columns={[
+        { key: 'when', title: 'When', render: (item) => localTime(item.occurred_at) },
+        { key: 'change', title: 'Change', render: (item) => `${modeLabel(item.prior_mode || 'unknown')} to ${modeLabel(item.target_mode || 'unknown')}` },
+        { key: 'why', title: 'Why', render: (item) => capital(reasonText(item.reason)) },
+        { key: 'result', title: 'Result', render: (item) => `${outcomeLabel(item.outcome)}${item.error_category ? ` (${item.error_category.replaceAll('_', ' ')})` : ''}` },
+        { key: 'who', title: 'By', render: (item) => `${capital(item.actor)}${item.actor_user_id ? ` #${item.actor_user_id}` : ''}` },
+        { key: 'price', title: 'kr./kWh', mono: true, align: 'right', render: (item) => (item.price_dkk_per_kwh == null ? '' : quantity(Number(item.price_dkk_per_kwh), 4)) },
+      ]}>The last 50 changes.</Table>}
+    </Fold>
   </section>;
 }

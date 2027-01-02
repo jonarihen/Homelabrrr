@@ -109,3 +109,14 @@ test('the pointer picks the closest mark, not only one it touches', () => {
 test('the readout names the interval in local time', () => {
   assert.equal(binLabel(Date.parse('2026-11-09T13:00:00Z'), Date.parse('2026-11-09T14:00:00Z')), 'Mon 9 Nov, 14:00–15:00');
 });
+
+test('a lowest and highest value make a band that breaks at the same gaps and fits on the axis', () => {
+  const at = (minute) => new Date(Date.parse('2026-10-08T00:00:00Z') + minute * 60_000).toISOString();
+  const points = [0, 1, 2, 30, 31].map((minute) => ({ at: at(minute), watts: 100, low: 90, high: minute === 31 ? 400 : 120 }));
+  const chart = buildTimeChart(points, 'watts', at(0), at(60), 60, { zero: false });
+  assert.equal(chart.segments.length, 2);
+  assert.equal(chart.bands.length, 2);
+  assert.ok(chart.max >= 400);
+  assert.equal(chart.bands.join(' ').includes('NaN'), false);
+  assert.deepEqual(buildTimeChart(points.map(({ low, high, ...point }) => point), 'watts', at(0), at(60), 60).bands, []);
+});

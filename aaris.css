@@ -1,46 +1,42 @@
-/* ============================================================================
-   AARIS DESIGN LANGUAGE — reusable base
-   Dark, square, thin-bordered, orange-accent, mono-labelled "operator console".
-   Drop this into any project and link it before the app-specific stylesheet.
-   ========================================================================== */
+/* The AARIS look for a project without Tailwind: a calm, dark instrument panel.
+   Link it before the stylesheet of the app. What the parts are for is in
+   aaris-design-language.md. The portal itself uses frontend/src/index.css. */
 
 @import url("/static/fonts/fonts.css");
 @import url("aaris-tokens.css");
 
 :root {
-  /* ── Back-compat aliases: old TTSRoad token names → AARIS values ──
-     Lets the bulk of the 2,877-line app sheet convert without per-line edits. */
-  --bg-card:    var(--bg-raise);
-  --surface2:   var(--bg-raise);
-  --bg-hover:   #1a1e25;
-  --surface3:   #1a1e25;
+  /* Names of the first version, so a stylesheet that uses them keeps working. */
+  --bg-raise: var(--surface);
+  --bg-input: var(--raised);
+  --muted:    var(--ink-2);
+  --dim:      var(--ink-3);
+  --line-soft: var(--line);
 
+  --bg-card:    var(--surface);
+  --surface2:   var(--surface);
+  --bg-hover:   var(--hover);
+  --surface3:   var(--hover);
   --text:       var(--ink);
-  --text-muted: var(--muted);
-
-  --border:        var(--line);
-  --border-focus:  var(--accent);
+  --text-muted: var(--ink-2);
+  --border:       var(--line);
+  --border-focus: var(--accent);
   --panel-border:        var(--line);
   --panel-border-strong: var(--accent);
-
-  --accent-dim:   rgba(255, 90, 31, .15);
-
-  --green:   var(--ok);      --green-dim:  rgba(63, 217, 127, .12);
-  --yellow:  var(--warning); --yellow-dim: rgba(255, 178, 36, .12);
-  --red:     var(--danger);  --red-dim:    rgba(229, 72, 77, .12);
-  --purple:  var(--accent);
-
-  /* Machined: no radius, no shadow, flat panels */
-  --radius:    0px;
-  --radius-sm: 0px;
-  --shadow:        none;
-  --shadow-panel:  none;
-  --panel-bg:       var(--bg-raise);
-  --panel-bg-muted: var(--bg-raise);
-
+  --panel-bg:       var(--surface);
+  --panel-bg-muted: var(--surface);
+  --accent-dim: color-mix(in srgb, var(--accent) 15%, transparent);
+  --green:  var(--ok);      --green-dim:  color-mix(in srgb, var(--ok) 12%, transparent);
+  --yellow: var(--warning); --yellow-dim: color-mix(in srgb, var(--warning) 12%, transparent);
+  --red:    var(--danger);  --red-dim:    color-mix(in srgb, var(--danger) 12%, transparent);
+  --purple: var(--accent);
   --font: var(--font-sans);
 
-  /* Motion (kept from the app so existing transitions still resolve) */
+  --radius: 0;
+  --radius-sm: 0;
+  --shadow: none;
+  --shadow-panel: none;
+
   --ease-out:    cubic-bezier(.22, .61, .36, 1);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --dur-fast: .14s;
@@ -49,109 +45,38 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
-
 html { scroll-behavior: smooth; }
-
 body {
+  min-height: 100vh;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.6;
-  min-height: 100vh;
+  font: 14px/1.6 var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
 }
-
-/* Subtle technical grid that ties every page together (doc §6). Sits above the
-   page background but below content; opaque panels naturally mask it.
-   z-index must stay negative: at 0 the fixed pseudo-element paints on top of
-   all non-positioned content and the grid lines cut across buttons and text. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(var(--line-soft) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line-soft) 1px, transparent 1px);
-  background-size: var(--grid) var(--grid);
-  opacity: .5;
-}
-
 ::selection { background: var(--accent); color: var(--bg); }
-
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 a { color: inherit; }
 
-/* ── Typography helpers (doc §5/§15) ── */
-.display, h1, h2, h3 {
-  font-family: var(--font-sans);
-  font-weight: 900;
-  letter-spacing: -0.01em;
-}
-.mono { font-family: var(--font-mono); }
-.meta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
+/* Type: sentence case, and the typewriter only for data. */
+.display, h1, h2, h3 { font-weight: 700; line-height: 1.25; }
+.section-title { font-size: 20px; font-weight: 700; line-height: 1.25; }
+.mono, .section-number { font-family: var(--font-mono); }
+.meta, .section-number { font-size: 12px; color: var(--ink-2); }
 
-.section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.section-number {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  letter-spacing: .12em;
-}
-.section-title {
-  font-family: var(--font-sans);
-  font-weight: 900;
-  text-transform: uppercase;
-  font-size: clamp(22px, 4vw, 34px);
-  line-height: 1;
-  letter-spacing: -0.01em;
-}
-.rule { height: 1px; background: var(--line); border: 0; }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; margin-bottom: 12px; }
+.rule { height: 1px; border: 0; background: var(--line); }
 
-/* ── Reusable components (doc §7) ── */
-.panel, .plate {
-  border: 1px solid var(--line);
-  background: var(--bg-raise);
-  border-radius: 0;
-}
+/* Parts */
+.panel, .plate { border: 1px solid var(--line); background: var(--surface); }
+.tag { display: inline-block; padding: 2px 6px; border: 1px solid var(--line-strong); color: var(--ink-2); font-size: 12px; white-space: nowrap; }
 
-.tag {
-  display: inline-block;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  background: transparent;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--muted);
-  border-radius: 0;
-  white-space: nowrap;
-}
-
-/* Square status LEDs — status by shape+label, never colour alone (doc §10/§14) */
-.led { width: 8px; height: 8px; display: inline-block; flex: 0 0 auto; }
+/* A square light, always with a word next to it. */
+.led { display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; }
 .led-ok      { background: var(--ok); }
-.led-warning { background: var(--warning); }
-.led-act     { background: var(--warning); }
+.led-warning, .led-act { background: var(--warning); }
 .led-error   { background: var(--danger); }
-.led-off     { background: var(--line); }
+.led-off     { background: var(--ink-3); }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

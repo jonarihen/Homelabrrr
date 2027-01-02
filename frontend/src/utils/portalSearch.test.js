@@ -29,7 +29,7 @@ test('a VM is found by its name, number, address and owner, and says what it is'
   assert.equal(find('103')[0].entries[0].title, 'api-01');
   assert.equal(say(find('api-01')[0].entries[0]), 'VM 103, running, tobias, 192.0.2.5');
   const owned = find('tobias');
-  assert.deepEqual(owned.slice(0, 2).map((group) => group.name), ['Users', 'Networks']);
+  assert.deepEqual(owned.slice(0, 2).map((group) => group.name), ['Members', 'Networks']);
   assert.ok(titles(owned).some(([group, title]) => group === 'VMs' && title === 'api-01'));
   assert.equal(say(find('old')[0].entries[0]), 'VM 112, running, nobody’s');
   assert.equal(say(find('debian')[0].entries[0]), 'VM 900, template');
@@ -54,7 +54,7 @@ test('SSH follows the VM, comes first when asked for, and only where one may', (
 });
 
 test('pages are those of the menu, also by other names', () => {
-  assert.deepEqual(titles(find('network rule'))[0], ['Pages', 'Policies']);
+  assert.deepEqual(titles(find('network rule'))[0], ['Pages', 'Network rules']);
   assert.equal(find('subnet')[0].entries[0].to, '/admin/vlans');
   assert.deepEqual(titles(find('new vm', { ...member, canProvision: true }))[0], ['Actions', 'New VM']);
   const pages = all(member).filter((entry) => entry.group === 'Pages').map((entry) => entry.to);
@@ -70,7 +70,7 @@ test('a long group says how many more there are', () => {
 
 test('an open workspace is never closed by a page of the same name, a minimized one comes back', () => {
   const about = (more) => all(admin, more).filter((entry) => entry.to === '/ssh' || entry.restore).map((entry) => entry.title);
-  assert.deepEqual(about({}), ['SSH Workspaces']);
+  assert.deepEqual(about({}), ['SSH workspaces']);
   assert.deepEqual(about({ workspace: { name: 'Shop' } }), ['Restore workspace Shop']);
   assert.deepEqual(about({ inWorkspace: true }), []);
   assert.equal(all(admin, { inWorkspace: true }).some((entry) => entry.ssh), false);

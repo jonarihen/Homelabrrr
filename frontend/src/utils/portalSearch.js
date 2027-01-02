@@ -30,13 +30,13 @@ const PAGE_WORDS = {
   '/admin/assignments': 'owner member claim tags',
   '/admin/leases': 'expire expiry',
   '/admin/operations': 'backup database restore key rotation',
-  '/admin/vlans': 'network subnet',
-  '/admin/policies': 'network rule firewall allow block',
-  '/admin/port-forwarding': 'port forward public address wan vip',
+  '/admin/vlans': 'vlan subnet',
+  '/admin/policies': 'policy policies firewall allow block',
+  '/admin/port-forwarding': 'port forwarding public address wan vip',
   '/admin/firewalls': 'fortigate wan vdom',
   '/admin/workflows': 'fortigate steps automation',
   '/admin/websites': 'caddy reverse proxy domain certificate',
-  '/admin/users': 'member people account invite password',
+  '/admin/users': 'users people account invite password',
   '/admin/roles': 'permission rights limits quota',
   '/admin/audit-log': 'history who changed log',
   '/admin/notifications': 'mail server smtp discord webhook',
@@ -46,7 +46,7 @@ const PAGE_WORDS = {
 const ACCOUNT_PAGES = [['/account/console', 'SSH console settings'], ['/account/notifications', 'Notifications'], ['/account/api', 'API access']];
 
 // In this order where two groups match equally well.
-export const GROUPS = ['VMs', 'Actions', 'Pages', 'Users', 'Networks', 'Port forwards', 'Websites', 'Hosts'];
+export const GROUPS = ['VMs', 'Actions', 'Pages', 'Members', 'Networks', 'Port forwards', 'Websites', 'Hosts'];
 
 const text = (value) => ({ text: String(value) });
 const data = (value) => ({ text: String(value), data: true });
@@ -75,7 +75,7 @@ export function searchEntries({ index, user, pages = [], workspace = null, inWor
   for (const section of visibleSections(can)) {
     for (const { to, label } of section.links) add('Pages', to, label, [text(`Page, ${section.label}`)], { to, words: [PAGE_WORDS[to] || ''] });
   }
-  if (can('canManageUsers')) add('Actions', 'add-member', 'Add a member', [text('New user or invite link')], { to: '/admin/users?add=1', words: ['create account person people'] });
+  if (can('canManageUsers')) add('Actions', 'add-member', 'Add a member', [text('New account or invite link')], { to: '/admin/users?add=1', words: ['create account person people'] });
   if (!index) return entries;
 
   for (const vm of index.vms || []) {
@@ -88,7 +88,7 @@ export function searchEntries({ index, user, pages = [], workspace = null, inWor
     }
   }
   for (const person of index.users || []) {
-    add('Users', `user:${person.id}`, person.name, [text('User'), text(person.isAdmin ? 'administrator' : person.role || ''), text(person.vmCount === 1 ? '1 VM' : `${person.vmCount} VMs`)], { to: `/admin/users?user=${person.id}`, words: ['member account'] });
+    add('Members', `user:${person.id}`, person.name, [text('Member'), text(person.isAdmin ? 'administrator' : person.role ? `role ${person.role}` : ''), text(person.vmCount === 1 ? '1 VM' : `${person.vmCount} VMs`)], { to: `/admin/users?user=${person.id}`, words: ['user account'] });
   }
   for (const network of index.networks || []) {
     add('Networks', `network:${network.id}`, network.name, [text('Network'), text(`tag ${network.tag}`), data(network.subnets.join(', '))], { to: `/admin/vlans?network=${network.id}`, ids: [String(network.tag)], words: ['vlan'] });

@@ -50,7 +50,7 @@ function fingerprintMatches(presented, pin) {
 
 function pinMismatchError(host, presented, pin) {
   return Object.assign(
-    new Error(`Proxmox host ${host.name || host.host} certificate changed: it presented SHA-256 ${presented || 'none'}, but ${pin} is pinned. If the change is expected, confirm the new certificate under Admin → PVE Hosts.`),
+    new Error(`Proxmox host ${host.name || host.host} certificate changed: it presented SHA-256 ${presented || 'none'}, but ${pin} is pinned. If the change is expected, confirm the new certificate under Admin → Proxmox hosts.`),
     { code: 'PVE_TLS_PIN_MISMATCH', presentedFingerprint: presented || null },
   );
 }

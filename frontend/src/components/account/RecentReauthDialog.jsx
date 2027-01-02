@@ -1,25 +1,23 @@
 import { useState } from 'react';
+import ErrorCallout from '../ErrorCallout.jsx';
+import Field, { Input } from '../Field.jsx';
 import Modal from '../Modal.jsx';
+import { Button } from '../sections.jsx';
 
+/** Asks who is there before something sensitive: the password, and a code if there is an app for it. */
 export default function RecentReauthDialog({ open, onConfirm, onCancel, busy = false, error = '' }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   if (!open) return null;
-  const submit = async (event) => {
-    event.preventDefault();
-    const ok = await onConfirm({ password, code });
-    if (ok) { setPassword(''); setCode(''); }
-  };
-  const cancel = () => { setPassword(''); setCode(''); onCancel(); };
+  const forget = () => { setPassword(''); setCode(''); };
+  const submit = async () => { if (await onConfirm({ password, code })) forget(); };
+  const cancel = () => { forget(); onCancel(); };
   return (
-    <Modal title="Confirm your identity" onClose={cancel} size="sm">
-      <form onSubmit={submit} className="p-5 space-y-4">
-        <p className="text-xs text-gray-500">Sensitive changes require a recent password and, when enabled, authenticator-code check.</p>
-        <input aria-label="Current password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Current password" className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white" autoFocus />
-        <input aria-label="Authenticator code (if enabled)" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="Authenticator code (if enabled)" className="w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-2.5 text-sm text-white" />
-        {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
-        <div className="flex justify-end gap-2"><button type="button" onClick={cancel} className="px-3 py-2 text-xs text-gray-400">Cancel</button><button disabled={busy} className="px-4 py-2 rounded-lg btn-primary disabled:opacity-40 text-xs">{busy ? 'Confirming…' : 'Confirm & continue'}</button></div>
-      </form>
+    <Modal title="Confirm your identity" size="sm" onClose={cancel} onSubmit={submit} actions={<><Button onClick={cancel}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Confirm & continue</Button></>}>
+      <p className="text-sm text-gray-400">This change is sensitive, so sign in once more.</p>
+      <Field label="Current password"><Input type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} autoFocus /></Field>
+      <Field label="6-digit code" hint="Only if you use an authenticator app."><Input mono inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" /></Field>
+      <ErrorCallout error={error} />
     </Modal>
   );
 }

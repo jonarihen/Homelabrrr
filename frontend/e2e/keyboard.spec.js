@@ -51,9 +51,9 @@ test('the first Tab offers to skip the menu, and an opened page takes the focus'
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeFocused();
 
-  await page.getByRole('link', { name: 'SSH Keys' }).focus();
+  await page.getByRole('link', { name: 'SSH keys' }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'SSH Keys' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'SSH keys' })).toBeFocused();
   // Within a page the focus stays where it is.
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   const tokens = page.getByRole('link', { name: 'API access' });
@@ -122,6 +122,7 @@ test('a save that fails says so and leaves the focus on its button', async ({ pa
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Upload a public key file')).toBeFocused();
+  await page.keyboard.press('Tab'); // Cancel
   await page.keyboard.press('Tab');
   const add = dialog.getByRole('button', { name: 'Add key' });
   await expect(add).toBeFocused();
@@ -145,7 +146,11 @@ test('sign-in, account and off hours have names for their fields', async ({ page
 
   await setup(page);
   await page.goto('/account');
-  for (const name of ['Username', 'Current Password', 'New Password', 'Confirm Password']) await expect(page.getByLabel(name, { exact: true })).toBeVisible();
+  for (const [button, names] of [['Change username', ['Username']], ['Change password', ['Current password', 'New password', 'New password again']]]) {
+    await page.getByRole('button', { name: button }).click();
+    for (const name of names) await expect(page.getByLabel(name, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
   await page.goto('/vm/1~pve1/101/power');
   await page.getByRole('button', { name: /off hours|set up/i }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Off hours' });

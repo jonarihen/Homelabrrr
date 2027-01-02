@@ -1,15 +1,16 @@
-import { Badge, Section, Skeleton, btnSm } from './PayPalOperationsPanel.jsx';
+import { Button, Row, Rows, Section } from '../../components/sections.jsx';
+import Status from '../../components/Status.jsx';
 
 // One row per way a member can contribute. `ready` is whether the method can be
 // switched on at all; `enabled` is null while unknown.
 function methodRows({ paypal, kofi, bank }) {
   return [
-    { key: 'paypal', name: 'PayPal', detail: 'One-off and monthly checkout on the Support page (live account).',
-      enabled: paypal ? paypal.enabled === true : false, ready: paypal?.configured === true, setup: '#paypal' },
-    { key: 'kofi', name: 'Ko-fi', detail: 'A link to your Ko-fi page; payments are matched to members by email.',
-      enabled: kofi ? kofi.enabled === true : null, ready: kofi?.configured === true, setup: '#kofi' },
-    { key: 'bank', name: 'Bank transfer', detail: 'Members report a transfer; it counts once you confirm it.',
-      enabled: bank, ready: true, setup: null },
+    { key: 'paypal', name: 'PayPal', detail: 'Once or every month, on the page Support the lab.',
+      enabled: paypal ? paypal.enabled === true : false, ready: paypal?.configured === true, setup: '/admin/paypal/paypal' },
+    { key: 'kofi', name: 'Ko-fi', detail: 'A link to your Ko-fi page. Payments are matched to members by email.',
+      enabled: kofi ? kofi.enabled === true : null, ready: kofi?.configured === true, setup: '/admin/paypal/ko-fi' },
+    { key: 'bank', name: 'Bank transfer', what: 'bank transfers', detail: 'Members report a transfer. It counts once you confirm it.',
+      enabled: bank, ready: true, setup: '/admin/paypal/transfers' },
   ];
 }
 
@@ -17,30 +18,19 @@ function methodRows({ paypal, kofi, bank }) {
 // appear on the Support page; with none on, the page is hidden from members.
 export default function SupportMethodsPanel({ paypal, kofi, bank, loading, busy, onToggle }) {
   const rows = methodRows({ paypal, kofi, bank });
-  const on = rows.filter((row) => row.enabled === true).map((row) => row.name);
+  const on = rows.filter((row) => row.enabled === true).map((row) => row.what || row.name);
   const known = !loading && rows.every((row) => row.enabled !== null);
-  return <Section title="Payment methods"
-    description="Members only see the methods that are on. With every method off, “Support the Lab” disappears from their menu.">
-    <ul className="divide-y divide-gray-800 border border-gray-800 rounded-xl">
-      {rows.map((row) => <li key={row.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-2 text-sm text-gray-100">{row.name}
-            {loading || row.enabled === null ? <Skeleton className="h-5 w-12" />
-              : <Badge tone={row.enabled ? 'ok' : 'neutral'}>{row.enabled ? 'On' : row.ready ? 'Off' : 'Not set up'}</Badge>}
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{row.detail}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {row.setup && <a href={row.setup} className="font-mono text-xs text-gray-400 hover:text-white underline underline-offset-4 decoration-gray-700">{row.ready ? 'Settings' : 'Set up'} ↓</a>}
-          <button type="button" disabled={!!busy || loading || row.enabled === null || (!row.enabled && !row.ready)}
-            onClick={() => onToggle(row.key, !row.enabled)} className={btnSm}>
-            {busy === `method-${row.key}` ? 'Saving…' : row.enabled ? `Turn off ${row.name}` : `Turn on ${row.name}`}
-          </button>
-        </div>
-      </li>)}
-    </ul>
-    {known && <p role="status" className={`mt-4 text-xs ${on.length ? 'text-gray-400' : 'text-yellow-300'}`}>
-      {on.length ? `Members are offered: ${on.join(', ')}.` : 'No method is on. The Support page is hidden from members; anyone with a running subscription can still open it to cancel.'}
+  return <Section title="Ways to contribute" about="Members see only what is on.">
+    <Rows>
+      {rows.map((row) => <Row key={row.key} title={row.name} about={row.detail}>
+        {loading || row.enabled === null ? <span className="text-[13px] text-gray-400">…</span> : <Status tone={row.enabled ? 'ok' : 'off'}>{row.enabled ? 'On' : row.ready ? 'Off' : 'Not set up'}</Status>}
+        <Button size="small" to={row.setup} aria-label={`${row.ready ? 'Settings' : 'Set up'}: ${row.name}`}>{row.ready ? row.key === 'bank' ? 'Reports' : 'Settings' : 'Set up'}</Button>
+        <Button size="small" busy={busy === `method-${row.key}`} disabled={!!busy || loading || row.enabled === null || (!row.enabled && !row.ready)}
+          onClick={() => onToggle(row.key, !row.enabled)}>{`Turn ${row.enabled ? 'off' : 'on'} ${row.what || row.name}`}</Button>
+      </Row>)}
+    </Rows>
+    {known && <p role="status" className={`text-xs ${on.length ? 'text-gray-400' : 'text-yellow-400'}`}>
+      {on.length ? `Members are offered: ${on.join(', ')}.` : 'Nothing is on, so members do not see the page Support the lab. Who still has a subscription can open it to cancel.'}
     </p>}
   </Section>;
 }

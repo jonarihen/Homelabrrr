@@ -31,7 +31,7 @@ export default function SplitDivider({ ratio, onDrag, onResize }) {
   };
   return (
     <div
-      role="separator" aria-orientation="vertical" aria-label="Divider between the two servers" tabIndex={0}
+      role="separator" aria-orientation="vertical" aria-label="Divider between the two VMs" tabIndex={0}
       aria-valuemin={RATIO.min} aria-valuemax={RATIO.max} aria-valuenow={ratio} aria-valuetext={`Left side ${ratio}%`}
       title="Drag to resize. Double click for two halves."
       // The terminal keeps the keyboard while the mouse moves the line.

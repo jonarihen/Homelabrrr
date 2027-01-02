@@ -2,7 +2,7 @@
 
 // Mice report 100-120 px or 3 lines per notch, trackpads a stream of small
 // pixel steps. Everything becomes "notches"; the leftover is carried so slow
-// trackpad scrolling adds up instead of being rounded away.
+// trackpad scrolling adds up instead of getting lost.
 const PIXELS_PER_NOTCH = 100;
 const LINES_PER_NOTCH = 3;
 

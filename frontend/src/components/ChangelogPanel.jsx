@@ -1,15 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import changelogMarkdown from '../../../CHANGELOG.md?raw';
 import { inlineTokens, parseChangelog } from '../utils/changelog.js';
+import { day } from '../utils/dates.js';
 import Modal from './Modal.jsx';
+import { Button } from './sections.jsx';
 
 // Renders the inline markdown of one changelog line as elements.
 function renderTokens(tokens) {
   return tokens.map((token, index) => {
     if (token.type === 'bold') return <strong key={index} className="font-semibold text-gray-100">{renderTokens(token.children)}</strong>;
     if (token.type === 'em') return <em key={index}>{renderTokens(token.children)}</em>;
-    if (token.type === 'code') return <code key={index} className="bg-gray-800 px-1 py-0.5 font-mono text-[0.85em] text-gray-200 break-words">{token.text}</code>;
+    if (token.type === 'code') return <code key={index} className="break-words font-mono text-[0.9em] text-gray-100">{token.text}</code>;
     return token.text;
   });
 }
@@ -26,105 +28,67 @@ function resolveScreenshot(src) {
   return Object.entries(screenshotUrls).find(([p]) => p.endsWith(`/${file}`))?.[1] || null;
 }
 
-function formatDateLabel(date) {
-  return new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
-}
+// A changelog entry has a day without a time, which must not move with the time zone.
+const written = (date) => day(`${date}T00:00:00Z`, { timeZone: 'UTC' });
 
 export default function ChangelogPanel({ className }) {
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState(null);
-  const triggerRef = useRef(null);
   const entries = useMemo(() => parseChangelog(changelogMarkdown), []);
-  const latestEntry = entries[0];
-  const latestDateLabel = useMemo(
-    () => (latestEntry ? formatDateLabel(latestEntry.date).replace(/, \d{4}$/, '') : 'No entries'),
-    [latestEntry]
-  );
+  const latest = entries[0];
+  if (!latest) return null;
 
-  if (!latestEntry) return null;
-
-  const modal = open ? (
-    <Modal title="Recent platform changes" onClose={() => setOpen(false)} size="xl">
-        <div className="space-y-5 px-5 py-5">
-          {entries.map((entry) => (
-            <section key={`${entry.date}-${entry.title}`} className="border border-gray-800 bg-gray-900/70 p-4">
-              <div className="flex flex-col gap-2 border-b border-gray-800 pb-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-gray-500">
-                    {formatDateLabel(entry.date)}
-                  </p>
-                  <h3 className="mt-1 text-base font-semibold text-white">{entry.title}</h3>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {entry.images.some((img) => resolveScreenshot(img.src)) && (
-                    <button
-                      type="button"
-                      onClick={() => setPreview(entry)}
-                      className="inline-flex items-center gap-1.5 border border-orange-700/60 bg-orange-950/40 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-orange-300 transition-colors hover:bg-orange-900/50 hover:text-orange-100"
-                    >
-                      <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A1.5 1.5 0 0021.75 19.5V4.5A1.5 1.5 0 0020.25 3H3.75A1.5 1.5 0 002.25 4.5v15A1.5 1.5 0 003.75 21zM16.5 8.25h.008v.008H16.5V8.25z" />
-                      </svg>
-                      Example
-                    </button>
-                  )}
-                  <span className="border border-gray-700 bg-gray-950 px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-gray-400">
-                    Release Note
-                  </span>
-                </div>
+  const modal = open && (
+    <Modal title="What is new" onClose={() => setOpen(false)} size="lg">
+      <div className="divide-y divide-gray-800 px-5">
+        {entries.map((entry) => (
+          <article key={`${entry.date}-${entry.title}`} className="space-y-3 py-5">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-semibold text-gray-100">{entry.title}</h3>
+                <p className="mt-0.5 text-xs text-gray-400">{written(entry.date)}</p>
               </div>
-
-              <p className="mt-3 text-sm text-gray-300"><Inline text={entry.summary} /></p>
-
-              <div className="mt-4 space-y-4">
-                {entry.sections.map((section) => (
-                  <div key={`${entry.title}-${section.heading}`}>
-                    <h4 className="text-sm font-medium text-gray-100">{section.heading}</h4>
-                    <ul className="mt-2 space-y-2 text-sm text-gray-400">
-                      {section.items.map((item) => (
-                        <li key={item} className="flex gap-2">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-orange-600" />
-                          <span className="min-w-0"><Inline text={item} /></span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+              {entry.images.some((img) => resolveScreenshot(img.src)) && <Button size="small" onClick={() => setPreview(entry)} aria-label={`Example: ${entry.title}`}>Example</Button>}
+            </div>
+            {/* Most summaries are the first point of the list. */}
+            {!entry.sections.some((section) => section.items.includes(entry.summary)) && <p className="text-sm text-gray-400"><Inline text={entry.summary} /></p>}
+            {entry.sections.map((section, _, all) => (
+              <div key={section.heading}>
+                {all.length > 1 && <h4 className="text-sm font-medium text-gray-100">{section.heading}</h4>}
+                <ul className="mt-1.5 list-disc space-y-1.5 pl-5 text-sm text-gray-400">
+                  {section.items.map((item) => <li key={item}><Inline text={item} /></li>)}
+                </ul>
               </div>
-            </section>
-          ))}
-        </div>
+            ))}
+          </article>
+        ))}
+      </div>
       {preview && (
-        <Modal title={`Example — ${preview.title}`} onClose={() => setPreview(null)} size="xl">
-          <div className="space-y-4 p-4">
+        <Modal title={preview.title} onClose={() => setPreview(null)} size="xl">
+          <div className="space-y-4 p-5">
             {preview.images.map((img) => {
               const url = resolveScreenshot(img.src);
-              return url ? (
+              return url && (
                 <figure key={img.src}>
                   <img src={url} alt={img.alt} className="w-full border border-gray-800" />
-                  {img.alt && <figcaption className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-500">{img.alt}</figcaption>}
+                  {img.alt && <figcaption className="mt-2 text-xs text-gray-400">{img.alt}</figcaption>}
                 </figure>
-              ) : null;
+              );
             })}
           </div>
         </Modal>
       )}
     </Modal>
-  ) : null;
+  );
 
   return (
     <>
-      <button ref={triggerRef} type="button" onClick={() => setOpen(true)} className={className}>
+      <button type="button" onClick={() => setOpen(true)} className={className}>
         <svg aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-8.625a2.625 2.625 0 00-2.625-2.625H7.125A2.625 2.625 0 004.5 5.625v12.75A2.625 2.625 0 007.125 21h9.75a2.625 2.625 0 002.625-2.625V18M8.25 7.5h7.5M8.25 11.25h7.5M8.25 15h4.5" />
         </svg>
         <span className="flex-1">Changelog</span>
-        <span className="text-[10px] tracking-normal text-gray-500">{latestDateLabel}</span>
+        <span className="text-xs text-gray-500">{written(latest.date).replace(/ \d{4}$/, '')}</span>
       </button>
       {typeof document !== 'undefined' ? createPortal(modal, document.body) : null}
     </>

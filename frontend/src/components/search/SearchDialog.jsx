@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { activateModal, isTopModal } from '../../utils/modalFocus.js';
 import { findEntries, isSearchKey, markParts, startEntries } from '../../utils/portalSearch.js';
 import { useUncovered } from '../../utils/touchDevice.js';
+import { Button } from '../sections.jsx';
 
 const ICON = 'M21 21l-5.2-5.2M17 10a7 7 0 11-14 0 7 7 0 0114 0z';
 
@@ -59,17 +60,17 @@ export default function SearchDialog({ entries, recent, startWith, pathname, loa
   const count = flat.length + groups.reduce((sum, group) => sum + group.more, 0);
   let at = -1;
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/70 sm:px-4 sm:pt-[12vh]" style={useUncovered()}
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/75 sm:px-4 sm:pt-[12vh]" style={useUncovered()}
       onClick={(event) => { if (event.target === event.currentTarget && isTopModal(dialog.current)) onClose(); }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Search the portal" tabIndex={-1}
         className="flex w-full max-w-xl flex-col self-start border-gray-700 bg-gray-900 max-sm:h-full sm:max-h-[70vh] sm:border">
-        <div className="flex shrink-0 items-center gap-3 border-b border-gray-700 pl-4.5 has-[input:focus]:border-orange-600">
+        <div className="flex shrink-0 items-center gap-3 border-b border-gray-800 pl-4.5 has-[input:focus]:border-orange-600">
           <SearchIcon className="h-4 w-4 text-gray-400" />
           <input ref={input} type="text" role="combobox" aria-expanded="true" aria-controls="search-results" aria-label="Search the portal" aria-autocomplete="list"
             aria-activedescendant={flat.length ? `search-${current}` : undefined} autoComplete="off" autoCapitalize="off" spellCheck="false" enterKeyHint="go"
             className="h-12 min-w-0 flex-1 bg-transparent text-sm text-gray-100" style={{ outline: 'none' }} placeholder="Name, number, address or page"
             value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} onKeyDown={onKeyDown} />
-          <button type="button" onClick={onClose} className="h-12 px-4 text-xs text-gray-300 hover:text-gray-100">Close</button>
+          <button type="button" onClick={onClose} className="h-12 px-4 text-[13px] text-gray-400 transition-colors hover:bg-gray-700 hover:text-gray-100">Close</button>
         </div>
         <div ref={list} id="search-results" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-2">
           {groups.map((group) => (
@@ -83,7 +84,7 @@ export default function SearchDialog({ entries, recent, startWith, pathname, loa
                     onPointerMove={() => { if (mine !== current) setSelected(mine); }} onClick={() => onChoose(entry)}
                     className={`cursor-pointer border-l-2 px-4 py-2 pointer-coarse:min-h-12 ${mine === current ? 'border-orange-600 bg-gray-800' : 'border-transparent'}`}>
                     <p className="truncate text-sm text-gray-100"><Marked text={entry.title} query={query} /></p>
-                    <p className="truncate text-xs text-gray-300">
+                    <p className="truncate text-xs text-gray-400">
                       {entry.detail.map((piece, i) => (
                         <span key={i}>{i > 0 && ', '}<span className={piece.data ? 'font-mono' : undefined}><Marked text={piece.text} query={query} /></span></span>
                       ))}
@@ -95,14 +96,14 @@ export default function SearchDialog({ entries, recent, startWith, pathname, loa
             </div>
           ))}
         </div>
-        {!flat.length && loaded && <p className="px-4 pb-6 pt-2 text-sm text-gray-300">Nothing found. Try a name, a VM number, an address or a user.</p>}
+        {!flat.length && loaded && <p className="px-4 pb-6 pt-2 text-sm text-gray-400">Nothing found. Try a name, a VM number, an address or a user.</p>}
         {failed ? (
-          <p role="alert" className="flex items-center justify-between gap-3 border-t border-gray-700 px-4 py-2 text-xs text-red-300">
+          <p role="alert" className="flex items-center justify-between gap-3 border-t border-gray-800 px-4 py-2 text-xs text-red-400">
             {loaded ? 'This list may be out of date.' : 'Could not load VMs and the rest. Only pages are found.'}
-            <button type="button" onClick={onRetry} className="min-h-9 shrink-0 px-2 text-gray-100 underline">Try again</button>
+            <Button size="small" className="shrink-0" onClick={onRetry}>Try again</Button>
           </p>
-        ) : !loaded ? <p className="border-t border-gray-700 px-4 py-2 text-xs text-gray-400">Loading VMs and the rest…</p>
-          : <p className="border-t border-gray-700 px-4 py-2 text-xs text-gray-400 pointer-coarse:hidden">↑ ↓ to choose, Enter to open, Esc to close</p>}
+        ) : !loaded ? <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-400">Loading VMs and the rest…</p>
+          : <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-400 pointer-coarse:hidden">↑ ↓ to choose, Enter to open, Esc to close</p>}
         <Announcement text={!typed ? '' : count ? `${count} result${count === 1 ? '' : 's'}, ${flat[current].title}, ${flat[current].detail.map((piece) => piece.text).join(', ')}` : loaded ? 'Nothing found' : ''} />
       </div>
     </div>

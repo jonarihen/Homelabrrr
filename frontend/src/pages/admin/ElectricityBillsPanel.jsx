@@ -1,91 +1,109 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import api from '../../api.js';
-import Field from '../../components/Field.jsx';
-import RecentReauthDialog from '../../components/account/RecentReauthDialog.jsx';
-import { dkk, localTime } from '../../utils/energyView.js';
+import { Empty, Loading } from '../../components/Callout.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Field, { Checkbox, Input, Select } from '../../components/Field.jsx';
+import FormDialog from '../../components/FormDialog.jsx';
+import { Button, Section } from '../../components/sections.jsx';
+import Status from '../../components/Status.jsx';
+import Table from '../../components/Table.jsx';
+import { useToast } from '../../contexts/FeedbackContext.jsx';
+import useIdentityCheck from '../../hooks/useIdentityCheck.jsx';
+import { contractNow, oreHint } from '../../utils/electricity.js';
+import { failureText } from '../../utils/energyErrors.js';
+import { dkk, fromZoneInput, period, toZoneInput } from '../../utils/energyView.js';
 
-const inputClass = 'w-full bg-gray-800 border border-gray-700/50 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-all';
-const button = 'rounded-lg border border-gray-700 px-2.5 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
-const BADGE = { due: 'bg-amber-500/10 text-amber-300 ring-amber-500/20', partially_paid: 'bg-amber-500/10 text-amber-300 ring-amber-500/20', paid: 'bg-green-500/10 text-green-400 ring-green-500/20', void: 'bg-gray-800 text-gray-400 ring-gray-700' };
-const STATUS = { due: 'Due', partially_paid: 'Partially paid', paid: 'Paid', void: 'Void' };
-// datetime-local value in the browser's zone from an ISO instant.
-const localInput = (value) => { const date = new Date(value); return Number.isFinite(date.getTime()) ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : ''; };
+const URL = '/admin/electricity-pricing/bills';
+const STATUS = { due: ['warning', 'Due'], partially_paid: ['warning', 'Partly paid'], paid: ['ok', 'Paid'], void: ['off', 'Void'] };
+const KINDS = { settlement: 'Settlement', advance: 'Advance' };
 
-// Recorded household bills: payments, voiding and revisions. Bills are never
+const TITLES = { add: 'Add a bill', paid: 'Record a payment', revise: 'Correct the bill', void: 'Void the bill' };
+const SUBMIT = { add: 'Save bill', paid: 'Save payment', revise: 'Save correction', void: 'Void bill' };
+const DONE = { add: 'Bill saved.', paid: 'Payment recorded.', revise: 'Bill corrected.', void: 'Bill voided.' };
+
+function startForm(mode, bill, contracts) {
+  if (mode === 'paid') return { paidOre: String(bill.amount_ore), paidAt: toZoneInput(new Date()) };
+  if (mode === 'void') return { reason: '' };
+  if (mode === 'revise') return { periodStart: toZoneInput(bill.period_start), periodEnd: toZoneInput(bill.period_end), amountOre: String(bill.amount_ore), billedKwh: bill.billed_kwh ?? '', reference: bill.reference ?? '', note: bill.note ?? '', reason: '' };
+  return { contractId: String(contractNow(contracts || [])?.id ?? ''), periodStart: '', periodEnd: '', amountOre: '', billedKwh: '', kind: 'settlement', reference: '', note: '' };
+}
+
+function request(mode, bill, form) {
+  const { contractId, ...rest } = form;
+  const terms = { periodStart: fromZoneInput(form.periodStart), periodEnd: fromZoneInput(form.periodEnd), amountOre: Number(form.amountOre), billedKwh: form.billedKwh || null };
+  if (mode === 'add') return api.post(URL, { ...rest, contractId: Number(contractId), ...terms });
+  if (mode === 'paid') return api.post(`${URL}/${bill.id}/paid`, { paidOre: Number(form.paidOre), paidAt: fromZoneInput(form.paidAt) });
+  if (mode === 'void') return api.post(`${URL}/${bill.id}/void`, { reason: form.reason });
+  return api.post(`${URL}/${bill.id}/revise`, { ...terms, reference: form.reference || null, note: form.note || null, reason: form.reason });
+}
+
+function BillDialog({ mode, bill, contracts, save, ...dialog }) {
+  const [form, setForm] = useState(() => startForm(mode, bill, contracts));
+  const text = (key) => ({ value: form[key] ?? '', onChange: (event) => setForm((old) => ({ ...old, [key]: event.target.value })) });
+  const terms = mode === 'add' || mode === 'revise';
+  return (
+    <FormDialog {...dialog} title={TITLES[mode]} size={terms ? 'lg' : 'md'} submit={SUBMIT[mode]} kind={mode === 'void' ? 'destroy' : 'primary'} disabled={mode === 'add' && !form.contractId} onSubmit={() => save(() => request(mode, bill, form), DONE[mode])}>
+      {bill && <p className="text-[13px] text-gray-400">{KINDS[bill.kind] || bill.kind} for {period(bill.period_start, bill.period_end)}, {dkk(bill.amount_ore)}
+        {mode === 'void' ? ' It stays in the list as void and counts no more.' : mode === 'revise' ? ' The bill is voided and a corrected one takes its place. What was paid is carried over.' : ''}</p>}
+      {mode === 'paid' && <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Paid in total, in øre" hint={oreHint(form.paidOre)}><Input required type="number" min="1" mono {...text('paidOre')} /></Field>
+        <Field label="Paid at" hint="Danish time."><Input required type="datetime-local" {...text('paidAt')} /></Field>
+      </div>}
+      {terms && <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="From"><Input required type="datetime-local" {...text('periodStart')} /></Field>
+        <Field label="Until" hint="Midnight after the last day. Danish time."><Input required type="datetime-local" {...text('periodEnd')} /></Field>
+        <Field label="Amount, in øre" hint={oreHint(form.amountOre)}><Input required type="number" min="0" mono {...text('amountOre')} /></Field>
+        <Field label="Energy in kWh" optional><Input mono {...text('billedKwh')} /></Field>
+        {mode === 'add' && <>
+          <Field label="Kind"><Select {...text('kind')}><option value="settlement">Settlement of what was used</option><option value="advance">Advance payment</option></Select></Field>
+          <Field label="Contract">{contracts?.length ? <Select {...text('contractId')}>{contracts.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</Select> : <Select disabled><option>No contract yet</option></Select>}</Field>
+        </>}
+        <Field label="Reference" optional hint="Only administrators see it."><Input {...text('reference')} /></Field>
+        <Field label="Note" optional hint="Only administrators see it."><Input {...text('note')} /></Field>
+      </div>}
+      {(mode === 'revise' || mode === 'void') && <Field label="Why" hint="Kept in the audit log."><Input required maxLength={1000} {...text('reason')} /></Field>}
+    </FormDialog>
+  );
+}
+
+// Recorded household bills: payments, voiding and corrections. Bills are never
 // edited in place; the backend voids and appends a revision. Every change
 // needs recent identity confirmation and is audited server-side.
-export default function ElectricityBillsPanel() {
+export default function ElectricityBillsPanel({ contracts }) {
+  const toast = useToast();
+  const { run, busy, dialog } = useIdentityCheck();
   const [bills, setBills] = useState(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [showVoid, setShowVoid] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({});
-  const [notice, setNotice] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [reauth, setReauth] = useState(null);
-  const [reauthError, setReauthError] = useState('');
+  const [open, setOpen] = useState(null); // { mode, bill }
+  const [error, setError] = useState('');
   const load = useCallback(async () => {
-    try { setBills((await api.get('/admin/electricity-pricing/bills')).data); setLoadFailed(false); }
-    catch { setLoadFailed(true); setNotice({ text: 'Bills are unavailable.', error: true }); }
+    try { setBills((await api.get(URL)).data); setFailed(false); }
+    catch { setFailed(true); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  const run = async (request, done) => {
-    setBusy(true); setNotice(null);
-    try { await request(); setEditing(null); setForm({}); setNotice({ text: done }); await load(); return true; }
-    catch (err) {
-      if (err.response?.data?.code === 'REAUTHENTICATION_REQUIRED') { setReauth({ request, done }); setReauthError(''); }
-      else setNotice({ text: err.response?.data?.error || 'Request failed.', error: true });
-      return false;
-    } finally { setBusy(false); }
-  };
-  const confirmReauth = async (credentials) => {
-    try { await api.post('/auth/reauthenticate', credentials); const pending = reauth; setReauth(null); await run(pending.request, pending.done); return true; }
-    catch (err) { setReauthError(err.response?.data?.error || 'Identity confirmation failed.'); return false; }
-  };
-  const open = (bill, mode) => {
-    setEditing({ id: bill.id, mode });
-    setForm(mode === 'revise' ? { periodStart: localInput(bill.period_start), periodEnd: localInput(bill.period_end), amountOre: String(bill.amount_ore),
-      billedKwh: bill.billed_kwh ?? '', reference: bill.reference ?? '', note: bill.note ?? '', reason: '' }
-      : mode === 'paid' ? { paidOre: String(bill.amount_ore), paidAt: localInput(new Date().toISOString()) } : { reason: '' });
-  };
-  const submit = (event, bill) => {
-    event.preventDefault();
-    const path = `/admin/electricity-pricing/bills/${bill.id}`;
-    if (editing.mode === 'paid') return run(() => api.post(`${path}/paid`, { paidOre: Number(form.paidOre), paidAt: new Date(form.paidAt).toISOString() }), 'Payment recorded.');
-    if (editing.mode === 'void') return run(() => api.post(`${path}/void`, { reason: form.reason }), 'Bill voided.');
-    return run(() => api.post(`${path}/revise`, { periodStart: new Date(form.periodStart).toISOString(), periodEnd: new Date(form.periodEnd).toISOString(),
-      amountOre: Number(form.amountOre), billedKwh: form.billedKwh || null, reference: form.reference || null, note: form.note || null, reason: form.reason }), 'Bill revised.');
-  };
-  const field = (key, label, props = {}) => <Field label={label}><input {...props} value={form[key] ?? ''} onChange={(event) => setForm((value) => ({ ...value, [key]: event.target.value }))} className={inputClass} /></Field>;
-  const visible = (bills || []).filter((bill) => showVoid || bill.status !== 'void');
-  const loading = !bills && !loadFailed;
+  const edit = (mode, bill = null) => { setError(''); setOpen({ mode, bill }); };
+  const save = (work, done) => { setError(''); run('bill', work, { done: async () => { setOpen(null); toast.success(done); await load(); }, failed: (err) => setError(failureText(err, 'That did not work.')) }); };
+  const visible = (bills || []).filter((bill) => showVoid || bill.status !== 'void').reverse();
 
-  return <section className="rounded-2xl border border-gray-800 bg-gray-900 p-5" aria-labelledby="bills-heading">
-    <RecentReauthDialog open={!!reauth} busy={busy} error={reauthError} onCancel={() => setReauth(null)} onConfirm={confirmReauth} />
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-      <div><h2 id="bills-heading" className="aaris-display text-sm text-gray-200">Recorded household bills</h2>
-        <p className="mt-1.5 max-w-3xl text-xs text-gray-500">Actual invoices stay separate from calculated lab cost. Corrections void the bill and append a revision; recorded payments carry over.</p></div>
-      <label className="flex cursor-pointer items-center gap-2 text-xs text-gray-400"><input type="checkbox" className="accent-blue-500" checked={showVoid} onChange={(event) => setShowVoid(event.target.checked)} />Show voided revisions</label>
-    </div>
-    {notice && <p role={notice.error ? 'alert' : 'status'} className={`mt-4 rounded-xl border p-3 text-xs ${notice.error ? 'border-red-800/30 bg-red-900/20 text-red-400' : 'border-green-800/30 bg-green-900/20 text-green-400'}`}>{notice.text}</p>}
-    <div className="mt-5">
-      {loading ? <div className="space-y-3" role="status" aria-label="Loading bills">{[1, 2].map((row) => <div key={row} className="h-12 animate-pulse rounded-xl bg-gray-800/60" />)}</div>
-        : loadFailed ? null
-        : visible.length ? <div className="overflow-x-auto rounded-xl border border-gray-800"><table className="w-full min-w-[720px] text-left text-sm"><thead><tr className="border-b border-gray-800 text-xs uppercase tracking-wider text-gray-500"><th className="px-4 py-3 font-normal">Period</th><th className="px-4 py-3 font-normal">Kind</th><th className="px-4 py-3 font-normal">Invoiced</th><th className="px-4 py-3 font-normal">Paid</th><th className="px-4 py-3 font-normal">Status</th><th className="px-4 py-3 font-normal">Rev.</th><th className="px-4 py-3 font-normal"><span className="sr-only">Actions</span></th></tr></thead>
-        <tbody>{visible.map((bill) => <Fragment key={bill.id}><tr className={`align-top transition-colors hover:bg-gray-800/50 ${editing?.id === bill.id ? '' : 'border-b border-gray-800 last:border-0'}`}><td className="px-4 py-3 text-gray-200">{localTime(bill.period_start)} → {localTime(bill.period_end)}</td><td className="px-4 py-3 text-gray-400">{bill.kind}</td><td className="px-4 py-3 tabular-nums text-white">{dkk(bill.amount_ore)}</td><td className="px-4 py-3 tabular-nums text-gray-300">{bill.paid_ore == null ? '—' : dkk(bill.paid_ore)}</td>
-          <td className="px-4 py-3"><span className={`inline-block rounded-full px-2.5 py-0.5 text-xs ring-1 ${BADGE[bill.status] || BADGE.void}`}>{STATUS[bill.status] || bill.status}</span>{bill.void_reason && <span className="mt-1 block text-xs text-gray-500">{bill.void_reason}</span>}</td><td className="px-4 py-3 text-gray-400">{bill.revision}</td>
-          <td className="px-4 py-3"><div className="flex flex-wrap justify-end gap-2">{bill.status !== 'void' && <>
-            {bill.status !== 'paid' && <button type="button" disabled={busy} onClick={() => open(bill, 'paid')} className={button}>Record payment</button>}
-            <button type="button" disabled={busy} onClick={() => open(bill, 'revise')} className={button}>Revise</button>
-            <button type="button" disabled={busy} onClick={() => open(bill, 'void')} className={`${button} border-red-800 text-red-400 hover:border-red-600 hover:text-red-300`}>Void</button></>}</div></td></tr>
-          {editing?.id === bill.id && <tr className="border-b border-gray-800 last:border-0 bg-gray-800/30"><td colSpan={7} className="px-4 py-4"><form onSubmit={(event) => submit(event, bill)} aria-label={`${editing.mode} bill ${bill.id}`} className="grid gap-4 md:grid-cols-2">
-            {editing.mode === 'paid' && <>{field('paidOre', 'Cumulative amount paid (øre)', { type: 'number', min: 1, required: true })}{field('paidAt', 'Paid at', { type: 'datetime-local', required: true })}</>}
-            {editing.mode === 'revise' && <>{field('periodStart', 'Period start', { type: 'datetime-local', required: true })}{field('periodEnd', 'Period end', { type: 'datetime-local', required: true })}
-              {field('amountOre', 'Invoiced amount (øre)', { type: 'number', min: 0, required: true })}{field('billedKwh', 'Billed kWh (optional)')}{field('reference', 'Private reference')}{field('note', 'Private note')}</>}
-            {editing.mode !== 'paid' && field('reason', 'Reason (audited)', { required: true, maxLength: 1000 })}
-            <div className="flex flex-wrap gap-3 md:col-span-2"><button disabled={busy} className={`${editing.mode === 'void' ? 'rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50' : 'btn-primary rounded-lg px-4 py-2 text-sm font-medium'}`}>{editing.mode === 'paid' ? 'Save payment' : editing.mode === 'void' ? 'Void bill' : 'Save revision'}</button><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-gray-700 px-4 py-2 text-sm font-medium text-gray-200 transition-colors hover:border-gray-500">Cancel</button></div>
-          </form></td></tr>}</Fragment>)}</tbody></table></div>
-        : <p className="rounded-xl border border-gray-800 bg-gray-900 px-4 py-6 text-center text-xs italic text-gray-400">No bills recorded.</p>}
-    </div>
-  </section>;
+  return <>
+    {open && <BillDialog {...open} contracts={contracts} busy={!!busy} error={error} save={save} onClose={() => setOpen(null)} />}
+    <Section title="Household bills" about="What the supplier really billed. They stay apart from the calculated lab cost."
+      actions={<><Checkbox label="Show void bills" checked={showVoid} onChange={(event) => setShowVoid(event.target.checked)} /><Button kind="primary" disabled={!contracts} onClick={() => edit('add')}>Add bill</Button></>}>
+      {failed && <ErrorCallout error="The bills could not be loaded. Try again later." />}
+      {!bills ? !failed && <Loading label="Loading the bills…" /> : <Table label="Household bills" rows={visible} empty={<Empty title="No bills yet" />} columns={[
+        { key: 'period', title: 'Period', render: (bill) => period(bill.period_start, bill.period_end) },
+        { key: 'kind', title: 'Kind', render: (bill) => KINDS[bill.kind] || bill.kind },
+        { key: 'amount', title: 'Billed', mono: true, align: 'right', render: (bill) => dkk(bill.amount_ore) },
+        { key: 'paid', title: 'Paid', mono: true, align: 'right', render: (bill) => (bill.paid_ore == null ? '' : dkk(bill.paid_ore)) },
+        { key: 'status', title: 'Status', render: (bill) => { const [tone, word] = STATUS[bill.status] || ['off', bill.status]; return <><Status tone={tone}>{word}</Status>{bill.void_reason && <span className="block text-xs">{bill.void_reason}</span>}</>; } },
+        { key: 'revision', title: 'Revision', align: 'right' },
+      ]} actions={(bill) => bill.status !== 'void' && <>
+        {bill.status !== 'paid' && <Button size="small" disabled={!!busy} onClick={() => edit('paid', bill)}>Record payment</Button>}
+        <Button size="small" disabled={!!busy} onClick={() => edit('revise', bill)}>Correct</Button>
+        <Button size="small" kind="danger" disabled={!!busy} onClick={() => edit('void', bill)}>Void</Button>
+      </>} />}
+    </Section>
+    {dialog}
+  </>;
 }

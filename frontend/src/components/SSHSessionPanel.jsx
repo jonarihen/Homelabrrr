@@ -8,7 +8,10 @@ import { CONNECTED, CONNECTING, CONNECTION_LOST, DISCONNECTED, canReconnect, isC
 import { isTouch, useKeyboardOpen, usePhone, useTouch } from '../utils/touchDevice.js';
 import ActionMenu, { MoreMenu } from './ActionMenu.jsx';
 import Modal from './Modal.jsx';
+import { Button } from './sections.jsx';
 import SFTPBrowser from './SFTPBrowser.jsx';
+import Status from './Status.jsx';
+import { BarButton, BarIcon, barLook } from './ssh/bar.jsx';
 import ConsoleSettingsForm from './ssh/ConsoleSettingsForm.jsx';
 import SshSignIn from './ssh/SshSignIn.jsx';
 import TerminalView from './ssh/TerminalView.jsx';
@@ -444,13 +447,13 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const tabStrip = (
     <div ref={stripRef} role="tablist" aria-label="Terminals" className={phone ? 'flex min-w-0 flex-1 items-center overflow-x-auto' : 'flex min-w-0 items-center overflow-x-auto @max-xl:order-last @max-xl:basis-full'}>
       {tabs.map((tab, index) => (
-        <span key={tab.id} {...(workspace && reorder(tab.id, index))} className={`group data-[over]:bg-orange-500/25 flex ${phone ? 'h-11' : 'h-7'} shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
-          <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className={`max-w-[12rem] truncate px-2.5 text-xs ${phone ? 'h-full min-w-11' : ''}`}>
-            {unread.includes(tab.id) && <span aria-hidden="true" title="New output" className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-sky-400 align-middle" />}
+        <span key={tab.id} {...(workspace && reorder(tab.id, index))} className={`group data-[over]:bg-orange-600/25 flex ${phone ? 'h-11' : 'h-7'} shrink-0 items-center border-b-2 ${view === tab.id ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
+          <button type="button" role="tab" aria-selected={view === tab.id} aria-description={unread.includes(tab.id) ? 'New output' : undefined} onClick={() => setView(tab.id)} title={tab.kind === 'tmux' ? `tmux session ${tab.title}` : undefined} className={`max-w-[12rem] truncate px-2.5 text-[13px] ${phone ? 'h-full min-w-11' : ''}`}>
+            {unread.includes(tab.id) && <span aria-hidden="true" title="New output" className="mr-1.5 inline-block h-1.5 w-1.5 bg-orange-600 align-middle" />}
             {tab.title}
           </button>
           {tabs.length > 1 && !(workspace && tab.id === MAIN.id) && (
-            <button type="button" onClick={() => closeTab(tab)} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className={`text-gray-500 hover:text-white ${phone ? `h-full w-9 place-items-center ${view === tab.id ? 'grid' : 'hidden'}` : 'mr-1 p-0.5'}`}>
+            <button type="button" onClick={() => closeTab(tab)} aria-label={tab.kind === 'tmux' ? `Detach from ${tab.title}` : `Close ${tab.title}`} title={tab.kind === 'tmux' ? 'Detach (the session keeps running)' : 'Close shell'} className={`text-gray-400 hover:text-white ${phone ? `h-full w-9 place-items-center ${view === tab.id ? 'grid' : 'hidden'}` : 'mr-1 p-0.5'}`}>
               <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           )}
@@ -480,39 +483,36 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
           {leading}
           {tabStrip}
           <span role="status" className="sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
-          <IconButton phone label="New shell or tmux session" disabled={!connected || restoring} onClick={() => setAdding(true)} d="M12 5v14M5 12h14" />
+          <BarIcon phone label="New shell or tmux session" disabled={!connected || restoring} onClick={() => setAdding(true)} icon="M12 5v14M5 12h14" />
           {visible && <MoreMenu items={phoneItems} />}
         </div>
       ) : (
       <Toolbar>
         {leading}
         {tabStrip}
-        <IconButton label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || restoring || full} onClick={newShell} d="M12 5v14M5 12h14" />
+        <BarIcon label={full ? `At most ${MAX_TERMINALS} terminals` : 'New shell on this connection'} disabled={!connected || restoring || full} onClick={newShell} icon="M12 5v14M5 12h14" />
         <div className="flex-1" />
-        <span role="status" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-gray-400" title={loginRef.current?.target}>
-          <span className={`aaris-led ${connected ? 'aaris-led--ok' : down ? 'aaris-led--error' : 'aaris-led--warning aaris-led--pulse'}`} />
-          <span className="@max-md:sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
+        <span role="status" className="inline-flex shrink-0 px-1" title={loginRef.current?.target}>
+          <Status tone={connected ? 'ok' : down ? 'danger' : 'busy'}><span className="@max-md:sr-only">{reconnecting ? 'Reconnecting…' : status}</span></Status>
         </span>
-        <button type="button" aria-pressed={view === 'files'} title={`Files (${KEYS_FOR.files})`} onClick={toggleFiles} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
-          {sftp.connecting ? 'Opening…' : 'Files'}
-        </button>
+        <BarButton aria-pressed={view === 'files'} title={`Files (${KEYS_FOR.files})`} onClick={toggleFiles} disabled={sftp.connecting || !connected}>{sftp.connecting ? 'Opening…' : 'Files'}</BarButton>
         {visible && connected && !restoring && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} full={full} />}
-        {view !== 'files' && <button type="button" onClick={openCommands} disabled={!connected} title={`Saved commands (${KEYS_FOR.commands})`} className="h-7 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40">Commands</button>}
-        {visible && view !== 'files' && <ActionMenu label="Copy" items={copyItems} className="flex h-7 items-center gap-1.5 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white" />}
-        <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d={SEARCH} />
-        <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+        {view !== 'files' && <BarButton onClick={openCommands} disabled={!connected} title={`Saved commands (${KEYS_FOR.commands})`}>Commands</BarButton>}
+        {visible && view !== 'files' && <ActionMenu label="Copy" items={copyItems} className={barLook} />}
+        <BarIcon label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} icon={SEARCH} />
+        <BarIcon label="Console settings" onClick={() => setSettingsOpen(true)} icon="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
         {trailing}
       </Toolbar>
       )}
 
       {(down || problem || sftp.error) && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-300">
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-l-2 border-gray-800 border-l-red-500 bg-gray-900 px-3 py-1.5 text-[13px] text-gray-100">
           <span className="min-w-0 flex-1">{sftp.error || problem || 'The session ended.'}</span>
           {down ? <>
-            {refusedKey && <button type="button" onClick={() => changeDetails('key')} className="btn-primary px-3 py-1 font-medium pointer-coarse:min-h-10">Put my key on the VM</button>}
-            <button type="button" onClick={reconnect} disabled={reconnecting} className={refusedKey ? 'text-gray-400 hover:text-white' : 'btn-primary px-3 py-1 font-medium'}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
-            <button type="button" onClick={() => changeDetails()} className="text-gray-400 hover:text-white">Change sign-in details</button>
-          </> : <button type="button" onClick={() => { setProblem(''); setSftp((current) => ({ ...current, error: '' })); }} className="text-gray-400 hover:text-white">Dismiss</button>}
+            {refusedKey && <Button size="small" kind="primary" onClick={() => changeDetails('key')}>Put my key on the VM</Button>}
+            <Button size="small" kind={refusedKey ? 'plain' : 'primary'} onClick={reconnect} busy={reconnecting}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</Button>
+            <Button size="small" kind="quiet" onClick={() => changeDetails()}>Change sign-in details</Button>
+          </> : <Button size="small" kind="quiet" onClick={() => { setProblem(''); setSftp((current) => ({ ...current, error: '' })); }}>Dismiss</Button>}
         </div>
       )}
       {finding && view !== 'files' && <FindBar terminal={terminal} onClose={() => { setFinding(false); terminal?.endFind(); }} />}
@@ -520,19 +520,19 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
       <div className="relative min-h-0 flex-1">
         {away && (
           // Over the terminal, not above it: a short gap must not resize the shell.
-          <div role="alert" className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-yellow-700/50 bg-gray-950/95 px-3 py-1.5 text-xs text-gray-200">
+          <div role="alert" className="absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-l-2 border-gray-800 border-l-yellow-500 bg-gray-900 px-3 py-1.5 text-[13px] text-gray-100">
             <span className="min-w-0 flex-1">Connection lost. The portal keeps your shells for ten minutes.</span>
-            <button type="button" onClick={reconnect} disabled={reconnecting} className="btn-primary px-3 py-1 font-medium pointer-coarse:min-h-10">{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
+            <Button size="small" kind="primary" onClick={reconnect} busy={reconnecting}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</Button>
           </div>
         )}
         {selected?.kind === 'tmux' && !down && !away && (restoring || missing) && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-300">
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-gray-400">
             {restoring ? 'Finding tmux sessions…' : <>
-              <p>{tmux.installed ? 'Session “' + selected.title + '” was not found on this server.' : 'tmux is unavailable on this server.'}</p>
+              <p>{tmux.installed ? 'Session “' + selected.title + '” was not found on this VM.' : 'tmux is not installed on this VM.'}</p>
               {tmux.installed && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,49}$/.test(selected.title) && (
-                <button type="button" className="btn-primary px-3 py-1.5" disabled={creating} onClick={() => recreate(selected.title)}>Create new session</button>
+                <Button kind="primary" busy={creating} onClick={() => recreate(selected.title)}>Create new session</Button>
               )}
-              {tabs.some((tab) => tab.id === MAIN.id) && <button type="button" className="text-gray-400 hover:text-white" onClick={() => setView('main')}>Back to shell</button>}
+              {tabs.some((tab) => tab.id === MAIN.id) && <Button kind="quiet" onClick={() => setView('main')}>Back to shell</Button>}
             </>}
           </div>
         )}
@@ -571,32 +571,22 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
       {visible && writing && <WriteSheet onClose={() => setWriting(false)} onSend={(text, enter) => typeIn(text, enter, false)} />}
       {visible && adding && (
         <Modal title="New terminal" onClose={() => setAdding(false)}>
-          <button type="button" disabled={full} onClick={() => { setAdding(false); newShell(); }} className="flex min-h-14 w-full items-center justify-between border-b border-gray-800 px-5 text-left text-sm text-gray-100 active:bg-gray-800 disabled:opacity-40">
+          <button type="button" disabled={full} onClick={() => { setAdding(false); newShell(); }} className="flex min-h-14 w-full items-center justify-between border-b border-gray-800 px-5 text-left text-sm text-gray-100 hover:bg-gray-700 active:bg-gray-700 disabled:opacity-50">
             New shell <span className="text-xs text-gray-400">{full ? `At most ${MAX_TERMINALS} terminals` : 'Ends when you close it'}</span>
           </button>
           {tmux.installed
             ? <TmuxSessions connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={(session) => { setAdding(false); openSession(session); }} full={full} />
-            : <p className="p-5 text-xs text-gray-400">Install tmux on this server to keep programs running while the console is closed.</p>}
+            : <p className="p-5 text-[13px] text-gray-400">Install tmux on this VM to keep programs running while the console is closed.</p>}
         </Modal>
       )}
-      {visible && settingsOpen && <Modal title="Console settings" size="lg" onClose={() => { setSettingsOpen(false); terminal?.focus(); }}><div className="p-4"><ConsoleSettingsForm /></div></Modal>}
+      {visible && settingsOpen && <Modal title="Console settings" size="lg" onClose={() => { setSettingsOpen(false); terminal?.focus(); }}><div className="p-5"><ConsoleSettingsForm /></div></Modal>}
     </div>
   );
 }
 
 const SEARCH = 'M21 21l-4.35-4.35M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z';
-const PHONE_BUTTON = 'flex h-11 w-11 shrink-0 items-center justify-center text-gray-300 active:bg-gray-800';
-
 function Toolbar({ children }) {
   return <div className="relative flex min-h-9 shrink-0 items-center gap-1 border-b border-gray-800 bg-gray-900 px-2 @max-xl:flex-wrap">{children}</div>;
-}
-
-function IconButton({ label, onClick, disabled, d, phone }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-label={label} title={label} className={phone ? `${PHONE_BUTTON} disabled:opacity-40` : 'flex h-7 w-7 shrink-0 items-center justify-center text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent'}>
-      <svg aria-hidden="true" className={phone ? 'h-5 w-5' : 'h-3.5 w-3.5'} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={d} /></svg>
-    </button>
-  );
 }
 
 function FindBar({ terminal, onClose }) {
@@ -615,13 +605,13 @@ function FindBar({ terminal, onClose }) {
           if (event.key === 'Enter') { event.preventDefault(); find(query, !event.shiftKey); }
           if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
         }}
-        className="input !w-64 !py-1 !text-xs"
+        className="input min-h-7 min-w-0 flex-1 sm:!w-64 sm:flex-none !px-2.5 !py-1 !text-[13px]"
       />
-      <button type="button" onClick={() => find(query, true)} className="text-xs text-gray-400 hover:text-white">Previous</button>
-      <button type="button" onClick={() => find(query, false)} className="text-xs text-gray-400 hover:text-white">Next</button>
+      <BarButton className="pointer-coarse:h-11" onClick={() => find(query, true)}>Previous</BarButton>
+      <BarButton className="pointer-coarse:h-11" onClick={() => find(query, false)}>Next</BarButton>
       <span role="status" className="text-xs text-gray-400">{missing ? 'Not found' : ''}</span>
-      <div className="flex-1" />
-      <button type="button" onClick={onClose} className="text-xs text-gray-400 hover:text-white">Close</button>
+      <div className="hidden flex-1 sm:block" />
+      <BarButton className="pointer-coarse:h-11" onClick={onClose}>Close</BarButton>
     </div>
   );
 }

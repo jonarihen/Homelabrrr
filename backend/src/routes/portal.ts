@@ -150,7 +150,7 @@ router.put('/notices/:id', requireAdmin, async (req, res) => {
     .where(eq(portalNotices.id, parseId(req.params.id))).limit(1);
   if (!existing) return res.status(404).json({ error: 'Notice not found' });
   if (existing.source === 'node_maintenance') {
-    return res.status(400).json({ error: 'This notice is managed by node maintenance — end maintenance on the PVE Hosts page to close it' });
+    return res.status(400).json({ error: 'This notice is managed by node maintenance — end maintenance on the Proxmox hosts page to close it' });
   }
 
   const title = req.body.title !== undefined ? String(req.body.title).trim() : existing.title;
@@ -175,7 +175,7 @@ router.delete('/notices/:id', requireAdmin, async (req, res) => {
     .where(eq(portalNotices.id, parseId(req.params.id))).limit(1);
   if (!existing) return res.status(404).json({ error: 'Notice not found' });
   if (existing.source === 'node_maintenance') {
-    return res.status(400).json({ error: 'This notice is managed by node maintenance — end maintenance on the PVE Hosts page to close it' });
+    return res.status(400).json({ error: 'This notice is managed by node maintenance — end maintenance on the Proxmox hosts page to close it' });
   }
   await db.delete(portalNotices).where(eq(portalNotices.id, existing.id));
   await logAudit(req, 'notice_delete', String(existing.id), existing.title);

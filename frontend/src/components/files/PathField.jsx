@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createFolderLoader } from '../../utils/folderCache.js';
 import { completeOnTab, folderProblem, joinPath, splitTyped, suggestNames, typedPath } from '../../utils/remotePath.js';
-import { Button } from '../sections.jsx';
-import { FileIcon, FolderIcon, ICONS, IconButton } from './icons.jsx';
+import { Button, IconButton } from '../sections.jsx';
+import { FINGER_ICON, FileIcon, FolderIcon, ICONS } from './icons.jsx';
 
 const SHOWN = 100;
 
@@ -23,23 +23,23 @@ function PathParts({ here, onOpen, onEdit }) {
   // The folder that is open matters more than where the path begins.
   useLayoutEffect(() => { strip.current.scrollLeft = strip.current.scrollWidth; }, [here]);
   const parts = here.split('/').filter((part) => part && part !== '.');
-  const part = 'shrink-0 px-0.5 py-1.5 text-gray-300 hover:text-orange-400 aria-[current]:text-gray-100 pointer-coarse:min-h-11 pointer-coarse:min-w-8 pointer-coarse:px-1';
+  const part = 'shrink-0 px-0.5 py-1.5 text-gray-400 hover:text-gray-100 aria-[current]:text-gray-100 pointer-coarse:min-h-11 pointer-coarse:min-w-8 pointer-coarse:px-1';
   return (
-    <div className="flex h-9 min-w-0 flex-1 basis-60 items-center border border-gray-800 bg-gray-950 hover:border-gray-700 @max-2xl:basis-full pointer-coarse:h-12">
+    <div className="flex h-9 min-w-0 flex-1 basis-60 items-center border border-gray-700 bg-gray-800 @max-2xl:basis-full pointer-coarse:h-12">
       {/* The space after the last part opens the field too, as in a browser. */}
-      <nav aria-label="Folder" ref={strip} onClick={(event) => { if (event.target === event.currentTarget) onEdit(); }} className="flex h-full min-w-0 flex-1 cursor-text items-center overflow-x-auto whitespace-nowrap pl-2 font-mono text-xs [scrollbar-width:none]">
+      <nav aria-label="Folder" ref={strip} onClick={(event) => { if (event.target === event.currentTarget) onEdit(); }} className="flex h-full min-w-0 flex-1 cursor-text items-center overflow-x-auto whitespace-nowrap pl-2 font-mono text-[13px] [scrollbar-width:none]">
         <button type="button" aria-label="Root folder" onClick={() => onOpen('/')} className={part}>/</button>
         {parts.map((name, i) => {
           const last = i === parts.length - 1;
           return (
             <span key={i} className="flex shrink-0 items-center">
-              {i > 0 && <span aria-hidden="true" className="text-gray-600">/</span>}
+              {i > 0 && <span aria-hidden="true" className="text-gray-500">/</span>}
               <button type="button" aria-current={last ? 'location' : undefined} onClick={() => onOpen(`/${parts.slice(0, i + 1).join('/')}`)} className={part}>{name}</button>
             </span>
           );
         })}
       </nav>
-      <IconButton label="Type a path" icon={ICONS.edit} onClick={onEdit} />
+      <IconButton label="Type a path" icon={ICONS.edit} onClick={onEdit} className={`h-full! ${FINGER_ICON}`} />
     </div>
   );
 }
@@ -160,17 +160,17 @@ function PathInput({ here, home, cache, places, onOpen, onDone, start }) {
         role="combobox" aria-label="Path of a folder or file" aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls={listId}
         aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
         autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck="false" enterKeyHint="go"
-        className="h-9 min-w-0 flex-1 border border-gray-700 bg-gray-950 px-3 font-mono text-xs text-gray-100 pointer-coarse:h-12"
+        className="h-9 min-w-0 flex-1 border border-gray-700 bg-gray-800 px-3 font-mono text-[13px] text-gray-100 focus:border-orange-600 focus:outline-none pointer-coarse:h-12"
       />
       <Button onMouseDown={(event) => event.preventDefault()} onClick={go} disabled={opening} className="h-9 pointer-coarse:h-12">Open</Button>
       {/* Pressing here must not take the focus, or the field would close first. */}
-      <div onMouseDown={(event) => event.preventDefault()} className="absolute inset-x-0 top-full z-30 mt-1 border border-gray-700 bg-gray-900">
+      <div onMouseDown={(event) => event.preventDefault()} className="absolute inset-x-0 top-full z-30 mt-1 border border-gray-700 bg-gray-800">
         <ul ref={list} id={listId} role="listbox" aria-label="Suggestions" className="max-h-[min(18rem,40dvh)] overflow-y-auto overscroll-contain">
           {options.map((option, i) => (
             <li
               key={`${option.hint || ''}${option.path}`} id={`${listId}-${i}`} role="option" aria-selected={i === active}
               onClick={() => (option.folder && !option.hint ? fill(option) : open(option.path))}
-              className="flex min-h-8 cursor-pointer items-center gap-2.5 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 aria-selected:bg-gray-800 aria-selected:text-white pointer-coarse:min-h-11 pointer-coarse:text-sm"
+              className="flex min-h-8 cursor-pointer items-center gap-2.5 px-3 py-1.5 text-[13px] text-gray-400 hover:bg-gray-700 aria-selected:bg-gray-700 aria-selected:text-gray-100 pointer-coarse:min-h-11 pointer-coarse:text-sm"
             >
               {option.folder ? <FolderIcon /> : <FileIcon />}
               {/* A whole path that is too long is cut at the front: its end tells them apart. */}

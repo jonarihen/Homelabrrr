@@ -1,26 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '../api.js';
+import { Empty, Loading } from '../components/Callout.jsx';
 import ErrorCallout from '../components/ErrorCallout.jsx';
 import Layout from '../components/Layout.jsx';
+import Page from '../components/Page.jsx';
 import AnswerModal from '../components/requests/AnswerModal.jsx';
 import RequestModal from '../components/requests/RequestModal.jsx';
-import { Button, Panel, Row, Rows, Section } from '../components/sections.jsx';
+import { Button, Row, Rows, Section } from '../components/sections.jsx';
+import Status from '../components/Status.jsx';
+import When from '../components/When.jsx';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useToast } from '../contexts/FeedbackContext.jsx';
-import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { refreshRequests } from '../hooks/useRequestSummary.js';
-import { STATES, when } from '../utils/requests.js';
-
-function State({ state }) {
-  const { label, led } = STATES[state] || STATES.open;
-  return <span className="inline-flex items-center gap-2 text-xs text-gray-200"><span aria-hidden="true" className={`aaris-led ${led}`} />{label}</span>;
-}
+import { STATES } from '../utils/requests.js';
 
 // Words of a member or an administrator: kept as typed, and never wider than the page.
-const Words = ({ children }) => <p className="whitespace-pre-line wrap-anywhere">{children}</p>;
+const Words = ({ children }) => <p className="whitespace-pre-line text-gray-100 wrap-anywhere">{children}</p>;
 
 export default function RequestsPage() {
-  useDocumentTitle('Requests');
   const { user } = useAuth();
   const toast = useToast();
   const [data, setData] = useState(null);
@@ -47,29 +44,23 @@ export default function RequestsPage() {
   const { mine, toDecide } = data || { mine: [], toDecide: [] };
   return (
     <Layout>
-      <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:px-8">
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-gray-100">Requests</h1>
-            <p className="mt-1 max-w-2xl text-xs text-gray-400">
-              {user?.isAdmin ? 'What members ask for. Approving makes the change at once.' : 'Ask for higher limits, a port forward, access, a permission or anything else you need an administrator for.'}
-            </p>
-          </div>
-          {!user?.isAdmin && <Button kind="primary" onClick={() => setAsking(true)}>New request</Button>}
-        </header>
-
-        <ErrorCallout error={error} fallback="Could not load the requests. Reload the page to try again." />
-        {!data && !error && <div className="h-24 animate-pulse bg-gray-900" />}
+      <Page
+        title="Requests"
+        about={user?.isAdmin ? 'What members ask for. Approving makes the change at once.' : 'Ask for higher limits, a port forward, access, a permission or anything else you need an administrator for.'}
+        actions={!user?.isAdmin && <Button kind="primary" onClick={() => setAsking(true)}>New request</Button>}
+      >
+        <ErrorCallout error={error} fallback="The requests could not be loaded. Reload the page to try again." />
+        {!data && !error && <Loading label="Loading the requests…" />}
 
         {data && (user?.isAdmin || toDecide.length > 0) && (
           <Section title="Waiting for your answer">
-            {toDecide.length === 0 ? <Panel><p className="text-sm text-gray-400">Nobody is waiting for an answer.</p></Panel> : (
+            {toDecide.length === 0 ? <Empty title="Nobody is waiting for an answer." /> : (
               <Rows>
                 {toDecide.map((row) => (
-                  <Row key={row.id} title={<span className="wrap-anywhere">{row.title}</span>} about={<div className="space-y-1">
-                    <p>{row.username}, {when(row.createdAt)}</p>
+                  <Row key={row.id} title={row.title} about={<div className="space-y-1">
+                    <p>{row.username}, <When at={row.createdAt} /></p>
                     <Words>{row.reason}</Words>
-                    {row.problem && <p className="text-amber-400 wrap-anywhere">Could not be approved: {row.problem}</p>}
+                    {row.problem && <p className="text-yellow-400 wrap-anywhere">Could not be approved: {row.problem}</p>}
                   </div>}>
                     <Button onClick={() => setAnswering(row)} aria-label={`Answer ${row.username}: ${row.title}`}>Answer</Button>
                   </Row>
@@ -81,15 +72,15 @@ export default function RequestsPage() {
 
         {data && (!user?.isAdmin || mine.length > 0) && (
           <Section title="Your requests">
-            {mine.length === 0 ? <Panel><p className="text-sm text-gray-400">You have not asked for anything yet. The answer to a request shows up here and on the overview.</p></Panel> : (
+            {mine.length === 0 ? <Empty title="You have not asked for anything yet">The answer to a request shows up here and on the overview.</Empty> : (
               <Rows>
                 {mine.map((row) => (
-                  <Row key={row.id} title={<span className="wrap-anywhere">{row.title}</span>} about={<div className="space-y-1">
-                    <p>Asked {when(row.createdAt)}{row.decidedAt && row.state !== 'withdrawn' ? `, answered ${when(row.decidedAt)}${row.decidedBy ? ` by ${row.decidedBy}` : ''}` : ''}</p>
-                    {row.granted && <p className="text-gray-200">{row.granted}</p>}
-                    {row.answer && <Words><span className="text-gray-200">{row.answer}</span></Words>}
+                  <Row key={row.id} title={row.title} about={<div className="space-y-1">
+                    <p>Asked <When at={row.createdAt} />{row.decidedAt && row.state !== 'withdrawn' && <>, answered <When at={row.decidedAt} />{row.decidedBy && ` by ${row.decidedBy}`}</>}</p>
+                    {row.granted && <p>{row.granted}</p>}
+                    {row.answer && <Words>{row.answer}</Words>}
                   </div>}>
-                    <State state={row.state} />
+                    <Status tone={(STATES[row.state] || STATES.open).tone}>{(STATES[row.state] || STATES.open).label}</Status>
                     {row.state === 'open' && <Button onClick={() => withdraw(row)} aria-label={`Withdraw: ${row.title}`}>Withdraw</Button>}
                   </Row>
                 ))}
@@ -97,7 +88,7 @@ export default function RequestsPage() {
             )}
           </Section>
         )}
-      </div>
+      </Page>
       {asking && <RequestModal onClose={() => setAsking(false)} onSent={load} />}
       {answering && <AnswerModal request={answering} onClose={() => setAnswering(null)} onAnswered={load} />}
     </Layout>

@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { IconButton } from '../components/sections.jsx';
 import { confirmOptions, toastReducer, toastTimeout } from '../utils/feedback.js';
 
 const ToastContext = createContext(null);
 const ConfirmContext = createContext(null);
 
 const toastStyles = {
-  error: 'border-l-red-600 text-red-300',
-  success: 'border-l-green-600 text-green-300',
-  info: 'border-l-blue-600 text-gray-200',
+  error: 'border-l-red-500',
+  success: 'border-l-green-500',
+  info: 'border-l-gray-500',
 };
 
 function Toast({ toast, dispatch }) {
@@ -20,13 +21,9 @@ function Toast({ toast, dispatch }) {
     return () => clearTimeout(timer);
   }, [id, kind, dispatch]);
   return (
-    <div className={`pointer-events-auto flex items-start gap-3 border border-l-4 border-gray-700 bg-gray-900 px-4 py-3 shadow-2xl ${toastStyles[kind] || toastStyles.info}`}>
-      <p className="flex-1 text-sm whitespace-pre-line break-words">{message}</p>
-      <button type="button" onClick={() => dispatch({ type: 'dismiss', id })} aria-label="Dismiss" className="text-gray-500 hover:text-white">
-        <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
+    <div className={`pointer-events-auto flex items-start gap-2 border border-l-2 border-gray-700 bg-gray-800 py-1.5 pl-4 pr-1.5 ${toastStyles[kind] || toastStyles.info}`}>
+      <p className="min-w-0 flex-1 whitespace-pre-line break-words py-2 text-sm text-gray-100">{message}</p>
+      <IconButton label="Dismiss" icon="M6 18L18 6M6 6l12 12" onClick={() => dispatch({ type: 'dismiss', id })} />
     </div>
   );
 }

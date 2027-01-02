@@ -61,7 +61,7 @@ test('a command is saved out of the terminal, found again and run without the mo
   await expect(dialog.getByLabel('Search your commands')).toBeFocused();
   await dialog.getByRole('button', { name: 'Save the last command' }).click();
   await expect(dialog.getByLabel('Command')).toHaveValue('sudo apt update');
-  await expect(dialog.getByText('Leave passwords and tokens out.')).toBeVisible();
+  await expect(dialog.getByText(/Leave passwords and tokens out/)).toBeVisible();
   await dialog.getByLabel('Name').fill('Logs');
   await dialog.getByRole('button', { name: 'Save command' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('You already have a command with that name');
@@ -137,6 +137,18 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: /^Disk space/ }).tap();
     await expect.poll(() => sent(seen)).toBe(`${pasted('df -h')}\r`);
     await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(0); // the keyboard stays closed
+  });
+
+  test('the search in the output fits a small phone, also when nothing is found', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 700 });
+    await setup(page);
+    await button(page, 'More actions').tap();
+    await page.getByRole('menuitem', { name: /Search the output/ }).tap();
+    await page.getByLabel('Search the output').fill('nowhere');
+    await expect(page.getByText('Not found')).toBeVisible();
+    const box = await button(page, 'Close').last().boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+    expect((await page.getByLabel('Search the output').boundingBox()).width).toBeGreaterThan(85);
   });
 
   test('Insert leaves a line that was pasted with its end waiting at the prompt', async ({ page }) => {

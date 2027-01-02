@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
-import { NavLink, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useState, useEffect, useCallback, useContext, useMemo } from 'react';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import VLANModal from '../components/VLANModal.jsx';
@@ -22,7 +22,12 @@ import { leaseText } from '../utils/lease.js';
 import { startPolling } from '../utils/polling.js';
 import { WATCHING, powerOutcome, powerQuestion } from '../utils/powerAction.js';
 import { POWER_ICONS } from './vm/icons.js';
-import { Button } from '../components/sections.jsx';
+import { Button, TextButton } from '../components/sections.jsx';
+import { Empty, Loading } from '../components/Callout.jsx';
+import ErrorCallout from '../components/ErrorCallout.jsx';
+import Page from '../components/Page.jsx';
+import { Tag } from '../components/Status.jsx';
+import Tabs from '../components/Tabs.jsx';
 import PerformanceSection from './vm/PerformanceSection.jsx';
 import GuestAgentModal from './vm/GuestAgentModal.jsx';
 import CloudInitCredentialsModal from './vm/CloudInitCredentialsModal.jsx';
@@ -50,17 +55,12 @@ const TABS = [
 // The page used to be one long scroll; its section links still find their way.
 const OLD_SECTIONS = { '#vm-performance': 'graphs', '#vm-snapshots': 'backups', '#vm-backups': 'backups', '#vm-ip': 'networking', '#vm-ssh': 'networking' };
 
-
-// ── Page ─────────────────────────────────────────────────────────────────────
-
 export default function VMPage() {
   const { node, vmid, tab: requested = 'overview', view } = useParams();
   const { hash } = useLocation();
   const navigate = useNavigate();
   const base = `/vm/${node}/${vmid}`;
   const tab = TABS.some((item) => item.key === requested) ? requested : 'overview';
-  // On a phone the tabs scroll sideways; keep the open one in sight.
-  const tabsRef = useRef(null);
 
   const [vm, setVm] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -91,7 +91,7 @@ export default function VMPage() {
   const { user } = useAuth();
   const canEditHw = !!(user?.isAdmin || user?.permissions?.canEditVmHardware);
 
-  useDocumentTitle(vm ? (vm.name || `VM ${vm.vmid}`) : 'VM Details');
+  useDocumentTitle('VM', !vm);
 
   const loadVm = useCallback(async () => {
     try {
@@ -105,8 +105,8 @@ export default function VMPage() {
       setError('');
       return r.data;
     } catch (e) {
-      if (e.response?.status === 403) setError('VM not found or not assigned to you');
-      else setError(e.response?.data?.error || 'Failed to load VM');
+      if (e.response?.status === 403) setError('This VM does not exist, or you have no access to it.');
+      else setError(e.response?.data?.error || 'Could not load the VM. Reload the page to try again.');
       return null;
     } finally { setLoading(false); }
   }, [node, vmid]);
@@ -116,10 +116,6 @@ export default function VMPage() {
     const interval = setInterval(loadVm, 15000);
     return () => clearInterval(interval);
   }, [loadVm]);
-
-
-  const found = !!vm;
-  useEffect(() => { if (found) tabsRef.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [tab, found]);
 
   const loadConfig = useCallback(() => {
     return api.get(`/vms/${node}/${vmid}/config`).then((r) => setConfig(r.data)).catch(() => {});
@@ -278,15 +274,7 @@ export default function VMPage() {
   if (loading) {
     return (
       <Layout>
-        <div className="p-6 lg:p-8 max-w-6xl mx-auto">
-          <div className="animate-pulse space-y-6">
-            <div className="h-10 bg-gray-800 rounded-xl w-64" />
-            <div className="h-20 bg-gray-800 rounded-2xl" />
-            <div className="grid grid-cols-4 gap-4">
-              {[1,2,3,4].map(i => <div key={i} className="h-24 bg-gray-800 rounded-2xl" />)}
-            </div>
-          </div>
-        </div>
+        <Page title={`VM ${vmid}`} back={{ to: '/dashboard', label: 'My VMs' }}><Loading label="Loading the VM…" rows={4} /></Page>
       </Layout>
     );
   }
@@ -295,13 +283,7 @@ export default function VMPage() {
   if (error && !vm) {
     return (
       <Layout>
-        <div className="p-6 lg:p-8 max-w-6xl mx-auto">
-          <button onClick={() => navigate('/dashboard')} className="text-sm text-gray-400 hover:text-white mb-6 flex items-center gap-1.5 transition-colors">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
-            Back to VMs
-          </button>
-          <div className="bg-red-900/20 border border-red-800/50 rounded-2xl p-6 text-red-400 text-sm">{error}</div>
-        </div>
+        <Page title={`VM ${vmid}`} back={{ to: '/dashboard', label: 'My VMs' }}><ErrorCallout error={error} /></Page>
       </Layout>
     );
   }
@@ -311,91 +293,67 @@ export default function VMPage() {
 
   return (
     <Layout>
-      <div className="mx-auto max-w-6xl p-4 sm:p-6 lg:px-8">
-        <header className="z-20 lg:sticky lg:top-0 -mx-4 -mt-4 border-b border-gray-800 bg-gray-950/95 px-4 pt-4 backdrop-blur-sm sm:-mx-6 sm:-mt-6 sm:px-6 lg:-mx-8 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <button type="button" onClick={() => navigate('/dashboard')} aria-label="Back to My VMs" className="p-2 text-gray-500 transition-colors hover:bg-gray-800 hover:text-white">
-                <svg aria-hidden="true" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
-              </button>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="aaris-display min-w-0 break-words text-xl text-gray-100">{vm.name || `VM ${vm.vmid}`}</h1>
-                  <StatusBadge status={vm.status} />
-                  <span role="status" className={doing ? 'font-mono text-[11px] text-blue-300' : 'sr-only'}>{WATCHING[doing] || `The VM is ${vm.status}`}</span>
-                  {schedule?.enabled && (
-                    <span title={`${sleepLabel(schedule)}, ${describeDays(schedule.days)}, ${schedule.timezone}`} className="font-mono text-[10px] uppercase tracking-wide text-gray-400">{sleepLabel(schedule)}{schedule.skipActive ? ', skipping next' : ''}</span>
-                  )}
-                </div>
-                <p className="mt-1.5 font-mono text-[11px] uppercase tracking-[0.12em] text-gray-400">
-                  {vm.vmid} / {[vm.hostName, displayNode(vm.node)].filter(Boolean).join(' / ')}
-                  {shownIp && (
-                    <>
-                      <span className="text-gray-600"> · </span>
-                      <span className="select-all normal-case text-gray-200">{shownIp}</span>
-                      <button type="button" onClick={copyIp} aria-label={ipCopied ? `Copied IP address ${shownIp}` : `Copy IP address ${shownIp}`} className="ml-1.5 text-gray-500 transition-colors hover:text-orange-400">
-                        {ipCopied ? 'copied' : 'copy'}
-                      </button>
-                      <span role="status" aria-live="polite" className="sr-only">{ipCopied ? 'IP address copied' : ''}</span>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
-            <div className="ml-auto flex items-center gap-2">
-              {isRunning ? <>
-                <ConsoleButton label="SSH" workspace={workspace} onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
-                <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
-                <ConsoleButton label="Files" workspace={workspace} onWindow={() => openConsole('files')} page={consolePage('files')} />
-                <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />
-              </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
-            </div>
-          </div>
-
-          <nav ref={tabsRef} aria-label="VM sections" className="-mb-px mt-3 flex gap-x-5 overflow-x-auto">
-            {TABS.map((item) => (
-              <NavLink key={item.key} to={item.key === 'overview' ? base : `${base}/${item.key}`} end={item.key === 'overview'} className={({ isActive }) => `whitespace-nowrap border-b-2 py-2 pointer-coarse:py-3 text-sm transition-colors ${isActive ? 'border-orange-600 text-white' : 'border-transparent text-gray-400 hover:text-white'}`}>
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-        </header>
-
-        <div className="space-y-6 pt-6">
-          {actionError && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{actionError}</p>}
-
-          {tab === 'overview' && (
-            <OverviewTab
-              vm={vm} base={base} ip={shownIp} vlans={vlans} disks={disks} schedule={schedule}
-              agent={agent} agentError={agentError} onReloadAgent={reloadAgent} onAgentSettings={() => setAgentModal(true)} onRebootForAgent={() => rebootForAgent()}
-              rebooting={!!doing} busy={actionLoading} onRenewLease={renewLease}
-            />
+      <Page
+        sticky
+        title={vmName}
+        back={{ to: '/dashboard', label: 'My VMs' }}
+        status={<>
+          <StatusBadge status={vm.status} />
+          <span role="status" className={doing ? 'text-[13px] text-gray-400' : 'sr-only'}>{WATCHING[doing] || `The VM is ${vm.status}`}</span>
+          {schedule?.enabled && <Tag title={`${sleepLabel(schedule)}, ${describeDays(schedule.days)}, ${schedule.timezone}`}>{sleepLabel(schedule)}{schedule.skipActive ? ', skipping next' : ''}</Tag>}
+        </>}
+        facts={<>
+          <span className="font-mono">{vm.vmid}</span>
+          <span>{[vm.hostName, displayNode(vm.node)].filter(Boolean).join(' / ')}</span>
+          {shownIp && (
+            <p>
+              <span className="select-all font-mono text-gray-100">{shownIp}</span>
+              <TextButton onClick={copyIp} aria-label={ipCopied ? `Copied IP address ${shownIp}` : `Copy IP address ${shownIp}`} className="ml-2">{ipCopied ? 'Copied' : 'Copy'}</TextButton>
+              <span role="status" aria-live="polite" className="sr-only">{ipCopied ? 'IP address copied' : ''}</span>
+            </p>
           )}
-          {tab === 'graphs' && (isRunning ? <PerformanceSection node={node} vmid={vmid} vm={vm} />
-            : <p className="border border-gray-800 bg-gray-900 p-4 text-sm text-gray-300">The graphs are recorded while the VM runs. Start it to see them.</p>)}
-          {/* Stays mounted, so a console survives a look at another tab. */}
-          <ConsoleTab
-            key={`${node}/${vmid}`} vm={vm} base={base} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
-            onWindow={openConsole} onLive={setConsoleLive} page={consolePage}
-            view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
+        </>}
+        actions={isRunning ? <>
+          <ConsoleButton label="SSH" workspace={workspace} onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
+          <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
+          <ConsoleButton label="Files" workspace={workspace} onWindow={() => openConsole('files')} page={consolePage('files')} />
+          <ActionMenu label="Power" items={powerItems} />
+        </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
+        tabs={<Tabs label="VM sections" items={TABS.map((item) => ({ to: item.key === 'overview' ? base : `${base}/${item.key}`, label: item.label, end: item.key === 'overview' }))} />}
+      >
+        <ErrorCallout error={actionError} />
+
+        {tab === 'overview' && (
+          <OverviewTab
+            vm={vm} base={base} ip={shownIp} vlans={vlans} disks={disks} schedule={schedule}
+            agent={agent} agentError={agentError} onReloadAgent={reloadAgent} onAgentSettings={() => setAgentModal(true)} onRebootForAgent={() => rebootForAgent()}
+            rebooting={!!doing} busy={actionLoading} onRenewLease={renewLease}
           />
-          {tab === 'networking' && <NetworkingTab vm={vm} node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
-          {tab === 'backups' && <div key={`${node}/${vmid}`} className="space-y-8"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupCare node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
-          {tab === 'power' && (
-            <PowerTab
-              vm={vm} node={node} vmid={vmid} autostart={config ? Number(config.onboot) === 1 : null} onAutostartChanged={loadConfig}
-              running={isRunning} doing={doing} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
-            />
-          )}
-          {tab === 'alarms' && <AlarmsTab vm={vm} node={node} vmid={vmid} agent={agent} />}
-          {tab === 'settings' && (
-            <SettingsTab
-              vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onDiskGrown={() => { loadVm(); loadConfig(); }} onAgent={() => setAgentModal(true)}
-              canResetLogin={cloudInit.canReset} onResetLogin={() => setCredModal(true)} onDelete={vm.canDelete === false ? null : () => setDeleteModal(true)}
-            />
-          )}
-        </div>
-      </div>
+        )}
+        {tab === 'graphs' && (isRunning ? <PerformanceSection node={node} vmid={vmid} vm={vm} />
+          : <Empty title="No graphs while the VM is off">They are recorded while it runs. Start it to see them.</Empty>)}
+        {/* Stays mounted, so a console survives a look at another tab. */}
+        <ConsoleTab
+          key={`${node}/${vmid}`} vm={vm} base={base} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
+          onWindow={openConsole} onLive={setConsoleLive} page={consolePage}
+          view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
+        />
+        {tab === 'networking' && <NetworkingTab vm={vm} node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
+        {tab === 'backups' && <div key={`backups ${node}/${vmid}`} className="space-y-6"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupCare node={node} vmid={vmid} /><BackupsSection vm={vm} node={node} vmid={vmid} /></div>}
+        {tab === 'power' && (
+          <PowerTab
+            vm={vm} node={node} vmid={vmid} autostart={config ? Number(config.onboot) === 1 : null} onAutostartChanged={loadConfig}
+            running={isRunning} doing={doing} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
+          />
+        )}
+        {tab === 'alarms' && <AlarmsTab vm={vm} node={node} vmid={vmid} agent={agent} />}
+        {tab === 'settings' && (
+          <SettingsTab
+            vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onDiskGrown={() => { loadVm(); loadConfig(); }} onAgent={() => setAgentModal(true)}
+            canResetLogin={cloudInit.canReset} onResetLogin={() => setCredModal(true)} onDelete={vm.canDelete === false ? null : () => setDeleteModal(true)}
+          />
+        )}
+      </Page>
 
       {vlanModal && <VLANModal vm={vm} netInterface={vlanModal} onClose={() => setVlanModal('')} onSaved={() => { loadVm(); loadConfig(); setNetworkVersion((n) => n + 1); }} />}
       {hardwareModal && <VMHardwareModal vm={vm} disks={disks} onClose={() => setHardwareModal(false)} onSaved={() => { loadVm(); loadConfig(); }} />}
@@ -424,7 +382,7 @@ function ConsoleButton({ label, workspace, onWindow, page }) {
   return (
     <span className="flex">
       <Button onClick={onWindow} title={`Open ${label} in ${workspace ? 'your workspace' : 'a window'}`}>{label}</Button>
-      <a href={page} target="_blank" rel="noopener noreferrer" aria-label={`Open ${label} in a new tab`} title={`Open ${label} in a new tab`} className="-ml-px flex items-center border border-gray-700 px-2 text-gray-400 transition-colors hover:border-orange-600 hover:text-white">
+      <a href={page} target="_blank" rel="noopener noreferrer" aria-label={`Open ${label} in a new tab`} title={`Open ${label} in a new tab`} className="-ml-px flex items-center border border-gray-700 px-2 text-gray-400 transition-colors hover:bg-gray-700 hover:text-gray-100">
         <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" /></svg>
       </a>
     </span>

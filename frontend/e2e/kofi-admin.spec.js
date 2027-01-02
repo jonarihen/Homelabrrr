@@ -113,30 +113,25 @@ async function mockKofi(page, { status = baseStatus, review = [], receipts = [],
   return state;
 }
 
-const kofi = (page) => page.getByRole('region', { name: 'Ko-fi' });
+const kofi = (page) => page.getByRole('main');
+const dialogOf = (page, name) => page.getByRole('dialog', { name, exact: true });
 const confirmIdentity = async (page) => {
   await expect(page.getByRole('dialog', { name: 'Confirm your identity' })).toBeVisible();
-  await page.getByPlaceholder('Current password').fill('fixture-password');
+  await page.getByLabel('Current password').fill('fixture-password');
   await page.getByRole('button', { name: 'Confirm & continue' }).click();
 };
 
 test('the verification token is write-only and saving goes through the identity check', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const state = await mockKofi(page);
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   await expect(page.getByRole('heading', { name: 'Support payments', level: 1 })).toBeVisible();
   const panel = kofi(page);
-  await expect(panel.getByText('Configured', { exact: true })).toBeVisible();
-  // The panel sits below the PayPal sections; the page header links straight to it.
-  await expect(panel.getByRole('heading', { name: 'Ko-fi setup · live' })).not.toBeInViewport();
-  await page.getByRole('link', { name: /Ko-fi setup, review and receipts/ }).click();
-  await expect(panel.getByRole('heading', { name: 'Ko-fi setup · live' })).toBeInViewport();
-  await expect(panel.getByText('Ko-fi disabled')).toBeVisible();
-  await expect(panel.getByText('Awaiting DKK amount').locator('..')).toContainText('1');
-  await expect(panel.getByText('Last error').locator('..')).toContainText('INVALID_TOKEN');
+  await expect(panel.getByText('Waiting for the amount in kroner').locator('..')).toContainText('1');
+  await expect(panel.getByText('Last problem').locator('..')).toContainText('The token is not right.');
 
-  // The webhook URL is shown for copying; the stored token is never shown or prefilled.
-  await expect(panel.getByLabel('Webhook URL')).toHaveValue(baseStatus.webhookUrl);
+  // The webhook address is shown for copying; the stored token is never shown or prefilled.
+  await expect(panel.getByText(baseStatus.webhookUrl)).toBeVisible();
   await panel.getByRole('button', { name: 'Copy' }).click();
   await expect(panel.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(baseStatus.webhookUrl);
@@ -144,14 +139,14 @@ test('the verification token is write-only and saving goes through the identity 
   await expect(token).toHaveAttribute('type', 'password');
   await expect(token).toHaveAttribute('autocomplete', 'off');
   await expect(token).toHaveValue('');
-  await expect(token).toHaveAttribute('placeholder', /A token is stored/);
-  await expect(panel.getByLabel('Ko-fi page URL')).toHaveValue('https://ko-fi.com/aarislab');
+  await expect(panel.getByText('Leave it empty to keep the saved one. It is never shown again.')).toBeVisible();
+  await expect(panel.getByLabel('Your Ko-fi page')).toHaveValue('https://ko-fi.com/aarislab');
 
   // Saving with a blank token keeps the stored one: the field is not sent at all.
-  await panel.getByLabel('Ko-fi page URL').fill('https://ko-fi.com/aarislab2');
+  await panel.getByLabel('Your Ko-fi page').fill('https://ko-fi.com/aarislab2');
   await panel.getByRole('button', { name: 'Save Ko-fi settings' }).click();
   await confirmIdentity(page);
-  await expect(page.getByText('Operation completed.')).toBeVisible();
+  await expect(page.getByText('Ko-fi settings saved.')).toBeVisible();
   expect(state.writes().map((call) => call.body)).toEqual([{ pageUrl: 'https://ko-fi.com/aarislab2' }, { pageUrl: 'https://ko-fi.com/aarislab2' }]);
 
   // A new token is sent once, then cleared from the form and never echoed back.
@@ -164,8 +159,8 @@ test('the verification token is write-only and saving goes through the identity 
   expect(await page.content()).not.toContain(TOKEN);
   expect(state.responses.join('\n')).not.toContain(TOKEN);
 
-  await panel.getByRole('button', { name: 'Enable Ko-fi' }).click();
-  await expect(panel.getByText('Ko-fi enabled')).toBeVisible();
+  await panel.getByRole('button', { name: 'Turn on Ko-fi' }).click();
+  await expect(panel.getByRole('button', { name: 'Turn off Ko-fi' })).toBeVisible();
   expect(state.writes()[3]).toEqual({ method: 'POST', path: '/enabled', body: { enabled: true } });
 });
 
@@ -176,10 +171,10 @@ test('a review item can be linked to a member or dismissed with a note', async (
     reviewItem(),
     reviewItem({ id: second, eventType: 'Shop Order', reason: 'UNSUPPORTED_TYPE', linkable: false, amount: '120.00', fromName: hostile, email: 'shopper@example.com', message: hostile }),
   ] });
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   const panel = kofi(page);
-  const donation = panel.getByRole('row', { name: /MEMBER_UNMATCHED/ });
-  const shopOrder = panel.getByRole('row', { name: /UNSUPPORTED_TYPE/ });
+  const donation = panel.getByRole('row', { name: /The email belongs to no member yet/ });
+  const shopOrder = panel.getByRole('row', { name: /Commissions and shop orders are not recorded/ });
   await expect(donation).toContainText('50.00 DKK');
   await expect(donation).toContainText('anders@example.dk');
   // Payer text is untrusted: it is shown as text and never becomes markup.
@@ -187,39 +182,39 @@ test('a review item can be linked to a member or dismissed with a note', async (
   await expect(panel.locator('img')).toHaveCount(0);
   expect(await page.evaluate(() => window.__kofiXss)).toBeUndefined();
   await expect(shopOrder.getByRole('button', { name: 'Link' })).toHaveCount(0);
-  await expect(shopOrder.getByRole('button', { name: 'Record in DKK' })).toHaveCount(0);
+  await expect(shopOrder.getByRole('button', { name: 'Record in kroner' })).toHaveCount(0);
 
   // Link: a member must be chosen; the email is remembered by default.
   await donation.getByRole('button', { name: 'Link' }).click();
-  const linkForm = panel.getByRole('form', { name: 'Link payment' });
+  const linkForm = dialogOf(page, 'Link the payment to a member');
   await expect(linkForm.getByRole('button', { name: 'Link payment' })).toBeDisabled();
   await linkForm.getByLabel('Member', { exact: true }).selectOption({ label: 'anders' });
   await expect(linkForm.getByLabel(/Remember this email/)).toBeChecked();
   await linkForm.getByRole('button', { name: 'Link payment' }).click();
-  await expect(page.getByText('Operation completed.')).toBeVisible();
+  await expect(page.getByText('Linked. Enter its fee next.')).toBeVisible();
   expect(state.writes()).toEqual([{ method: 'POST', path: `/review/${encodeURIComponent(reviewItem().id)}/link`, body: { userId: 7, rememberEmail: true } }]);
   // The lists reload: the event left the queue, a receipt awaits its fee, the email is linked.
-  await expect(panel.getByRole('row', { name: /MEMBER_UNMATCHED/ })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: /awaiting fee/ })).toContainText('anders');
-  await expect(panel.getByRole('row', { name: /Linked from review/ })).toContainText('an…@example.dk');
+  await expect(donation).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /Waits for the fee/ })).toContainText('anders');
+  await expect(panel.getByRole('row', { name: /Linked from a payment/ })).toContainText('an…@example.dk');
 
   // Dismiss: a note is required and the request goes through the identity check.
   await shopOrder.getByRole('button', { name: 'Dismiss' }).click();
-  const dismissForm = panel.getByRole('form', { name: 'Dismiss event' });
-  await expect(dismissForm.getByRole('button', { name: 'Dismiss event' })).toBeDisabled();
-  await dismissForm.getByLabel(/Why is this not lab income/).fill('Shop order, not a contribution');
-  await dismissForm.getByRole('button', { name: 'Dismiss event' }).click();
+  const dismissForm = dialogOf(page, 'Dismiss the payment');
+  await expect(dismissForm.getByRole('button', { name: 'Dismiss payment' })).toBeDisabled();
+  await dismissForm.getByLabel('Why is it no income of the lab?').fill('Shop order, not a contribution');
+  await dismissForm.getByRole('button', { name: 'Dismiss payment' }).click();
   await confirmIdentity(page);
-  await expect(panel.getByText('No Ko-fi events need review.')).toBeVisible();
+  await expect(panel.getByText('Nothing to look at')).toBeVisible();
   const dismissal = { method: 'POST', path: `/review/${encodeURIComponent(second)}/dismiss`, body: { note: 'Shop order, not a contribution' } };
   expect(state.writes().slice(1)).toEqual([dismissal, dismissal]);
 });
 
 test('a fee can be entered for a receipt awaiting its fee', async ({ page }) => {
   const state = await mockKofi(page, { receipts: [receipt()], reauthenticated: true });
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   const panel = kofi(page);
-  const row = panel.getByRole('row', { name: /awaiting fee/ });
+  const row = panel.getByRole('row', { name: /Waits for the fee/ });
   await expect(row).toContainText('50,00');
   await expect(row.getByRole('button', { name: 'Reverse' })).toHaveCount(0);
   // The default filter asks only for receipts awaiting a fee.
@@ -228,32 +223,34 @@ test('a fee can be entered for a receipt awaiting its fee', async ({ page }) => 
   expect(new Set(receiptQueries)).toEqual(new Set(['?status=net_unresolved']));
 
   await row.getByRole('button', { name: 'Enter fee' }).click();
-  const form = panel.getByRole('form', { name: 'Enter fee' });
+  const form = dialogOf(page, 'Enter the fee');
+  const save = form.getByRole('button', { name: 'Count the payment' });
   // Gross, fee and the resulting net are all on screen before anything is posted.
-  await expect(form.getByText('DKK amount before fees').locator('..')).toContainText('50,00');
+  await expect(form).toContainText('50,00');
   await expect(form.getByText(/^Counts as:/)).toHaveText('Counts as: —');
-  await expect(form.getByRole('button', { name: 'Post fee' })).toBeDisabled();
-  await form.getByLabel('Fee in DKK').fill('60');
-  await expect(form.getByText('Enter a fee from 0,00 up to the amount before fees.')).toBeVisible();
-  await expect(form.getByRole('button', { name: 'Post fee' })).toBeDisabled();
-  await form.getByLabel('Fee in DKK').fill('1,95');
+  await expect(save).toBeDisabled();
+  await form.getByLabel('Fee in kroner').fill('60');
+  await expect(form.getByText('The fee cannot be more than the amount before it.')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await form.getByLabel('Fee in kroner').fill('1,95');
   await expect(form.getByText(/^Counts as:/)).toContainText('48,05');
-  await form.getByRole('button', { name: 'Post fee' }).click();
-  await expect(page.getByText('Operation completed.')).toBeVisible();
+  await save.click();
+  await expect(page.getByText('The payment counts now.')).toBeVisible();
   expect(state.writes()).toEqual([{ method: 'POST', path: '/receipts/41/fee', body: { fee: '1.95' } }]);
-  await expect(panel.getByText('No Ko-fi receipts are awaiting a fee.')).toBeVisible();
+  await expect(panel.getByText('No payment waits for its fee')).toBeVisible();
 
   // The posted receipt shows fee and net, and can only be reversed with a reason.
-  await panel.getByLabel('Receipts shown').selectOption('posted');
-  const posted = panel.getByRole('row', { name: /posted/ });
+  await panel.getByLabel('Payments shown').selectOption('posted');
+  const posted = panel.getByRole('row', { name: /Counted/ });
   await expect(posted).toContainText('1,95');
   await expect(posted).toContainText('48,05');
   await expect(posted.getByRole('button', { name: 'Enter fee' })).toHaveCount(0);
   await posted.getByRole('button', { name: 'Reverse' }).click();
-  const reverseForm = panel.getByRole('form', { name: 'Reverse receipt' });
-  await expect(reverseForm.getByRole('button', { name: 'Reverse receipt' })).toBeDisabled();
-  await reverseForm.getByLabel(/Reason/).fill('Refunded at Ko-fi');
-  await reverseForm.getByRole('button', { name: 'Reverse receipt' }).click();
+  const reverseForm = dialogOf(page, 'Reverse the payment');
+  await expect(reverseForm).toContainText('This cannot be undone.');
+  await expect(reverseForm.getByRole('button', { name: 'Reverse payment' })).toBeDisabled();
+  await reverseForm.getByLabel('Why').fill('Refunded at Ko-fi');
+  await reverseForm.getByRole('button', { name: 'Reverse payment' }).click();
   await expect.poll(() => state.writes().length).toBe(2);
   expect(state.writes()[1]).toEqual({ method: 'POST', path: '/receipts/41/reverse', body: { reason: 'Refunded at Ko-fi' } });
 });
@@ -263,15 +260,15 @@ test('a foreign-currency payment is recorded with the DKK amount received', asyn
   const state = await mockKofi(page, { review: [
     reviewItem({ id, reason: 'CURRENCY_NOT_DKK', linkable: false, settleable: true, amount: '5.00', currency: 'EUR', matchedUserId: 7, matchedUsername: 'anders', matchedVerified: true }),
   ] });
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   const panel = kofi(page);
-  const row = panel.getByRole('row', { name: /CURRENCY_NOT_DKK/ });
+  const row = panel.getByRole('row', { name: /Paid in another currency/ });
   await expect(row).toContainText('5.00 EUR');
-  await expect(row).toContainText('linked to anders');
+  await expect(row).toContainText('Linked to anders');
   await expect(row.getByRole('button', { name: 'Link' })).toHaveCount(0);
 
-  await row.getByRole('button', { name: 'Record in DKK' }).click();
-  const form = panel.getByRole('form', { name: 'Record payment in DKK' });
+  await row.getByRole('button', { name: 'Record in kroner' }).click();
+  const form = dialogOf(page, 'Record the payment in kroner');
   // The member the email is already linked to is preselected, so there is nothing to remember.
   await expect(form.getByLabel('Member', { exact: true })).toHaveValue('7');
   await expect(form.getByLabel(/Remember this email/)).toHaveCount(0);
@@ -280,24 +277,24 @@ test('a foreign-currency payment is recorded with the DKK amount received', asyn
   await expect(form.getByRole('button', { name: 'Record payment' })).toBeDisabled();
 
   // The first amount is the gross before fees; the net shown is what will count.
-  await form.getByLabel('DKK amount before fees').fill('37,25');
-  await form.getByLabel('Fee in DKK').fill('40');
-  await expect(form.getByText('Enter a fee from 0,00 up to the amount before fees.')).toBeVisible();
+  await form.getByLabel('Kroner before the fee').fill('37,25');
+  await form.getByLabel('Fee in kroner').fill('40');
+  await expect(form.getByText('The fee cannot be more than the amount before it.')).toBeVisible();
   await expect(form.getByText(/^Counts as:/)).toHaveText('Counts as: —');
   await expect(form.getByRole('button', { name: 'Record payment' })).toBeDisabled();
-  await form.getByLabel('Fee in DKK').fill('1,95');
+  await form.getByLabel('Fee in kroner').fill('1,95');
   await expect(form.getByText(/^Counts as:/)).toContainText('35,30');
   await form.getByRole('button', { name: 'Record payment' }).click();
   await confirmIdentity(page);
-  await expect(panel.getByText('No Ko-fi events need review.')).toBeVisible();
+  await expect(panel.getByText('Nothing to look at')).toBeVisible();
 
   // A typed decimal comma is sent as a dot, as decimal strings, before and after the identity check.
   const settlement = { method: 'POST', path: `/review/${encodeURIComponent(id)}/settle`, body: { userId: 7, grossDkk: '37.25', fee: '1.95', rememberEmail: false } };
   expect(state.writes()).toEqual([settlement, settlement]);
 
   // The posted DKK receipt keeps the original amount next to the DKK gross.
-  await panel.getByLabel('Receipts shown').selectOption('posted');
-  const posted = panel.getByRole('row', { name: /posted/ });
+  await panel.getByLabel('Payments shown').selectOption('posted');
+  const posted = panel.getByRole('row', { name: /Counted/ });
   await expect(posted).toContainText('37,25');
   await expect(posted).toContainText('5.00 EUR');
   await expect(posted).toContainText('35,30');
@@ -308,10 +305,10 @@ test('an unlinked foreign-currency payer can be remembered or left without a mem
   const state = await mockKofi(page, { reauthenticated: true, review: [
     reviewItem({ id, reason: 'CURRENCY_NOT_DKK', linkable: false, settleable: true, amount: '10.00', currency: 'EUR' }),
   ] });
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   const panel = kofi(page);
-  await panel.getByRole('row', { name: /CURRENCY_NOT_DKK/ }).getByRole('button', { name: 'Record in DKK' }).click();
-  const form = panel.getByRole('form', { name: 'Record payment in DKK' });
+  await panel.getByRole('row', { name: /Paid in another currency/ }).getByRole('button', { name: 'Record in kroner' }).click();
+  const form = dialogOf(page, 'Record the payment in kroner');
   await expect(form.getByLabel('Member', { exact: true })).toHaveValue('');
   await form.getByLabel('Member', { exact: true }).selectOption({ label: 'birgit' });
   await expect(form.getByLabel(/Remember this email/)).toBeChecked();
@@ -319,32 +316,33 @@ test('an unlinked foreign-currency payer can be remembered or left without a mem
   await form.getByLabel('Member', { exact: true }).selectOption('none');
   await expect(form.getByLabel(/Remember this email/)).toHaveCount(0);
   await form.getByLabel('Member', { exact: true }).selectOption({ label: 'birgit' });
-  await form.getByLabel('DKK amount before fees').fill('74.6');
-  await form.getByLabel('Fee in DKK').fill('0');
+  await form.getByLabel('Kroner before the fee').fill('74.6');
+  await form.getByLabel('Fee in kroner').fill('0');
   await form.getByLabel(/Note/).fill('  Stripe payout 12 Nov  ');
   await form.getByRole('button', { name: 'Record payment' }).click();
-  await expect(page.getByText('Operation completed.')).toBeVisible();
+  await expect(page.getByText('Recorded. It counts now.')).toBeVisible();
   expect(state.writes()).toEqual([{ method: 'POST', path: `/review/${encodeURIComponent(id)}/settle`,
-    body: { userId: 9, grossDkk: '74.6', fee: '0', rememberEmail: true, note: 'Stripe payout 12 Nov' } }]);
+    body: { userId: 9, grossDkk: '74.60', fee: '0.00', rememberEmail: true, note: 'Stripe payout 12 Nov' } }]);
 });
 
 test('an email can be linked in advance and unlinked again', async ({ page }) => {
   const state = await mockKofi(page);
-  await page.goto('/admin/paypal');
+  await page.goto('/admin/paypal/ko-fi');
   const panel = kofi(page);
-  await expect(panel.getByText('No emails linked yet.')).toBeVisible();
-  const form = panel.getByRole('form', { name: 'Link an email' });
+  await expect(panel.getByText('No emails linked yet')).toBeVisible();
+  await panel.getByRole('button', { name: 'Link an email' }).click();
+  const form = dialogOf(page, 'Link an email');
   await form.getByLabel('Member', { exact: true }).selectOption({ label: 'birgit' });
   await form.getByLabel('Email the member uses on Ko-fi').fill('birgit@example.dk');
   await form.getByRole('button', { name: 'Link email' }).click();
-  const row = panel.getByRole('row', { name: /Entered in advance/ });
+  const row = panel.getByRole('row', { name: /Added by you/ });
   await expect(row).toContainText('bi…@example.dk');
-  // Only the masked hint comes back; the typed address is cleared from the form.
-  await expect(form.getByLabel('Email the member uses on Ko-fi')).toHaveValue('');
+  // Only the masked hint comes back; the typed address is gone with its form.
+  await expect(form).toHaveCount(0);
   await expect(panel.getByText('birgit@example.dk')).toHaveCount(0);
-  await row.getByRole('button', { name: 'Remove' }).click();
+  await row.getByRole('button', { name: 'Unlink' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Unlink' }).click();
-  await expect(panel.getByText('No emails linked yet.')).toBeVisible();
+  await expect(panel.getByText('No emails linked yet')).toBeVisible();
   expect(state.writes()).toEqual([
     { method: 'POST', path: '/members', body: { userId: 9, email: 'birgit@example.dk' } },
     { method: 'DELETE', path: '/members/4', body: null },
@@ -360,12 +358,12 @@ test.describe('at phone width', () => {
         fromName: 'A payer with a very long display name that should be cut short in the table', message: 'x'.repeat(400) })],
       receipts: [receipt()],
     });
-    await page.goto('/admin/paypal');
+    await page.goto('/admin/paypal/ko-fi');
     const panel = kofi(page);
-    await panel.getByRole('button', { name: 'Record in DKK' }).scrollIntoViewIfNeeded();
-    await panel.getByRole('button', { name: 'Record in DKK' }).click();
-    const form = panel.getByRole('form', { name: 'Record payment in DKK' });
-    await expect(form.getByLabel('DKK amount before fees')).toBeVisible();
+    await panel.getByRole('button', { name: 'Record in kroner' }).scrollIntoViewIfNeeded();
+    await panel.getByRole('button', { name: 'Record in kroner' }).click();
+    const form = dialogOf(page, 'Record the payment in kroner');
+    await expect(form.getByLabel('Kroner before the fee')).toBeVisible();
     // The shell clips the document, so the scrolling <main> is checked too.
     expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('main').scrollWidth) <= window.innerWidth)).toBe(true);
     const box = await form.boundingBox();
@@ -379,13 +377,38 @@ test('an unverified member claim is shown as such and never preselected', async 
   await mockKofi(page, { review: [
     reviewItem({ id, reason: 'CURRENCY_NOT_DKK', linkable: false, settleable: true, amount: '5.00', currency: 'EUR', matchedUserId: 7, matchedUsername: 'anders', matchedVerified: false }),
   ] });
-  await page.goto('/admin/paypal');
-  const row = kofi(page).getByRole('row', { name: /CURRENCY_NOT_DKK/ });
-  await expect(row).toContainText('claimed by anders, not verified');
-  await row.getByRole('button', { name: 'Record in DKK' }).click();
-  const form = kofi(page).getByRole('form', { name: 'Record payment in DKK' });
+  await page.goto('/admin/paypal/ko-fi');
+  const row = kofi(page).getByRole('row', { name: /Paid in another currency/ });
+  await expect(row).toContainText('Claimed by anders, not checked');
+  await row.getByRole('button', { name: 'Record in kroner' }).click();
+  const form = dialogOf(page, 'Record the payment in kroner');
   await expect(form.getByLabel('Member', { exact: true })).toHaveValue('');
   await form.getByLabel('Member', { exact: true }).selectOption('7');
   // Remembering would verify the claim, so it must be ticked on purpose.
   await expect(form.getByLabel(/Remember this email/)).not.toBeChecked();
+});
+
+test('a refused payment is always heard of, and a refresh that fails takes nothing away', async ({ page }) => {
+  await mockKofi(page, { receipts: [receipt()], reauthenticated: true });
+  await page.goto('/admin/paypal/ko-fi');
+  const token = page.getByLabel(/verification token/i);
+  await token.fill('typed-but-not-saved');
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await page.route(`**${KOFI}/receipts/41/fee`, async (route) => { await held; await route.fulfill({ status: 500, json: { error: 'The payment is locked' } }); });
+  await page.getByRole('button', { name: /^Enter (the )?fee/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Enter the fee' });
+  await dialog.getByLabel('Fee in kroner').fill('1,95');
+  await dialog.getByRole('button', { name: 'Count the payment' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  answer();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+
+  await page.unroute(`**${KOFI}/receipts/41/fee`);
+  await page.route(`**${KOFI}/config`, (route) => route.fulfill({ status: 500, json: {} }));
+  await dialog.getByRole('button', { name: 'Count the payment' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/could not be loaded/)).toBeVisible();
+  await expect(token).toHaveValue('typed-but-not-saved');
 });

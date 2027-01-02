@@ -1,11 +1,11 @@
 export function healthAvailability(latest, capability, items) {
-  if (!latest) return 'No observation';
-  if (latest.stale) return 'Stale observation';
+  if (!latest) return 'No reading';
+  if (latest.stale) return 'Stale reading';
   if (capability === 'unavailable') return 'Temporarily unavailable';
-  if (capability === 'unsupported') return 'Unsupported';
+  if (capability === 'unsupported') return 'Not supported';
   if (!Array.isArray(items) || items.length === 0) return 'No sensor readings';
   return items.some((item) => item?.celsius == null && item?.value == null && item?.health == null && item?.state == null)
-    ? 'Partial readings' : 'Observed';
+    ? 'Partial readings' : 'Read';
 }
 
 export function formatTemperature(item) {

@@ -36,9 +36,9 @@ async function mockApi(page, { me = admin, connection = base, telemetryBody = te
 const panelState = (page) => page.locator('p[data-state]').first();
 
 const states = [
-  { name: 'offline', body: telemetry({ lastErrorCode: 'unreachable', latest: latest({ stale: true, ageSeconds: 1800 }) }), text: 'Offline · last reading 30 min old (unreachable)' },
-  { name: 'stale', body: telemetry({ latest: latest({ stale: true, ageSeconds: 600 }) }), text: 'Stale · last reading 10 min old' },
-  { name: 'unsupported', connection: { ...base, capabilities: { ...base.capabilities, monitoring: 'unsupported' } }, body: telemetry({ latest: null }), text: 'This iLO does not report actual input watts' },
+  { name: 'offline', body: telemetry({ lastErrorCode: 'unreachable', latest: latest({ stale: true, ageSeconds: 1800 }) }), text: 'Offline, last reading 30 min ago (unreachable)' },
+  { name: 'stale', body: telemetry({ latest: latest({ stale: true, ageSeconds: 600 }) }), text: 'Stale, last reading 10 min ago' },
+  { name: 'unsupported', connection: { ...base, capabilities: { ...base.capabilities, monitoring: 'unsupported' } }, body: telemetry({ latest: null }), text: 'This iLO does not report watts' },
   { name: 'online', body: telemetry(), text: 'Collecting' },
 ];
 
@@ -48,8 +48,8 @@ for (const { name, connection, body, text } of states) {
     await page.goto('/admin/hosts');
     await expect(panelState(page)).toHaveAttribute('data-state', name);
     await expect(panelState(page)).toHaveText(text);
-    if (name === 'unsupported') await expect(page.getByText('Watt history unavailable on this iLO')).toBeVisible();
-    if (name === 'offline') await expect(page.getByText('Unknown, not zero')).toHaveCount(0);
+    if (name === 'unsupported') await expect(page.getByText('This iLO keeps no record of its power.')).toBeVisible();
+    if (name === 'offline') await expect(page.getByText('No reading, which is not zero')).toHaveCount(0);
   });
 }
 
@@ -57,16 +57,24 @@ test('partial sensor readings are labelled partial, not observed', async ({ page
   const partial = { ...health, temperatures: [{ name: 'Inlet', celsius: 21 }, { name: 'CPU 1', celsius: null }] };
   await mockApi(page, { telemetryBody: telemetry({ latest: latest({ health: partial }) }) });
   await page.goto('/admin/hosts');
-  await expect(page.getByText('Temperatures · Partial readings')).toBeVisible();
-  await expect(page.getByText('CPU 1: Reading unavailable')).toBeVisible();
-  await expect(page.getByText('Fans · Observed')).toBeVisible();
+  await page.getByText('Temperatures, fans and power supplies').click();
+  await expect(page.getByRole('heading', { name: 'Temperatures' }).locator('..')).toContainText('Partial readings');
+  await expect(page.getByText('CPU 1').locator('..')).toContainText('Reading unavailable');
+  await expect(page.getByRole('heading', { name: 'Fans' }).locator('..').getByText('Read', { exact: true })).toBeVisible();
+});
+
+test('a sensor with a problem is named without opening the list', async ({ page }) => {
+  await mockApi(page, { telemetryBody: telemetry({ latest: latest({ health: { ...health, powerSupplies: [{ name: 'PSU 1', health: 'OK' }, { name: 'PSU 2', health: 'Critical' }] } }) }) });
+  await page.goto('/admin/hosts');
+  await expect(page.getByText('A sensor reports a problem').locator('..')).toContainText('PSU 2: Critical');
 });
 
 test('an unverified, unpinned iLO shows the TLS-off warning', async ({ page }) => {
   await mockApi(page, { connection: { ...base, tls_fingerprint: null } });
   await page.goto('/admin/hosts');
   await expect(page.getByText(/TLS verification is OFF for this iLO/)).toBeVisible();
-  await expect(page.getByText("NOT verified", { exact: true })).toBeVisible();
+  await page.getByText('About this iLO: DL380').click();
+  await expect(page.getByText('NOT verified', { exact: true })).toBeVisible();
 });
 
 test('a pinned iLO shows no TLS-off warning', async ({ page }) => {
@@ -81,12 +89,13 @@ test('rebind moves the iLO binding to another node with the current config versi
   await page.goto('/admin/hosts');
   await page.getByRole('button', { name: 'Edit host lab' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Host' });
-  const pve01 = dialog.locator('div.rounded-xl', { has: page.getByText('pve01', { exact: true }) });
-  await pve01.getByLabel(/Rebind to node/).selectOption('1~pve03');
-  await pve01.getByRole('button', { name: 'Rebind' }).click();
-  await page.getByRole('dialog', { name: 'Confirm' }).getByRole('button', { name: 'Confirm' }).click();
-  await expect(pve01.getByText('not configured', { exact: true })).toBeVisible();
-  const pve03 = dialog.locator('div.rounded-xl', { has: page.getByText('pve03', { exact: true }) });
+  await dialog.getByRole('tab', { name: 'Hardware (iLO)' }).click();
+  const pve01 = dialog.getByRole('group', { name: 'pve01' });
+  await pve01.getByLabel('Node the iLO moves to').selectOption('1~pve03');
+  await pve01.getByRole('button', { name: 'Move' }).click();
+  await page.getByRole('dialog', { name: 'Move the iLO to pve03?' }).getByRole('button', { name: 'Move the iLO' }).click();
+  await expect(pve01.getByText('Not configured', { exact: true })).toBeVisible();
+  const pve03 = dialog.getByRole('group', { name: 'pve03' });
   await expect(pve03.getByLabel('Management host')).toHaveValue('10.0.40.11');
   expect(writes).toEqual([{ method: 'POST', path: '/api/admin/hardware-connections/11/rebind', body: { nodeRef: '1~pve03', configVersion: 1 } }]);
 });
@@ -95,7 +104,7 @@ test('members never see the hardware panel or load hardware data', async ({ page
   const { hardwareRequests } = await mockApi(page, { me: member });
   await page.goto('/admin/hosts');
   await expect(page).not.toHaveURL(/\/admin\/hosts/);
-  await expect(page.getByText('Hardware / iLO')).toHaveCount(0);
+  await expect(page.getByText('iLO', { exact: true })).toHaveCount(0);
   expect(hardwareRequests).toEqual([]);
 });
 
@@ -103,6 +112,6 @@ test('a delegate without host management is denied before hardware data loads', 
   const { hardwareRequests } = await mockApi(page, { me: { ...member, permissions: { canManageUsers: true } } });
   await page.goto('/admin/hosts');
   await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
-  await expect(page.getByText('Hardware / iLO')).toHaveCount(0);
+  await expect(page.getByText('iLO', { exact: true })).toHaveCount(0);
   expect(hardwareRequests).toEqual([]);
 });

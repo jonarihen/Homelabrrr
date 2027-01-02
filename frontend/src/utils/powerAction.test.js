@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { powerOutcome, powerQuestion } from './powerAction.js';
+import { manyQuestion, powerOutcome, powerQuestion } from './powerAction.js';
 
 test('everything that interrupts the VM is asked first, naming it', () => {
   for (const action of ['reboot', 'shutdown', 'stop']) assert.match(powerQuestion(action, 'web-01').message, /web-01/);
   assert.equal(powerQuestion('start', 'web-01'), undefined);
   // Only Stop loses something, so only there Enter takes the safe choice.
   assert.deepEqual(['reboot', 'shutdown', 'stop'].map((action) => !!powerQuestion(action, 'x').danger), [false, false, true]);
+});
+
+test('for several VMs the question names every one', () => {
+  assert.equal(manyQuestion('shutdown', ['web-01', 'db-01', 'mail-01']).message, 'Shut down web-01, db-01 and mail-01? They cannot be reached until someone starts them again.');
+  assert.equal(manyQuestion('stop', ['web-01', 'db-01']).danger, true);
+  assert.equal(manyQuestion('start', ['web-01', 'db-01']), undefined);
 });
 
 test('a reboot is over when the VM has been up for less time than has passed', () => {
