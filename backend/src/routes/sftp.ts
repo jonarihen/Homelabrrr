@@ -42,7 +42,9 @@ function uploadFailure(req, err) {
 }
 
 function sendSftpError(req, res, err) {
-  if (err?.status && err.status < 500) return res.status(err.status).json(errorPayload(err, err.status));
+  if (err?.status && err.status < 500) {
+    return res.status(err.status).json({ ...errorPayload(err, err.status), ...(err.code ? { code: err.code } : {}) });
+  }
   const { status, ...payload } = sftpClientError(err);
   log('error', 'sftp_operation_failed', { requestId: req.requestId, code: payload.code, errorName: err?.name || 'Error' });
   return res.status(status).json({ ...payload, requestId: req.requestId });
@@ -352,10 +354,10 @@ router.get('/download', async (req, res) => {
 router.post('/upload', (req, res) => {
   let bb;
   try {
-    // 'token' and 'path' come before the one file. Without limits busboy
-    // buffers unlimited fields of up to 1 MiB each before any token check.
+    // 'token', 'path' and 'replace' come before the one file. Without limits
+    // busboy buffers unlimited fields of up to 1 MiB each before any token check.
     // (partsLimit fires on reaching the number, hence one more than needed.)
-    bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 2, parts: 4, fieldSize: 8192 } });
+    bb = Busboy({ headers: req.headers, limits: { files: 1, fields: 3, parts: 5, fieldSize: 8192 } });
   } catch {
     return res.status(400).json({ error: 'Expected a multipart/form-data upload' });
   }
@@ -403,7 +405,7 @@ router.post('/upload', (req, res) => {
   });
 
   bb.on('field', (name, value, info) => {
-    if ((name !== 'token' && name !== 'path') || info?.valueTruncated) return fail(400, 'Unexpected form field');
+    if (!['token', 'path', 'replace'].includes(name) || info?.valueTruncated) return fail(400, 'Unexpected form field');
     fields[name] = value;
   });
   bb.on('fieldsLimit', () => fail(400, 'Too many form fields'));
@@ -459,6 +461,11 @@ router.post('/upload', (req, res) => {
       };
       const destination = await readDestination();
       if (settled || !canReplace(destination)) return;
+      // The browser asks before it replaces a file it can see. This catches one
+      // that appeared since, so an upload never replaces anything unasked.
+      if (destination && fields.replace !== '1') {
+        return fail(409, { error: `${filename} already exists in this folder`, code: 'SFTP_DESTINATION_EXISTS', requestId: req.requestId });
+      }
       const destinationUnchanged = async () => {
         if (settled) return false;
         const current = await readDestination();
@@ -472,7 +479,10 @@ router.post('/upload', (req, res) => {
       };
 
       const opened = new Promise((resolve, reject) => {
-        sftp.open(tempPath, 'wx', 0o600, (err, handle) => (err ? reject(err) : resolve(handle)));
+        // A replacement stays private until it gets the old file's owner and mode.
+        // A new file gets what the server gives any new file (0666 less its umask),
+        // so a web or game server under another user can read it.
+        sftp.open(tempPath, 'wx', destination ? 0o600 : 0o666, (err, handle) => (err ? reject(err) : resolve(handle)));
       });
       discardPartial = (done) => {
         opened.then((handle) => {
@@ -510,15 +520,18 @@ router.post('/upload', (req, res) => {
           const statTemp = () => new Promise((resolve, reject) => {
             sftp.fstat(handle, (err, attrs) => (err ? reject(err) : resolve(attrs)));
           });
-          const mode = destination ? destination.mode & 0o7777 : 0o600;
-          if (destination) {
-            const attrs = await statTemp();
-            if (settled) return;
-            if (attrs.uid !== destination.uid || attrs.gid !== destination.gid) {
-              await new Promise((resolve, reject) => {
-                sftp.fchown(handle, destination.uid, destination.gid, (err) => (err ? reject(err) : resolve()));
-              });
-            }
+          const attrs = await statTemp();
+          if (settled) return;
+          if (!destination) {
+            if (!attrs.isFile()) return fail(500, 'Upload did not complete');
+            prepared = true;
+            return writeStream.destroy();
+          }
+          const mode = destination.mode & 0o7777;
+          if (attrs.uid !== destination.uid || attrs.gid !== destination.gid) {
+            await new Promise((resolve, reject) => {
+              sftp.fchown(handle, destination.uid, destination.gid, (err) => (err ? reject(err) : resolve()));
+            });
           }
           if (settled) return;
           await new Promise((resolve, reject) => {
@@ -528,7 +541,7 @@ router.post('/upload', (req, res) => {
           const preserved = await statTemp();
           if (settled) return;
           if (!preserved.isFile() || !Number.isInteger(preserved.mode) || (preserved.mode & 0o7777) !== mode
-            || (destination && (preserved.uid !== destination.uid || preserved.gid !== destination.gid))) {
+            || preserved.uid !== destination.uid || preserved.gid !== destination.gid) {
             return fail(409, { error: 'The destination metadata could not be preserved', code: 'SFTP_UNSAFE_OVERWRITE', requestId: req.requestId });
           }
           prepared = true;
@@ -580,6 +593,21 @@ router.post('/upload', (req, res) => {
   req.pipe(bb);
 });
 
+const lstat = (sftp, path) => new Promise<any>((resolve) => {
+  sftp.lstat(path, (err, attrs) => resolve(err ? null : attrs));
+});
+
+/**
+ * SFTP answers most refusals with a bare "Failure". Look once at what is there
+ * to name the two common causes, and otherwise keep the error as it came.
+ */
+async function explainFailure(err, look: () => Promise<{ code: string; error: string } | null>) {
+  if (err?.code !== ssh2.utils.sftp.STATUS_CODE.FAILURE) return err;
+  const reason = await look().catch(() => null);
+  return reason ? Object.assign(new Error(reason.error), { status: 409, code: reason.code }) : err;
+}
+const nameTaken = (path) => ({ code: 'SFTP_PATH_EXISTS', error: `${basename(path)} already exists in this folder` });
+
 /** Create a remote directory. */
 router.post('/mkdir', async (req, res) => {
   const { token, path: dirPath } = req.body;
@@ -589,7 +617,9 @@ router.post('/mkdir', async (req, res) => {
 
   try {
     await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
-      sftp.mkdir(dirPath, (err) => (err ? reject(err) : resolve()));
+      sftp.mkdir(dirPath, async (err) => (err
+        ? reject(await explainFailure(err, async () => (await lstat(sftp, dirPath) ? nameTaken(dirPath) : null)))
+        : resolve()));
     }));
 
     await logAudit(req, 'sftp_mkdir', `${sess.node}/${sess.vmid}`, pathAuditMetadata(dirPath));
@@ -609,7 +639,10 @@ router.post('/delete', async (req, res) => {
   try {
     await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
       const op = isDirectory ? sftp.rmdir.bind(sftp) : sftp.unlink.bind(sftp);
-      op(targetPath, (err) => (err ? reject(err) : resolve()));
+      op(targetPath, async (err) => (err
+        ? reject(await explainFailure(err, async () => (isDirectory && (await readDirectory(sftp, targetPath)).entries.length
+          ? { code: 'SFTP_DIRECTORY_NOT_EMPTY', error: `${basename(targetPath)} is not empty. Delete what is in it first.` } : null)))
+        : resolve()));
     }));
 
     await logAudit(req, isDirectory ? 'sftp_rmdir' : 'sftp_delete', `${sess.node}/${sess.vmid}`, pathAuditMetadata(targetPath));
@@ -634,7 +667,9 @@ router.post('/rename', async (req, res) => {
 
   try {
     await runSftpOperation(sess, res, (sftp) => new Promise<void>((resolve, reject) => {
-      sftp.rename(sourcePath, targetPath, (err) => (err ? reject(err) : resolve()));
+      sftp.rename(sourcePath, targetPath, async (err) => (err
+        ? reject(await explainFailure(err, async () => (await lstat(sftp, targetPath) ? nameTaken(targetPath) : null)))
+        : resolve()));
     }));
     await logAudit(req, 'sftp_rename', `${sess.node}/${sess.vmid}`, `${pathAuditMetadata(sourcePath)}; sameDirectory=true`);
     res.json({ ok: true });

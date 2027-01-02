@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../api.js';
 import ErrorCallout from './ErrorCallout.jsx';
+import Modal from './Modal.jsx';
+import { Button } from './sections.jsx';
+import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import { normalizeApiError } from '../utils/apiError.js';
 import { isSftpSessionExpired } from '../utils/sftpSession.js';
 import { createSftpNavigation } from '../utils/sftpNavigation.js';
+import { planUploads, takenNames } from '../utils/sftpUpload.js';
 
 function formatSize(bytes) {
   if (bytes == null) return '—';
@@ -33,7 +37,36 @@ function parentDir(path) {
   return parts.join('/') || '/';
 }
 
-export default function SFTPBrowser({ token, onReconnect }) {
+// Files whose name is taken: ask once for all of them.
+function ReplaceDialog({ names, others, onChoose, onClose }) {
+  const one = names.length === 1;
+  return (
+    <Modal title={one ? 'Replace this file?' : 'Replace these files?'} onClose={onClose} size="sm">
+      <div className="space-y-4 p-5">
+        <p className="break-words text-sm text-gray-300">
+          {one ? <><span className="font-mono text-gray-100">{names[0]}</span> is already in this folder.</> : `${names.length} of your files are already in this folder:`}
+        </p>
+        {!one && (
+          <ul className="max-h-40 overflow-y-auto border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-xs text-gray-300">
+            {names.map((name, i) => <li key={i} className="break-all py-0.5">{name}</li>)}
+          </ul>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button autoFocus onClick={onClose}>Cancel</Button>
+          {others > 0 && <Button onClick={() => onChoose('skip')}>{one ? 'Skip it' : 'Skip them'}</Button>}
+          <Button onClick={() => onChoose('keep')}>Keep both</Button>
+          <Button kind="danger" onClick={() => onChoose('replace')}>Replace</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// `active` is false while the terminal covers the files. The browser stays
+// mounted then, so the folder and scroll position are still there afterwards.
+export default function SFTPBrowser({ token, onReconnect, active = true }) {
+  const toast = useToast();
+  const confirm = useConfirm();
   const [currentPath, setCurrentPath] = useState('.');
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -44,7 +77,8 @@ export default function SFTPBrowser({ token, onReconnect }) {
   const [uploadProgress, setUploadProgress] = useState(null);
   const [mkdirName, setMkdirName] = useState('');
   const [showMkdir, setShowMkdir] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [renaming, setRenaming] = useState(null); // { name, value }
+  const [clash, setClash] = useState(null); // { files, names, target }
   const [initialLoaded, setInitialLoaded] = useState(false);
   const fileInputRef = useRef(null);
   const dropRef = useRef(null);
@@ -61,7 +95,7 @@ export default function SFTPBrowser({ token, onReconnect }) {
       onStart: () => {
         setLoading(true);
         setError('');
-        setDeleteConfirm(null);
+        setRenaming(null);
         setShowMkdir(false);
         setMkdirName('');
         setDragOver(false);
@@ -106,6 +140,13 @@ export default function SFTPBrowser({ token, onReconnect }) {
   useEffect(() => {
     if (navigationRef.current.setToken(token)) loadDir(currentPathRef.current);
   }, [loadDir, token]);
+
+  // Look again when the files come back into view: the terminal may have changed them.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current && initialLoaded && !uploading) loadDir(currentPathRef.current);
+    wasActive.current = active;
+  }, [active, initialLoaded, loadDir, uploading]);
 
   useEffect(() => {
     const navigation = navigationRef.current;
@@ -160,15 +201,22 @@ export default function SFTPBrowser({ token, onReconnect }) {
     }
   };
 
-  const uploadFiles = async (files) => {
+  const pickFiles = (files) => {
     const target = navigationRef.current.getMutationTarget(currentPath, token);
-    if (!target || uploading) return;
-    const queue = Array.from(files || []);
-    if (queue.length === 0) return;
+    if (!target || uploading || !files.length) return;
+    const names = takenNames(files, entries);
+    if (names.length) setClash({ files, names, target });
+    else uploadFiles(target, planUploads(files, entries, 'keep'));
+  };
+
+  const uploadFiles = async (target, queue) => {
+    if (!queue.length || uploading) return;
     setUploading(true);
     setError('');
+    const appeared = []; // on the server since the folder was listed
+    let uploaded = 0;
     try {
-      for (const [i, file] of queue.entries()) {
+      for (const [i, { file, name, replace }] of queue.entries()) {
         if (!target.isCurrent()) return;
         // `token` and `path` go in first: the backend reads them off the front
         // of the multipart stream to authorize the upload before it forwards
@@ -176,18 +224,27 @@ export default function SFTPBrowser({ token, onReconnect }) {
         const form = new FormData();
         form.append('token', token);
         form.append('path', target.path);
-        form.append('file', file);
-        setUploadProgress({ name: file.name, index: i + 1, total: queue.length, percent: 0 });
-        await api.post('/sftp/upload', form, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          onUploadProgress: (e) => {
-            if (!e.total) return;
-            const percent = Math.round((e.loaded / e.total) * 100);
-            setUploadProgress((p) => (p ? { ...p, percent } : p));
-          },
-        });
+        if (replace) form.append('replace', '1');
+        form.append('file', file, name);
+        setUploadProgress({ name, index: i + 1, total: queue.length, percent: 0 });
+        try {
+          await api.post('/sftp/upload', form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            onUploadProgress: (e) => {
+              if (!e.total) return;
+              const percent = Math.round((e.loaded / e.total) * 100);
+              setUploadProgress((p) => (p ? { ...p, percent } : p));
+            },
+          });
+          uploaded += 1;
+        } catch (e) {
+          if (e.response?.data?.code !== 'SFTP_DESTINATION_EXISTS') throw e;
+          appeared.push(file);
+        }
       }
+      if (uploaded) toast.success(uploaded === 1 && queue.length === 1 ? `Uploaded ${queue[0].name}` : `Uploaded ${uploaded} files`);
       if (target.isCurrent()) await loadDir(target.path);
+      if (appeared.length && target.isCurrent()) setClash({ files: appeared, names: appeared.map((file) => file.name), target });
     } catch (e) {
       noteExpiredSession(e, 'Upload failed', target);
     } finally {
@@ -207,13 +264,20 @@ export default function SFTPBrowser({ token, onReconnect }) {
       setShowMkdir(false);
       await loadDir(target.path);
     } catch (e) {
-      noteExpiredSession(e, 'Failed to create directory', target);
+      noteExpiredSession(e, 'Could not create the folder', target);
     }
   };
 
   const deleteEntry = async (name, isDirectory) => {
     const target = navigationRef.current.getMutationTarget(currentPath, token);
     if (!target) return;
+    const sure = await confirm({
+      title: isDirectory ? 'Delete this folder?' : 'Delete this file?',
+      message: `${name} is deleted from the server for good.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!sure || !target.isCurrent()) return;
     setError('');
     try {
       await api.post('/sftp/delete', {
@@ -221,19 +285,17 @@ export default function SFTPBrowser({ token, onReconnect }) {
         path: joinPath(target.path, name),
         isDirectory,
       });
-      if (!target.isCurrent()) return;
-      setDeleteConfirm(null);
-      await loadDir(target.path);
+      if (target.isCurrent()) await loadDir(target.path);
     } catch (e) {
-      noteExpiredSession(e, 'Failed to delete', target);
+      noteExpiredSession(e, 'Could not delete it', target);
     }
   };
 
-  const renameEntry = async (name) => {
+  const renameEntry = async () => {
+    const { name, value } = renaming;
     const target = navigationRef.current.getMutationTarget(currentPath, token);
-    if (!target) return;
-    const nextName = window.prompt(`Rename ${name} to:`, name)?.trim();
-    if (!target.isCurrent() || !nextName || nextName === name) return;
+    const nextName = value.trim();
+    if (!target || !nextName || nextName === name) return setRenaming(null);
     if (nextName.includes('/') || nextName === '.' || nextName === '..') {
       setError('The new name cannot contain a path.');
       return;
@@ -243,7 +305,7 @@ export default function SFTPBrowser({ token, onReconnect }) {
       await api.post('/sftp/rename', { token, path: joinPath(target.path, name), name: nextName });
       if (target.isCurrent()) await loadDir(target.path);
     } catch (e) {
-      noteExpiredSession(e, 'Failed to rename', target);
+      noteExpiredSession(e, 'Could not rename it', target);
     }
   };
 
@@ -255,7 +317,7 @@ export default function SFTPBrowser({ token, onReconnect }) {
   const onDrop = (e) => {
     e.preventDefault();
     setDragOver(false);
-    uploadFiles(e.dataTransfer.files);
+    pickFiles(Array.from(e.dataTransfer.files));
   };
 
   const breadcrumbs = currentPath === '/' ? ['/'] : currentPath.split('/').filter(Boolean);
@@ -268,30 +330,21 @@ export default function SFTPBrowser({ token, onReconnect }) {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {/* Toolbar */}
-      <div className="flex items-center gap-2 px-4 py-2 border-b border-gray-700 bg-gray-900 shrink-0 flex-wrap">
-        {/* Breadcrumb */}
-        <button
-          type="button"
-          onClick={() => loadDir('/')}
-          className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
-        >/</button>
-        {breadcrumbs.map((seg, i) => {
-          if (seg === '/') return null;
-          const path = '/' + breadcrumbs.slice(0, i + 1).join('/');
-          return (
-            <span key={path} className="flex items-center gap-1 text-xs">
-              <span className="text-gray-600">/</span>
-              <button
-                type="button"
-                onClick={() => loadDir(path)}
-                className="text-blue-400 hover:text-blue-300 transition-colors"
-              >{seg}</button>
-            </span>
-          );
-        })}
-
-        <div className="flex-1" />
+      {/* The path scrolls in its own space, so the buttons never move. */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-gray-700 bg-gray-900 px-4 py-2 max-sm:flex-wrap">
+        <nav aria-label="Folder" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap text-xs max-sm:basis-full">
+          <button type="button" onClick={() => loadDir('/')} className="px-1 text-blue-400 transition-colors hover:text-blue-300">/</button>
+          {breadcrumbs.map((seg, i) => {
+            if (seg === '/') return null;
+            const path = '/' + breadcrumbs.slice(0, i + 1).join('/');
+            return (
+              <span key={path} className="flex items-center gap-1">
+                {i > 0 && <span className="text-gray-600">/</span>}
+                <button type="button" onClick={() => loadDir(path)} className="text-blue-400 transition-colors hover:text-blue-300">{seg}</button>
+              </span>
+            );
+          })}
+        </nav>
 
         {/* Actions */}
         <button
@@ -343,7 +396,11 @@ export default function SFTPBrowser({ token, onReconnect }) {
           multiple
           disabled={mutationsDisabled || uploading}
           className="hidden"
-          onChange={(e) => uploadFiles(e.target.files)}
+          onChange={(e) => {
+            const files = Array.from(e.target.files);
+            e.target.value = ''; // or the browser says nothing when the same file is picked again
+            pickFiles(files);
+          }}
         />
       </div>
 
@@ -453,7 +510,26 @@ export default function SFTPBrowser({ token, onReconnect }) {
                   <td className="hidden sm:table-cell" />
                 </tr>
               )}
-              {entries.map((entry) => (
+              {entries.map((entry) => renaming?.name === entry.name ? (
+                <tr key={entry.name} className="border-t border-gray-800 bg-gray-800/50">
+                  <td colSpan="3" className="px-4 py-2">
+                    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); renameEntry(); }}>
+                      <input
+                        autoFocus
+                        aria-label={`New name for ${entry.name}`}
+                        value={renaming.value}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => setRenaming({ name: entry.name, value: e.target.value })}
+                        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setRenaming(null); } }}
+                        className="min-w-0 flex-1 border border-gray-700 bg-gray-800 px-2 py-1 text-sm text-white focus:border-blue-500 focus:outline-none"
+                      />
+                      <Button type="submit" kind="primary">Rename</Button>
+                      <Button onClick={() => setRenaming(null)}>Cancel</Button>
+                    </form>
+                  </td>
+                  <td className="hidden sm:table-cell" />
+                </tr>
+              ) : (
                 <tr
                   key={entry.name}
                   className="border-t border-gray-800 hover:bg-gray-800/50 transition-colors"
@@ -502,40 +578,24 @@ export default function SFTPBrowser({ token, onReconnect }) {
                       )}
                       <button
                         type="button"
-                        onClick={() => renameEntry(entry.name)}
+                        onClick={() => setRenaming({ name: entry.name, value: entry.name })}
                         disabled={mutationsDisabled}
                         className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-gray-700 hover:text-white disabled:opacity-50 transition-colors"
                         title="Rename"
                       >
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zM19.5 7.125L16.875 4.5M18 14.25v4.125A2.625 2.625 0 0115.375 21H5.625A2.625 2.625 0 013 18.375V8.625A2.625 2.625 0 015.625 6H9.75" /></svg>
                       </button>
-                      {deleteConfirm === entry.name ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => deleteEntry(entry.name, entry.type === 'directory')}
-                            disabled={mutationsDisabled}
-                            className="rounded px-1.5 py-0.5 pointer-coarse:px-3 text-[11px] bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white transition-colors"
-                          >Yes</button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteConfirm(null)}
-                            className="rounded px-1.5 py-0.5 pointer-coarse:px-3 text-[11px] bg-gray-700 hover:bg-gray-600 text-gray-300 transition-colors"
-                          >No</button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteConfirm(entry.name)}
-                          disabled={mutationsDisabled}
-                          className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 transition-colors"
-                          title="Delete"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                          </svg>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteEntry(entry.name, entry.type === 'directory')}
+                        disabled={mutationsDisabled}
+                        className="rounded p-1 pointer-coarse:p-3 text-gray-500 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50 transition-colors"
+                        title="Delete"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                        </svg>
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -548,6 +608,19 @@ export default function SFTPBrowser({ token, onReconnect }) {
           <div className="flex items-center justify-center py-4 text-gray-500 text-xs">Loading...</div>
         )}
       </div>
+
+      {clash && (
+        <ReplaceDialog
+          names={clash.names}
+          others={clash.files.length - clash.names.length}
+          onClose={() => setClash(null)}
+          onChoose={(choice) => {
+            const { files, names, target } = clash;
+            setClash(null);
+            uploadFiles(target, planUploads(files, [...entries, ...names.map((name) => ({ name }))], choice));
+          }}
+        />
+      )}
 
       {/* Drop zone overlay */}
       {dragOver && (

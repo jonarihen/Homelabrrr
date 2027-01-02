@@ -16,5 +16,7 @@ export function sftpClientError(err) {
   }
   const ssh = sshClientError(err);
   if (ssh.code !== 'SSH_CONNECTION_FAILED') return { status: 502, ...ssh };
-  return { status: 500, code: 'SFTP_OPERATION_FAILED', error: 'The SFTP operation failed' };
+  // SSH_FX_FAILURE: the server answered, without saying why.
+  const error = err?.code === 4 ? 'The server refused this and gave no reason' : 'The file operation failed. Try it again.';
+  return { status: 500, code: 'SFTP_OPERATION_FAILED', error };
 }

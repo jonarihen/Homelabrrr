@@ -7,6 +7,7 @@ import {
   getVMBackups, createVMBackup, deleteVMBackup, getBackupStorages, restoreVMBackup, listBackupFiles,
   downloadBackupFile, getGuestType, getTaskStatus, getTaskLog,
 } from '../../proxmox.ts';
+import { restoredFileName } from '../../utils/restoredFileName.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { notify, portalLink } from '../../utils/notify.ts';
@@ -345,7 +346,7 @@ router.get('/:node/:vmid/backup-files/:storage/*volid', async (req, res) => {
 router.get('/:node/:vmid/backup-download/:storage/*volid', async (req, res) => {
   const { node, vmid, storage } = req.params;
   const volid = Array.isArray(req.params.volid) ? req.params.volid.join('/') : req.params.volid;
-  const { filepath } = req.query;
+  const { filepath, type } = req.query;
   if (!(await allowOp(req, node, vmid, 'vm.backups.browse'))) {
     return res.status(403).json({ error: 'Access denied' });
   }
@@ -361,21 +362,8 @@ router.get('/:node/:vmid/backup-download/:storage/*volid', async (req, res) => {
     await assertStorageExposed(node, storage, { isAdmin: req.session.isAdmin }, vmid);
     const { stream, headers } = await downloadBackupFile(node, storage, volid, filepath, abort.signal);
     const contentType = headers['content-type'] || 'application/octet-stream';
-    // filepath is base64-encoded by Proxmox — decode to get real path
-    let realName = 'download';
-    try {
-      const decoded = Buffer.from(filepath, 'base64').toString('utf-8');
-      realName = decoded.split('/').filter(Boolean).pop() || 'download';
-    } catch { /* use default */ }
-    // Proxmox returns directories as tar archives
-    const isArchive = contentType.includes('tar') || contentType.includes('octet-stream');
-    if (isArchive && !realName.includes('.')) {
-      realName += '.tar.zst';
-    }
-    // Sanitize filename to prevent header injection
-    const safeName = realName.replace(/["\\\r\n]/g, '_').replace(/[^\x20-\x7E]/g, '_');
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${restoredFileName(filepath, type === 'd')}"`);
     pipeline(stream, res, (err) => {
       if (err && !abort.signal.aborted) console.warn(`[backup-download] ${node}/${vmid}: ${err.message}`);
     });

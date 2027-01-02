@@ -65,10 +65,11 @@ for (const operation of ['ls', 'download', 'upload', 'mkdir', 'delete', 'rename'
       await page.getByRole('button', { name: 'Create', exact: true }).click();
     } else if (operation === 'delete') {
       await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Delete', exact: true }).click();
-      await page.getByRole('button', { name: 'Yes', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     } else {
-      page.once('dialog', dialog => dialog.accept('renamed.txt'));
       await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Rename', exact: true }).click();
+      await page.getByLabel('New name for x.txt').fill('renamed.txt');
+      await page.keyboard.press('Enter');
     }
 
     await expect(page.getByText('The file browser session expired. Reconnect to keep browsing.')).toBeVisible();
@@ -168,7 +169,7 @@ for (const oldMutationStatus of [200, 410]) {
     await page.getByRole('button', { name: 'Download', exact: true }).click();
     await downloadStarted.promise;
     await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await page.getByRole('button', { name: 'Yes', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await deletionStarted.promise;
     await page.getByRole('button', { name: 'folder', exact: true }).click();
     await listingStarted.promise;
