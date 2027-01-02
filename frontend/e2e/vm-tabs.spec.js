@@ -70,7 +70,7 @@ test('the networking tab shows each card and reserves an address', async ({ page
   await expect(page.getByText('203.0.113.10:8443/tcp → 10.0.0.21:443')).toBeVisible();
   await expect(page.getByRole('link', { name: 'app.example.com' })).toHaveAttribute('href', 'https://app.example.com');
   // Without the permission there is no way to the firewall page.
-  await expect(page.getByRole('link', { name: 'Port forwarding' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'New port forward' })).toHaveCount(0);
 
   await page.getByLabel('Reserved address').fill('10.0.0.30');
   await page.getByRole('button', { name: 'Reserve address' }).click();

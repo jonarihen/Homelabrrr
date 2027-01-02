@@ -91,7 +91,7 @@ This project pulls those into one interface so users can work inside guardrails 
 | VM leases | Per-VM expiry so the lab doesn't fill with zombie VMs: a lease starts at provisioning, owners see a countdown ("Expires in 12 days") and renew in one click, and a background sweep gracefully stops (never deletes) expired VMs, then surfaces them in an admin reclaimable list after a grace period. Admins set the default duration/grace, exempt infra VMs, and adjust/extend any lease |
 | Networking | VLAN management with user-scoped access, FortiGate sync, managed/tagged-only VLAN modes, DHCP lease visibility, and IP reservations |
 | Tag auto-sync | Owner + VLAN tags are re-stamped on every VM automatically in the background on a schedule (default every 6h), correcting drift from raw PVE tag edits, renamed VLANs, or migrations — with an admin pause switch (persists across restarts), a configurable interval, live force-sync progress, and last-run / per-VM-failure visibility |
-| Port forwarding | FortiGate WAN/VIP policy creation with scoped access for assigned VMs and VLANs |
+| Port forwarding | FortiGate WAN/VIP policy creation with scoped access for assigned VMs and VLANs; starts from a VM with that VM and a free outside port filled in |
 | Website publishing | Self-service reverse-proxy publishing through an external Caddy server: DNS-validate a domain against the homelab WAN IP, push an `@id`-tagged route via the Caddy admin API, let Caddy obtain a Let's Encrypt cert, and attach the synced cert to the FortiGate SSL/SSH inspection profile — with per-user ownership and upstream-target restrictions |
 | Provisioning workflows | Configurable per-firewall workflow engine driving VLAN/port-forward/policy provisioning: reorder, toggle, and parametrize whitelisted steps (or add a raw `/api/v2/` call), preview the exact API calls with a dry-run, and view a per-run log. Defaults reproduce the built-in sequences exactly; deprovision is artifact-based (removes what a run created, in reverse), and failed runs roll back |
 | Multi-host | Multiple Proxmox hosts with globally unique VMIDs across all connected clusters |
@@ -224,6 +224,8 @@ npm run screenshots        # writes docs/screenshots/*.png at 1440x900
 The script lives in `frontend/screenshots/` and is not part of `npm run e2e`.
 
 ## Port Forwarding Notes
+
+A port forward needs no SSH configuration. The address it leads to comes from the firewall's DHCP (the reservation, else the current lease), then from a public address an administrator assigned to the VM, and only then from the address saved for the SSH console, if neither the portal nor the firewall knows that one for another VM. What the guest reports about itself is never used.
 
 Managed custom port forwards are named with the target service port and protocol, for example `Minecraft - Custom 25565/tcp`.
 The created FortiGate policies use the same base name through the existing `PF: ...` policy prefix.

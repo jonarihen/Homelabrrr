@@ -25,7 +25,7 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
   const empty = data && !portForwards.length && !websites.length && !publicIps.length;
   const nothing = failed ? 'Could not load this. Reload the page to try again.'
     : complete ? 'Nothing in the portal leads to this VM from outside.'
-      : !addresses.length ? 'The portal does not know the address of this VM yet, so it cannot tell. Enter it under SSH connection below.'
+      : !addresses.length ? 'The portal does not know the address of this VM yet, so it cannot tell. Reserve one above, or enter it under SSH connection below.'
         : 'Nothing that you can see. Other port forwards or websites may still lead here; ask an administrator if you need to be sure.';
 
   return (
@@ -33,7 +33,7 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
       title="Reachable from outside"
       about="Port forwards, websites and public addresses that lead to this VM."
       actions={<>
-        {canForward && <Link to="/admin/port-forwarding" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Port forwarding</Link>}
+        {canForward && <Link to={`/admin/port-forwarding?vm=${encodeURIComponent(`${node}/${vmid}`)}`} className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">New port forward</Link>}
         <Link to="/websites" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Websites</Link>
       </>}
     >
@@ -85,7 +85,7 @@ export default function NetworkingTab({ node, vmid, ip, agent, canForward, onCha
 
       <Reachable node={node} vmid={vmid} canForward={canForward} ip={ip} saved={sshSaved} />
 
-      <Section title="SSH connection" about="Where the console connects. Port forwarding and website publishing use the same address.">
+      <Section title="SSH connection" about="Where the console connects. Websites use the same address. Port forwards prefer the one your network has given to the VM.">
         <Panel>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <InputField label="Address" value={sshCfg.host} onChange={set('host')} placeholder="192.168.1.100" />
