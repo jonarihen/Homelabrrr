@@ -12,6 +12,7 @@ let testDb: TestDatabase;
 let closeDb: () => Promise<void>;
 let health: typeof import('./healthMonitor.ts');
 let app: express.Express;
+let setPortalBackups: (on: boolean) => Promise<void>;
 let session: { userId: number; isAdmin: boolean };
 const ids: Record<string, number> = {};
 
@@ -35,6 +36,8 @@ before(async () => {
   health = await import('./healthMonitor.ts');
   const { encryptSecret } = await import('./utils/secrets.ts');
   const { default: routes } = await import('./routes/vms.ts');
+  ({ setPortalBackups } = await import('./utils/portalBackups.ts'));
+  await setPortalBackups(true);
   await testDb.db.insert(pveHosts).values({ id: 1, name: 'pve', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
   for (const [name, extra] of [['owner', {}], ['other', {}], ['viewer', { see_all_vms: true }], ['admin', { is_admin: true }]] as const) {
     const [row] = await testDb.db.insert(users).values({ username: `he-${name}`, password: 'x', ...extra }).returning({ id: users.id });
@@ -169,6 +172,20 @@ test('a backup is only asked for where one can be made and is known to be missin
   assert.ok((await silent()).includes('web-01 backup'));
   as('owner');
   assert.deepEqual(await lines(), []);
+});
+
+test('without the portal looking after backups, their lists are not read and nobody is reminded', async (t) => {
+  t.after(() => setPortalBackups(true));
+  await look();
+  assert.ok((await lines()).includes('web-01 backup'));
+  await setPortalBackups(false);
+  // At once, not only after the next look.
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  asked = [];
+  await look();
+  assert.deepEqual(asked.filter((path) => /storage/.test(path)), []);
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  assert.equal((await request(app).get(`/vms/${NODE}/100/attention`)).body.portalBackups, false);
 });
 
 test('backups may be on a storage that is switched off, so none is missed', async () => {
