@@ -250,16 +250,16 @@ export default function PVEHostsPage() {
 
                 <div className="p-5">
                   {/* Header row */}
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${s.online ? 'bg-green-500/10' : 'bg-gray-800'}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-4">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${s.online ? 'bg-green-500/10' : 'bg-gray-800'}`}>
                         <svg className={`w-5 h-5 ${s.online ? 'text-green-400' : 'text-gray-500'}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 14.25h13.5m-13.5 0a3 3 0 01-3-3m3 3a3 3 0 100 6h13.5a3 3 0 100-6m-16.5-3a3 3 0 013-3h13.5a3 3 0 013 3m-19.5 0a4.5 4.5 0 01.9-2.7L5.737 5.1a3.375 3.375 0 012.7-1.35h7.126c1.062 0 2.062.5 2.7 1.35l2.587 3.45a4.5 4.5 0 01.9 2.7" />
                         </svg>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <h3 className="text-white font-semibold">{h.name}</h3>
-                        <p className="text-xs text-gray-500 font-mono">{h.host}:{h.port}</p>
+                        <p className="text-xs text-gray-500 font-mono break-all">{h.host}:{h.port}</p>
                         <p className="text-[11px] text-gray-400 mt-0.5">{h.tls_fingerprint ? 'TLS certificate pinned' : h.verify_tls !== false ? 'TLS verification on' : 'TLS verification off'}</p>
                       </div>
                     </div>
@@ -278,10 +278,10 @@ export default function PVEHostsPage() {
                           Offline
                         </span>
                       )}
-                      <button onClick={() => openEdit(h)} aria-label={`Edit host ${h.name}`} title="Edit host" className="text-gray-500 hover:text-white p-1.5 rounded-lg hover:bg-gray-800 transition-colors">
+                      <button onClick={() => openEdit(h)} aria-label={`Edit host ${h.name}`} title="Edit host" className="text-gray-500 hover:text-white p-1.5 pointer-coarse:p-3 rounded-lg hover:bg-gray-800 transition-colors">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" /></svg>
                       </button>
-                      <button onClick={() => remove(h)} aria-label={`Delete host ${h.name}`} title="Delete host" className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
+                      <button onClick={() => remove(h)} aria-label={`Delete host ${h.name}`} title="Delete host" className="text-gray-500 hover:text-red-400 p-1.5 pointer-coarse:p-3 rounded-lg hover:bg-red-500/10 transition-colors">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
                       </button>
                     </div>
@@ -291,14 +291,14 @@ export default function PVEHostsPage() {
                   {s.online && !s.loading && (
                     <>
                       {/* Version + summary */}
-                      <div className="flex items-center gap-4 mb-4 text-xs text-gray-500">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-4 text-xs text-gray-500">
                         <span className="flex items-center gap-1.5">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" /></svg>
                           PVE {s.version}
                         </span>
                         <span>{s.nodes?.length || 0} node{s.nodes?.length !== 1 ? 's' : ''}</span>
                         <span>{s.vmCount || 0} VMs ({s.runningVms || 0} running)</span>
-                        <span className="font-mono text-gray-400">API: {h.token_id}</span>
+                        <span className="font-mono text-gray-400 break-all">API: {h.token_id}</span>
                       </div>
 
                       {/* Nodes */}
@@ -310,7 +310,8 @@ export default function PVEHostsPage() {
                             const m = n.maintenance;
                             return (
                               <div key={n.node} className={`bg-gray-800/50 border rounded-xl px-4 py-3 ${m ? 'border-yellow-500/30' : 'border-gray-700/30'}`}>
-                              <div className="flex items-center justify-between">
+                              {/* On a phone the load bars and the button go below the name. */}
+                              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
                                 <div className="flex items-center gap-3 min-w-0">
                                   <span
                                     className={`w-2 h-2 rounded-full shrink-0 ${m ? 'bg-yellow-500' : n.status === 'online' ? 'bg-green-400' : 'bg-red-500'}`}
@@ -330,17 +331,17 @@ export default function PVEHostsPage() {
                                     {m?.reason && <span className="block text-xs text-yellow-500/70 mt-0.5 truncate">{m.reason}</span>}
                                   </div>
                                 </div>
-                                <div className="flex items-center gap-6 text-xs">
-                                  <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs max-sm:w-full">
+                                  <div className="flex items-center gap-2 max-sm:w-full">
                                     <span className="text-gray-500">CPU</span>
-                                    <div className="w-20 bg-gray-700/50 rounded-full h-1.5 overflow-hidden">
+                                    <div className="w-20 max-sm:flex-1 bg-gray-700/50 rounded-full h-1.5 overflow-hidden">
                                       <div className={`h-full rounded-full transition-all ${cpuPct > 80 ? 'bg-red-500' : cpuPct > 50 ? 'bg-yellow-500' : 'bg-blue-500'}`} style={{ width: `${cpuPct}%` }} />
                                     </div>
                                     <span className="text-gray-300 font-mono w-10 text-right">{cpuPct}%</span>
                                   </div>
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 max-sm:w-full">
                                     <span className="text-gray-500">RAM</span>
-                                    <div className="w-20 bg-gray-700/50 rounded-full h-1.5 overflow-hidden">
+                                    <div className="w-20 max-sm:flex-1 bg-gray-700/50 rounded-full h-1.5 overflow-hidden">
                                       <div className={`h-full rounded-full transition-all ${memPct > 80 ? 'bg-red-500' : memPct > 50 ? 'bg-yellow-500' : 'bg-purple-500'}`} style={{ width: `${memPct}%` }} />
                                     </div>
                                     <span className="text-gray-300 font-mono w-10 text-right">{memPct}%</span>
@@ -348,14 +349,14 @@ export default function PVEHostsPage() {
                                   {m ? (
                                     <button
                                       onClick={() => endMaint(h, n)}
-                                      className="shrink-0 text-[11px] font-medium px-2.5 py-1 rounded-lg border border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 transition-colors"
+                                      className="shrink-0 text-[11px] font-medium px-2.5 py-1 pointer-coarse:px-4 rounded-lg border border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 transition-colors"
                                     >
                                       End maintenance
                                     </button>
                                   ) : (
                                     <button
                                       onClick={() => openMaint(h, n)}
-                                      className="shrink-0 text-[11px] font-medium px-2.5 py-1 rounded-lg border border-gray-700 text-gray-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-colors"
+                                      className="shrink-0 text-[11px] font-medium px-2.5 py-1 pointer-coarse:px-4 rounded-lg border border-gray-700 text-gray-400 hover:text-yellow-400 hover:border-yellow-500/40 transition-colors"
                                     >
                                       Drain
                                     </button>

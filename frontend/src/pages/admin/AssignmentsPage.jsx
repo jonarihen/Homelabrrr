@@ -495,7 +495,7 @@ export default function AssignmentsPage() {
         </div>
       ) : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="name-stays w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-500 text-xs uppercase tracking-wider">
                 <th className="text-left px-4 py-3">VM</th>
@@ -510,10 +510,12 @@ export default function AssignmentsPage() {
                 <Fragment key={group.label}>
                   <tr className="border-b border-gray-800 bg-gray-950/60">
                     <td colSpan={5} className="px-4 py-2">
-                      <span className={`text-xs uppercase tracking-wider font-medium ${group.unassigned ? 'text-amber-500' : 'text-blue-400'}`}>
-                        {group.label}
-                      </span>
-                      <span className="text-xs text-gray-400 ml-2 font-mono">{group.count}</span>
+                      <div className="sticky left-4 w-fit">
+                        <span className={`text-xs uppercase tracking-wider font-medium ${group.unassigned ? 'text-amber-500' : 'text-blue-400'}`}>
+                          {group.label}
+                        </span>
+                        <span className="text-xs text-gray-400 ml-2 font-mono">{group.count}</span>
+                      </div>
                     </td>
                   </tr>
                   {group.vms.map(vm => (
