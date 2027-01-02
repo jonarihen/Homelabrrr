@@ -51,7 +51,12 @@ test('the disks of a VM leave out CD drives and the cloud-init drive', () => {
 });
 
 test('the size of a disk in GB, and which drives can grow', () => {
-  assert.deepEqual(['32G', '512M', '1T', '—', undefined].map(sizeInGb), [32, 0.5, 1024, null, null]);
+  assert.deepEqual(['32G', '512M', '1.5T', '3670016K', '—', undefined].map(sizeInGb), [32, 0.5, 1536, 3.5, null, null]);
+  // Sizes that are no whole number of GB, as after importing an image.
+  for (const size of ['32.5G', '1.5T', '3670016K']) {
+    const [disk] = vmDisks({ scsi0: `local-lvm:vm-1-disk-0,size=${size}` });
+    assert.deepEqual([disk.size, canGrow(disk)], [size, true]);
+  }
   const grows = (name, size = '32G') => canGrow({ name, size });
   assert.deepEqual([grows('scsi0'), grows('virtio1'), grows('efidisk0'), grows('rootfs'), grows('scsi1', '—')], [true, true, false, false, false]);
 });

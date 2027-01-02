@@ -265,7 +265,7 @@ export function cloneDiskAllocation(config: Record<string, unknown>, requestedGb
 
 /** GB from a PVE disk config value ("local:vm-1-disk-0,size=32G"), or null. */
 export function diskSizeGb(value: unknown): number | null {
-  return sizeToGb(String(value ?? '').match(/(?:^|,)size=(\d+(?:\.\d+)?[MGT])(?:,|$)/i)?.[1]);
+  return sizeToGb(String(value ?? '').match(/(?:^|,)size=(\d+(?:\.\d+)?[KMGT])(?:,|$)/i)?.[1]);
 }
 
 /** Whether a drive in a VM config holds data: no CD-ROM, cloud-init drive or empty slot. */
@@ -301,12 +301,13 @@ export function configDiskGb(config: Record<string, unknown>): { diskGb: number;
   return { diskGb: [...disks.values()].reduce((sum, size) => sum + size, 0), complete: unmeasured === 0 };
 }
 
-/** Parse a PVE disk size string ("32G", "512M", "1T") to GB. */
+/** Parse a PVE disk size string ("32G", "512M", "1T") to GB. Imported disks often have odd sizes in K. */
 export function sizeToGb(value: unknown): number | null {
-  const m = String(value ?? '').match(/^(\d+(?:\.\d+)?)([MGT])$/i);
+  const m = String(value ?? '').match(/^(\d+(?:\.\d+)?)([KMGT])$/i);
   if (!m) return null;
   const n = parseFloat(m[1]);
   const unit = m[2].toUpperCase();
+  if (unit === 'K') return n / 1024 / 1024;
   if (unit === 'M') return n / 1024;
   if (unit === 'T') return n * 1024;
   return n;
