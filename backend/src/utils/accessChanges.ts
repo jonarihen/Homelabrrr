@@ -7,7 +7,7 @@ export interface Access {
   role: { id: number; name: string } | null;
   rights: Record<string, boolean>;
   limits: Record<string, number | null>; // by the key of LIMITS
-  vms: number[];
+  vms: string[]; // "<host>/<vmid>": two hosts can use the same number
   networks: { id: number; name: string }[];
 }
 
@@ -28,7 +28,7 @@ export const RIGHTS_IN_WORDS: Record<string, string> = {
   can_manage_public_ips: 'manage public addresses',
 };
 
-export function describeChanges(before: Access, after: Access, vmName: (vmid: number) => string): string[] {
+export function describeChanges(before: Access, after: Access, vmName: (vm: string) => string): string[] {
   const lines: string[] = [];
   if (before.isAdmin !== after.isAdmin) lines.push(after.isAdmin ? 'You are an administrator now.' : 'You are no longer an administrator.');
   // A new name for the same role is no news.
@@ -46,8 +46,8 @@ export function describeChanges(before: Access, after: Access, vmName: (vmid: nu
       lines.push(now === null ? `Your limit of ${text(before.limits[key]!)} is gone.` : `Your limit is now ${text(now)}.`);
     }
   }
-  for (const vmid of after.vms) if (!before.vms.includes(vmid)) lines.push(`${vmName(vmid)} is your VM now.`);
-  for (const vmid of before.vms) if (!after.vms.includes(vmid)) lines.push(`${vmName(vmid)} is no longer your VM.`);
+  for (const vm of after.vms) if (!before.vms.includes(vm)) lines.push(`${vmName(vm)} is your VM now.`);
+  for (const vm of before.vms) if (!after.vms.includes(vm)) lines.push(`${vmName(vm)} is no longer your VM.`);
   const has = (access: Access, id: number) => access.networks.some((network) => network.id === id);
   for (const { id, name } of after.networks) if (!has(before, id)) lines.push(`You can now use the network ${name}.`);
   for (const { id, name } of before.networks) if (!has(after, id)) lines.push(`You can no longer use the network ${name}.`);

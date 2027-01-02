@@ -25,7 +25,9 @@ before(async () => {
   const { encryptSecret } = await import('../utils/secrets.ts');
   const { default: admin } = await import('./admin.ts');
   const { db } = testDb;
-  await db.insert(pveHosts).values({ id: 1, name: 'pve', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
+  for (const [id, name] of [[1, 'pve'], [2, 'attic']] as const) {
+    await db.insert(pveHosts).values({ id, name, host: `${name}.invalid`, token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
+  }
   await db.insert(mailConfig).values({ enabled: true, host: '127.0.0.1', port: 1, from_address: 'portal@example.com' });
   const long = new Date(Date.now() - 24 * 60 * 60_000);
   for (const [name, extra] of [['boss', { is_admin: true }], ['maja', { max_storage_gb: 100 }], ['nils', {}]] as const) {
@@ -56,7 +58,7 @@ beforeEach(async (t) => {
           outgoing.emit('socket', Object.assign(new EventEmitter(), { encrypted: true, connecting: false, authorized: true }));
           const incoming = Object.assign(new EventEmitter(), { statusCode: 200 });
           callback(incoming);
-          const data = url.pathname.endsWith('/cluster/resources') ? [{ vmid: 100, node: 'pve1', type: 'qemu', name: 'web-01' }] : url.pathname.endsWith('/nodes') ? [{ node: 'pve1' }] : {};
+          const data = url.pathname.endsWith('/cluster/resources') ? [{ vmid: 100, node: 'pve1', type: 'qemu', name: url.hostname === 'attic.invalid' ? 'nas' : 'web-01' }] : url.pathname.endsWith('/nodes') ? [{ node: 'pve1' }] : {};
           incoming.emit('data', JSON.stringify({ data }));
           incoming.emit('end');
         });
@@ -76,6 +78,14 @@ test('everything saved together is one message, on the overview and by mail', as
   ].join('\n'), '/dashboard']]);
   const mails = await testDb.db.select().from(mailOutbox);
   assert.deepEqual(mails.map((mail) => [mail.user_id, mail.topic, mail.subject]), [[ids.maja, 'requests', '[Homelabrrr] Your access has changed']]);
+});
+
+test('two hosts with the same number are two VMs, and a move within one is no news', async () => {
+  await testDb.db.insert(vmAssignments).values({ user_id: ids.maja!, node: NODE, vmid: 100 });
+  await request(app).post('/admin/assignments').send({ userId: ids.maja, node: '2~pve1', vmid: 100 });
+  await testDb.db.update(vmAssignments).set({ node: '1~pve3' }).where(eq(vmAssignments.node, NODE));
+  await tell();
+  assert.deepEqual((await newsOf('maja')).map(([, body]) => body), ['nas is your VM now.']);
 });
 
 test('also when a VM, a network or a role goes from its own page, and not when nothing remains changed', async () => {
