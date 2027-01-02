@@ -13,10 +13,13 @@ import ConsoleSettingsForm from './ssh/ConsoleSettingsForm.jsx';
 import SshSignIn from './ssh/SshSignIn.jsx';
 import TerminalView from './ssh/TerminalView.jsx';
 import KeyBar from './ssh/KeyBar.jsx';
+import SavedCommands from './ssh/SavedCommands.jsx';
 import TmuxMenu, { TmuxSessions } from './ssh/TmuxMenu.jsx';
 import WriteSheet from './ssh/WriteSheet.jsx';
 import { openConsoleConnection } from './ssh/consoleConnection.js';
 import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
+import { KEYS_FOR, consoleShortcut } from '../utils/consoleShortcuts.js';
+import { SAVED } from '../utils/keyBar.js';
 import { cycle, moveItem } from '../utils/workspaceLayout.js';
 import useConsoleRecovery from '../hooks/useConsoleRecovery.js';
 import useKeyModifiers from '../hooks/useKeyModifiers.js';
@@ -45,6 +48,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const { modifiers, take: takeModifiers, toggle: toggleModifier } = useKeyModifiers();
   const [writing, setWriting] = useState(false);
   const [adding, setAdding] = useState(false); // the phone's sheet for shells and tmux
+  const [commanding, setCommanding] = useState(false); // the saved commands
   const loginRef = useRef(null); // { mintToken, keyId, passphrase, target }
   const connectionRef = useRef(null);
   const attempt = useRef(0); // outdates a reconnect that is still waiting for its token
@@ -99,7 +103,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   // A hidden modal would still trap focus and lock scrolling on the next page.
   useEffect(() => {
     if (visible) return;
-    setSettingsOpen(false); setWriting(false); setAdding(false);
+    setSettingsOpen(false); setWriting(false); setAdding(false); setCommanding(false);
   }, [visible]);
 
   useEffect(() => {
@@ -398,6 +402,19 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const behindFiles = tabs.find((tab) => tab.id === lastTerminal.current);
   const terminalFolder = connected && behindFiles?.session ? async () => (await connection.tmux('folder', { session: behindFiles.session })).folder : undefined;
   const toggleFiles = () => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles());
+  const openCommands = () => setCommanding(true);
+  const typeSaved = (text, run) => {
+    setCommanding(false);
+    // Once the dialog has given the focus back.
+    requestAnimationFrame(() => { terminals.current[view]?.write(text, run); terminals.current[view]?.focus(); });
+  };
+  // Before the terminal can send the keys on to the server.
+  const onShortcut = (event) => {
+    if (consoleShortcut(event.nativeEvent) !== 'commands' || document.querySelector('[role="dialog"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (connected && view !== 'files') openCommands();
+  };
   const copyItems = [
     { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
     { label: 'Last command and output', icon: 'M5 7l4 4-4 4M12 15h7', onSelect: () => terminals.current[view]?.copyPart('command') },
@@ -426,6 +443,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     ...(view === 'files' ? [] : [
       { label: 'Copy last output', icon: copyItems[0].icon, onSelect: copyItems[0].onSelect },
       { label: 'Copy everything', hint: copyItems[2].hint, icon: copyItems[2].icon, onSelect: copyItems[2].onSelect },
+      { label: 'Saved commands', icon: SAVED, disabled: !connected, onSelect: openCommands },
       { label: 'Write or paste text', icon: 'M4 20l5-1 12-12-4-4L5 15z', disabled: !connected, onSelect: () => setWriting(true) },
       { label: 'Search the output', icon: SEARCH, onSelect: () => setFinding(true) },
     ]),
@@ -434,7 +452,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   ];
 
   return (
-    <div className="@container flex h-full min-h-0 flex-col" onKeyDown={(event) => {
+    <div className="@container flex h-full min-h-0 flex-col" onKeyDownCapture={onShortcut} onKeyDown={(event) => {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f' && view !== 'files') { event.preventDefault(); setFinding(true); }
     }}>
       {phone ? (
@@ -459,6 +477,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
           {sftp.connecting ? 'Opening…' : 'Files'}
         </button>
         {visible && connected && !restoring && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} full={full} />}
+        {view !== 'files' && <button type="button" onClick={openCommands} disabled={!connected} title={`Saved commands (${KEYS_FOR.commands})`} className="h-7 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40">Commands</button>}
         {visible && view !== 'files' && <ActionMenu label="Copy" items={copyItems} className="flex h-7 items-center gap-1.5 px-2 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white" />}
         <IconButton label="Search the output (Ctrl+Shift+F)" disabled={view === 'files'} onClick={() => setFinding((value) => !value)} d={SEARCH} />
         <IconButton label="Console settings" onClick={() => setSettingsOpen(true)} d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-2.8 1.17V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-2.8-1.17l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 003 14H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 7.2l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 0010 3.09V3a2 2 0 014 0v.09a1.65 1.65 0 002.8 1.17l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0020.91 10H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
@@ -522,12 +541,13 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
 
       {touch && view !== 'files' && !(missing || (restoring && selected?.kind === 'tmux')) && (
         <KeyBar
-          onKey={(key, held) => terminals.current[view]?.press(key, held)} onPaste={() => terminals.current[view]?.paste()}
+          onKey={(key, held) => terminals.current[view]?.press(key, held)} onPaste={() => terminals.current[view]?.paste()} onCommands={openCommands}
           onKeyboard={() => terminals.current[view]?.toggleKeyboard()} keyboard={keyboard}
           modifiers={modifiers} onModifier={toggleModifier}
         />
       )}
 
+      {visible && commanding && <SavedCommands onUse={typeSaved} lastCommand={() => terminals.current[view]?.lastCommand()} onClose={() => setCommanding(false)} />}
       {visible && writing && <WriteSheet onClose={() => setWriting(false)} onSend={(text, enter) => { setWriting(false); terminals.current[view]?.write(text, enter); }} />}
       {visible && adding && (
         <Modal title="New terminal" onClose={() => setAdding(false)}>

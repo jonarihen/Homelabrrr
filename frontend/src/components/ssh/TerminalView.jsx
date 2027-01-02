@@ -123,24 +123,26 @@ export default function TerminalView({ ref, connection, channel, session, settin
   // prompt. It is how the last command is found again.
   const prompts = useRef({ seen: [], typing: false });
 
+  // All lines up to the cursor. Throws what stands in the way, for people to read.
+  const readHistory = async (screenToo) => {
+    if (session) {
+      // The terminal only shows a window onto tmux; tmux has the history.
+      const reply = await connection.tmux('capture', { session });
+      if (reply.fullScreen && !screenToo) throw new Error('Not possible while a full-screen program is open.');
+      return reply.text.split('\n');
+    }
+    const buffer = termRef.current.buffer.active;
+    if (buffer.type === 'alternate') throw new Error('Not possible while a full-screen program is open. Sessions opened from the tmux menu can be copied.');
+    return readLines(buffer);
+  };
   // what: 'output' | 'command' (with its output) | 'all'
   const copyPart = async (what) => {
-    const term = termRef.current;
-    if (!term) return;
+    if (!termRef.current) return;
     focusTerminal();
     const sorry = (text) => showChip({ text }, 4000);
     let lines;
-    if (session) {
-      // The terminal only shows a window onto tmux; tmux has the history.
-      let reply;
-      try { reply = await connection.tmux('capture', { session }); }
-      catch (err) { sorry(err.message); return; }
-      if (reply.fullScreen && what !== 'all') { sorry('Not possible while a full-screen program is open.'); return; }
-      lines = reply.text.split('\n');
-    } else {
-      if (term.buffer.active.type === 'alternate') { sorry('Not possible while a full-screen program is open. Sessions opened from the tmux menu can be copied.'); return; }
-      lines = readLines(term.buffer.active);
-    }
+    try { lines = await readHistory(what === 'all'); }
+    catch (err) { sorry(err.message); return; }
     if (what === 'all') {
       const text = lines.join('\n').trim();
       copyText(text, `Copied ${count(text)}`);
@@ -153,8 +155,10 @@ export default function TerminalView({ ref, connection, channel, session, settin
     const name = !found.command ? 'the output' : `${what === 'output' ? 'the output of ' : ''}“${shorten(found.command)}”`;
     copyText(text, `Copied ${name}, ${count(text)}`);
   };
-  const copyPartRef = useRef(copyPart);
-  copyPartRef.current = copyPart;
+  const findCommand = async () => {
+    try { return lastCommand(await readHistory(), prompts.current.seen)?.command || ''; }
+    catch { return ''; }
+  };
 
   // On a phone, focus brings up the keyboard. Only move it along when it is
   // already there; to open it takes a tap.
@@ -203,11 +207,12 @@ export default function TerminalView({ ref, connection, channel, session, settin
     } catch (err) { showChip({ text: err.message }, 4000); }
   };
 
-  live.current = { touch, connection, channel, session, settings, ended, away, onReconnect, onTitle, copyText, active, onActivity, takeModifiers, onFontSize, showChip, openKeyboard, press, paste, scrolled, checkScrolled, leaveScroll };
+  live.current = { touch, connection, channel, session, settings, ended, away, onReconnect, onTitle, copyText, active, onActivity, takeModifiers, onFontSize, showChip, openKeyboard, press, paste, scrolled, checkScrolled, leaveScroll, copyPart, findCommand };
 
   useImperativeHandle(ref, () => ({
     focus: () => { if (live.current.active) focusTerminal(); },
-    copyPart: (what) => copyPartRef.current(what),
+    copyPart: (what) => live.current.copyPart(what),
+    lastCommand: () => live.current.findCommand(),
     press: (key, held) => live.current.press(key, held),
     paste: () => live.current.paste(),
     write: (text, enter) => {
