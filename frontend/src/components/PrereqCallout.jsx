@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import AskButton from './requests/AskButton.jsx';
 
 /**
  * Prerequisite callout — the shape the "External IP not configured" block on
@@ -6,9 +7,8 @@ import { Link } from 'react-router-dom';
  * and exactly one action.
  *
  * The rule it exists to enforce: an empty state must always say what to do next
- * AND who can do it. When the viewer cannot fix it themselves, pass `fallback`
- * ("Ask an admin to …") instead of an action — "no items found" is never an
- * acceptable empty state.
+ * AND who can do it. When the viewer cannot fix it themselves, pass `ask`, so
+ * that they can request it — "no items found" is never an acceptable empty state.
  *
  * @param {string}  title       Headline, e.g. "No cloud images available".
  * @param {string}  detail      One line explaining the consequence / the fix.
@@ -16,8 +16,8 @@ import { Link } from 'react-router-dom';
  * @param {func}    [onAction]  Click handler for the action button (used when
  *                              the fix is on the current page).
  * @param {string}  [actionLabel]
- * @param {string}  [fallback]  Shown instead of the action when `to`/`onAction`
- *                              are absent — say who *can* do it.
+ * @param {object}  [ask]       What to request (see RequestModal) when `to`/`onAction`
+ *                              are absent, with its `label`.
  * @param {boolean} [card=true] Wrap in the standard panel chrome. Pass false
  *                              when the callout already sits inside a panel.
  */
@@ -27,7 +27,7 @@ export default function PrereqCallout({
   to,
   onAction,
   actionLabel = 'Fix this',
-  fallback,
+  ask,
   card = true,
 }) {
   const actionCls = 'inline-block px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-white text-sm font-medium rounded-lg transition-colors';
@@ -43,9 +43,7 @@ export default function PrereqCallout({
         <Link to={to} className={actionCls}>{actionLabel}</Link>
       ) : onAction ? (
         <button type="button" onClick={onAction} className={actionCls}>{actionLabel}</button>
-      ) : fallback ? (
-        <p className="text-xs text-gray-400">{fallback}</p>
-      ) : null}
+      ) : ask ? <AskButton {...ask}>{ask.label}</AskButton> : null}
     </div>
   );
 

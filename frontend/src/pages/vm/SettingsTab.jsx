@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { AGENT_STATES } from '../../utils/guestAgentView.js';
+import AskButton from '../../components/requests/AskButton.jsx';
 import { Button, Row, Rows, Section } from '../../components/sections.jsx';
+import { routeNode } from '../../utils/nodeRef.js';
 import { canGrow } from '../../utils/diskLabel.js';
 import { fmt } from './format.js';
 import GrowDiskModal from './GrowDiskModal.jsx';
@@ -9,10 +11,17 @@ export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardw
   const [growing, setGrowing] = useState(null); // the disk
   return (
     <div className="space-y-8">
+      {vm.canDelete === false && (
+        <Rows>
+          <Row title="This VM is not assigned to you" about="You can look at it, but its owner decides about it.">
+            <AskButton kind="access" wanted={{ what: 'vm' }} vm={{ node: routeNode(vm), vmid: vm.vmid, name: vm.name || `VM ${vm.vmid}` }}>Ask for access</AskButton>
+          </Row>
+        </Rows>
+      )}
       <Section
         title="Hardware"
-        about={canEditHardware ? undefined : 'Changing processor and memory needs the "edit VM hardware" permission. Ask an administrator.'}
-        actions={<Button onClick={onHardware} disabled={!canEditHardware}>Change hardware</Button>}
+        about={canEditHardware ? undefined : 'Changing the processor or memory needs a permission that your account does not have.'}
+        actions={canEditHardware ? <Button onClick={onHardware}>Change hardware</Button> : <AskButton kind="right" wanted={{ right: 'can_edit_vm_hardware' }}>Ask for it</AskButton>}
       >
         <Rows>
           <Row title="Processor and memory"><span className="font-mono text-xs text-gray-200">{vm.maxcpu || vm.cpus || '—'} vCPU, {vm.maxmem ? fmt(vm.maxmem) : '—'}</span></Row>

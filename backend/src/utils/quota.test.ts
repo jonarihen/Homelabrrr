@@ -85,6 +85,8 @@ test('assertUserQuota rejects allocations over a limit with a 403-tagged error',
   });
   await assert.rejects(quota.assertUserQuota(2, { addMemoryMb: 17 * 1024 }), /Memory quota exceeded/);
   await assert.rejects(quota.assertUserQuota(2, { addDiskGb: 101 }), /Storage quota exceeded/);
+  // Everything that is missing, so that one request can ask for all of it.
+  await assert.rejects(quota.assertUserQuota(2, { addMemoryMb: 16.5 * 1024, addDiskGb: 120 }), { needs: { userId: 2, memoryGb: 17, storageGb: 120 } });
 });
 
 test('clone allocation sums actual disks, includes growth, and never shrinks or resizes a fallback disk', () => {

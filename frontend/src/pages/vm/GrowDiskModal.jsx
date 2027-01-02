@@ -12,10 +12,12 @@ export default function GrowDiskModal({ vm, disk, onClose, onSaved }) {
   const toast = useToast();
   const current = sizeInGb(disk.size) || 0;
   const smallest = Math.floor(current) + 1;
-  const [size, setSize] = useState(String(Math.round(current) + 10));
+  const [typed, setTyped] = useState(null);
   const [left, setLeft] = useState(null); // GB in the person's own quota; null: no limit, or not theirs to spend
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  // 10 GB more to start with, or what the quota still has.
+  const size = typed ?? String(Math.max(smallest, Math.round(current) + Math.min(10, left ?? 10)));
   const name = vm.name || `VM ${vm.vmid}`;
   const ownVm = !!vm.canDelete;
 
@@ -45,7 +47,7 @@ export default function GrowDiskModal({ vm, disk, onClose, onSaved }) {
     <Modal title={`Grow disk ${disk.name} of ${name}`} onClose={onClose} size="sm">
       <form onSubmit={grow} className="space-y-4 p-5">
         <div>
-          <InputField label="New size in GB" type="number" min={smallest} step="1" required value={size} onChange={setSize} />
+          <InputField label="New size in GB" type="number" min={smallest} step="1" required value={size} onChange={setTyped} />
           <p className="mt-1.5 text-xs text-gray-400">
             It has {Math.round(current * 10) / 10} GB now.{left !== null && ` Your storage quota has ${left} GB left.`}
           </p>

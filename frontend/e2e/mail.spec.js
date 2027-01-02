@@ -91,7 +91,7 @@ test('changing an address keeps the old one until the new one is confirmed', asy
 
 test('without a mail server users are told, and administrators are led to it', async ({ page }) => {
   await open(page, '/account/notifications', { mail: { available: false } });
-  await expect(page.getByText(/not set up on this portal yet. Ask an administrator/)).toBeVisible();
+  await expect(page.getByText(/not set up on this portal yet/).getByRole('button', { name: 'Ask for it' })).toBeVisible();
   await expect(page.getByLabel('Your mail address')).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await open(page, '/account/notifications', { mail: { available: false }, isAdmin: true });

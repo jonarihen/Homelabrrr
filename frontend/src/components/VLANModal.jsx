@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import AskButton from './requests/AskButton.jsx';
 import Modal from './Modal.jsx';
 import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
@@ -85,9 +86,10 @@ export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved 
             <div>
               <label className="block text-xs text-gray-400 mb-1">VLAN Tag</label>
               {vlans.length === 0 ? (
-                <p className="text-xs text-yellow-400 bg-yellow-900/20 rounded p-3">
-                  No VLANs assigned to your account. Ask an admin to assign VLANs.
-                </p>
+                <div className="space-y-3 border border-gray-700 p-3 text-sm text-gray-300">
+                  <p>You have no network to choose from.</p>
+                  <AskButton kind="access" wanted={{ what: 'network' }}>Ask for a network</AskButton>
+                </div>
               ) : (
                 <div className="space-y-2">
                   {/* Untagged drops the VM onto the native network — admin-only.

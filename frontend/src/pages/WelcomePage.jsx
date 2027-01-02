@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import OverviewNews from '../components/requests/OverviewNews.jsx';
 
 const OVERALL_STATES = {
   operational: { led: 'aaris-led--ok aaris-led--pulse', text: 'text-green-400', label: 'All systems operational' },
@@ -205,6 +206,7 @@ export default function WelcomePage() {
           </div>
         </div>
 
+        <OverviewNews noVms={!loading && !vmsError && vms.length === 0} />
         {loading ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {[1, 2, 3].map(i => (
@@ -433,7 +435,7 @@ export default function WelcomePage() {
                     </div>
                     {vmList.length === 0 ? (
                       <p className="px-4 py-4 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
-                        No VMs assigned — contact an admin.
+                        You have no VMs.
                       </p>
                     ) : (
                       <>

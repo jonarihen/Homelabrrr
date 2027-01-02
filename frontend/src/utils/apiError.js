@@ -41,9 +41,10 @@ export function normalizeApiError(input, fallback = 'Something went wrong') {
         detail: str(data.detail),
         action: str(data.action),
         href: str(data.href),
+        ...(data.needs && { needs: data.needs }), // see ErrorCallout
       };
     }
-    if (str(data.error)) return { ...blank, title: str(data.error) };
+    if (str(data.error)) return { ...blank, title: str(data.error), ...(data.needs && { needs: data.needs }) };
   }
 
   // Network failure, or a thrown Error that never reached the server.

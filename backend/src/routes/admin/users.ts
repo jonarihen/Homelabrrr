@@ -7,6 +7,8 @@ import { users, roles, rolePermissions, apiTokens, vmAssignments, userVlans, log
 import { isUniqueViolation, isForeignKeyViolation } from '../../db/errors.ts';
 import { getAllVMs } from '../../proxmox.ts';
 import { requireAdmin, requireInteractiveSession } from '../../middleware/auth.ts';
+import { setUserPermission, setUserQuotas } from '../../services/memberGrants.ts';
+import { sendError } from '../../utils/httpError.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { logAudit, logAuditTx } from '../../utils/audit.ts';
 import { syncVmTagsSafe } from '../../utils/vmTags.ts';
@@ -233,60 +235,43 @@ router.put('/users/:id/see-all-vms', requireAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
-router.put('/users/:id/can-provision', requireAdmin, async (req, res) => {
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.id, Number(req.params.id))).limit(1);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-  const { enabled } = req.body;
-  await db.update(users).set({ can_provision: !!enabled }).where(eq(users.id, Number(req.params.id)));
-  res.json({ ok: true });
-});
-
-router.put('/users/:id/can-create-vms', requireAdmin, async (req, res) => {
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.id, Number(req.params.id))).limit(1);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-  const { enabled } = req.body;
-  await db.update(users).set({ can_create_vms: !!enabled }).where(eq(users.id, Number(req.params.id)));
-  await logAudit(req, 'admin_toggle_permission', req.params.id, `can_create_vms=${enabled ? 1 : 0}`);
-  res.json({ ok: true });
-});
+const setPermission = (permission: string) => async (req, res) => {
+  try {
+    await setUserPermission(req, Number(req.params.id), permission, !!req.body.enabled);
+    res.json({ ok: true });
+  } catch (err) { sendError(res, err); }
+};
+router.put('/users/:id/can-provision', requireAdmin, setPermission('can_provision'));
+router.put('/users/:id/can-create-vms', requireAdmin, setPermission('can_create_vms'));
 
 // Permission toggle endpoint for all granular permissions
 const TOGGLEABLE_PERMISSIONS = ['can_operate_all_vms', 'can_manage_hosts', 'can_manage_firewalls', 'can_manage_port_forwards', 'can_manage_vlans', 'can_manage_policies', 'can_manage_templates', 'can_manage_users', 'can_manage_assignments', 'can_view_audit_log', 'can_edit_vm_hardware', 'can_manage_websites', 'can_manage_public_ips'] as const;
 
 router.put('/users/:id/permission', requireAdmin, async (req, res) => {
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.id, Number(req.params.id))).limit(1);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-  const { permission, enabled } = req.body;
+  const { permission } = req.body;
   if (!TOGGLEABLE_PERMISSIONS.includes(permission)) {
     return res.status(400).json({ error: `Invalid permission: ${permission}` });
   }
   // `permission` is whitelisted above and the schema property keys equal the
   // column names, so a computed-key set targets exactly that boolean column —
   // no raw identifier is ever interpolated into SQL text.
-  await db.update(users).set({ [permission]: !!enabled } as any).where(eq(users.id, Number(req.params.id)));
-  await logAudit(req, 'admin_toggle_permission', req.params.id, `${permission}=${enabled ? 1 : 0}`);
-  res.json({ ok: true });
+  return setPermission(permission)(req, res);
 });
 
 // ─── Quotas ───────────────────────────────────────────────────────────────────
 
 
 router.put('/users/:id/quotas', requireAdmin, async (req, res) => {
-  const [user] = await db.select({ id: users.id, username: users.username }).from(users).where(eq(users.id, Number(req.params.id))).limit(1);
-  if (!user) return res.status(404).json({ error: 'User not found' });
-
   const maxCores = parseQuotaValue(req.body.maxCores);
   const maxMemoryGb = parseQuotaValue(req.body.maxMemoryGb);
   const maxStorageGb = parseQuotaValue(req.body.maxStorageGb);
   if (maxCores === undefined || maxMemoryGb === undefined || maxStorageGb === undefined) {
     return res.status(400).json({ error: 'Quota values must be non-negative integers (empty = unlimited)' });
   }
-
-  await db.update(users).set({ max_cores: maxCores, max_memory_gb: maxMemoryGb, max_storage_gb: maxStorageGb })
-    .where(eq(users.id, user.id));
-  await logAudit(req, 'admin_set_quotas', user.username,
-    `cores=${maxCores ?? '∞'} memory=${maxMemoryGb ?? '∞'}GB storage=${maxStorageGb ?? '∞'}GB`);
-  res.json({ ok: true });
+  try {
+    await setUserQuotas(req, Number(req.params.id), { max_cores: maxCores, max_memory_gb: maxMemoryGb, max_storage_gb: maxStorageGb });
+    res.json({ ok: true });
+  } catch (err) { sendError(res, err); }
 });
 
 // ─── Staged user edits (batch apply) ──────────────────────────────────────────

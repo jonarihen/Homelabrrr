@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
+import ErrorCallout from './ErrorCallout.jsx';
 import Modal from './Modal.jsx';
 import { diskLabel, diskRemoveBlocker } from '../utils/diskLabel.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
@@ -52,7 +53,7 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
       setSuccess(isRunning ? 'Saved. Changes take effect after VM reboot.' : 'Hardware updated successfully.');
       onSaved?.();
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to update hardware');
+      setError(e);
     } finally {
       setSaving(false);
     }
@@ -73,7 +74,7 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
       setSuccess(`Disk ${d.name} removed and deleted`);
       onSaved?.();
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to remove disk');
+      setError(e);
     } finally {
       setDiskSaving(false);
     }
@@ -199,7 +200,7 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
             </>
           )}
 
-          {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+          <ErrorCallout error={error} fallback="Could not change the hardware. Try again." />
           {success && <p className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{success}</p>}
         </div>
     </Modal>

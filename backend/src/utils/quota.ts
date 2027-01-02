@@ -8,7 +8,8 @@ import { httpError } from './httpError.ts';
 
 const GB = 1024 ** 3;
 
-const quotaError = (message: string) => httpError(403, message);
+// `needs` is what the limits would have to be, so that the page can offer to ask for it.
+const quotaError = (message: string, needs: Record<string, number>) => Object.assign(httpError(403, message), { needs });
 
 export interface ResourceUsage {
   cores: number;
@@ -228,20 +229,25 @@ export async function assertUserQuota(
 
   const usage = await getUserResourceUsage(userId, database, liveVms, diskFloor);
   const addMemoryGb = addMemoryMb / 1024;
+  const needs: Record<string, number> = { userId };
+  const over = (key: string, limit: number | null, total: number) => { if (limit != null && total > limit) needs[key] = Math.ceil(total); };
+  over('cores', quota.maxCores, usage.cores + addCores);
+  over('memoryGb', quota.maxMemoryGb, usage.memoryGb + addMemoryGb);
+  over('storageGb', quota.maxStorageGb, usage.diskGb + addDiskGb);
 
   if (quota.maxCores != null && usage.cores + addCores > quota.maxCores) {
     throw quotaError(
-      `CPU quota exceeded: ${usage.cores}/${quota.maxCores} cores allocated, request needs ${addCores} more`
+      `CPU quota exceeded: ${usage.cores}/${quota.maxCores} cores allocated, request needs ${addCores} more`, needs,
     );
   }
   if (quota.maxMemoryGb != null && usage.memoryGb + addMemoryGb > quota.maxMemoryGb) {
     throw quotaError(
-      `Memory quota exceeded: ${usage.memoryGb}/${quota.maxMemoryGb} GB allocated, request needs ${Math.round(addMemoryGb * 10) / 10} GB more`
+      `Memory quota exceeded: ${usage.memoryGb}/${quota.maxMemoryGb} GB allocated, request needs ${Math.round(addMemoryGb * 10) / 10} GB more`, needs,
     );
   }
   if (quota.maxStorageGb != null && usage.diskGb + addDiskGb > quota.maxStorageGb) {
     throw quotaError(
-      `Storage quota exceeded: ${usage.diskGb}/${quota.maxStorageGb} GB allocated, request needs ${addDiskGb} GB more`
+      `Storage quota exceeded: ${usage.diskGb}/${quota.maxStorageGb} GB allocated, request needs ${addDiskGb} GB more`, needs,
     );
   }
 }

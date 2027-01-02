@@ -69,6 +69,8 @@ export const VM_OP_TIERS = {
   'vm.cloudinit.credentials': 'own',
   'vm.lease.renew': 'own',
   'vm.schedule.write': 'own',
+  // Only the VM's owner asks for a port forward to it (routes/requests.ts).
+  'vm.request.portForward': 'own',
   // An alarm may tell a shared Discord channel about the VM.
   'vm.alarms.write': 'own',
   // Deletes the disk's volume outright.

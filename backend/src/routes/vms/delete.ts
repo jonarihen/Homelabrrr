@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
-  vmAlarms, vmReboots, vmSchedules, vmSshConfigs, vmSshUserConfigs, vmAssignments, vmMigrations, vmLeases, provisionedVms,
+  memberRequests, vmAlarms, vmReboots, vmSchedules, vmSshConfigs, vmSshUserConfigs, vmAssignments, vmMigrations, vmLeases, provisionedVms,
   backupTasks, vmDetectedIps, users,
 } from '../../db/schema/index.ts';
 import { getVMBackups, deleteVMBackup, deleteVM, resolveLegacyVmNode } from '../../proxmox.ts';
@@ -47,7 +47,7 @@ router.delete('/:node/:vmid', async (req, res) => {
       }
       let currentNode = await assertVmPolicyLocation(database, node, parsedVmid);
       const currentRef = decodeNodeRef(currentNode);
-      const cleanupTables: any[] = [vmAssignments, vmSshConfigs, vmSshUserConfigs, provisionedVms, vmLeases, vmSchedules, vmReboots, vmAlarms];
+      const cleanupTables: any[] = [vmAssignments, vmSshConfigs, vmSshUserConfigs, provisionedVms, vmLeases, vmSchedules, vmReboots, vmAlarms, memberRequests];
       let hasLegacyRows = currentRef.hostId === null;
       for (const table of cleanupTables) {
         const [legacy] = await database.select({ id: table.id }).from(table)

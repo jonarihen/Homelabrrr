@@ -1,6 +1,6 @@
 import { eq, or } from 'drizzle-orm';
 import { db } from '../db/client.ts';
-import { userEmails, users, notificationWebhooks, vmAssignments } from '../db/schema/index.ts';
+import { userEmails, userNews, users, notificationWebhooks, vmAssignments } from '../db/schema/index.ts';
 import { decryptSecret } from './secrets.ts';
 import { getHosts, getHostStatus } from '../proxmox.ts';
 import { mailEnabled, queueMail, type Message } from './mail.ts';
@@ -27,6 +27,9 @@ export const EVENT_TYPES = [
   { key: 'node.unreachable', label: 'Node unreachable', category: 'health', ownerScoped: false },
   { key: 'node.recovered', label: 'Node recovered', category: 'health', ownerScoped: false },
   { key: 'notice.published', label: 'New notice published', category: 'notice', ownerScoped: false },
+  // Who wants what, without the member's own words: the channel is shared, and
+  // Discord would format them.
+  { key: 'request.created', label: 'New request from a member', category: 'request', ownerScoped: false },
   { key: 'security.lockout', label: 'Account locked out', category: 'security', ownerScoped: false },
   // Deduplicated: one notice per persistent failure streak, one on recovery.
   // Normal power-mode changes stay in operation history, never here.
@@ -67,6 +70,8 @@ export interface NotifyPayload {
   nodeName?: string;
   /** Names of the host's nodes, to place assignments stored without a host. */
   hostNodes?: string[];
+  /** Mail only: instead of `detail`. Mail is private and shows it as plain text. */
+  mailDetail?: string;
   /** Discord only: replaces the event's own title and colour. */
   title?: string;
   tone?: keyof typeof COLORS;
@@ -283,7 +288,7 @@ async function toMail(eventType: string, meta: EventType, payload: NotifyPayload
   const audience = await mailAudience(eventType, meta, payload);
   if (!audience.length) return;
   const subject = payload.vm || payload.domain;
-  const detail = payload.detail ? String(payload.detail) : '';
+  const detail = String(payload.mailDetail || payload.detail || '');
   const message: Message = eventType === 'notice.published'
     ? noticeMessage(String(subject || meta.label), detail, payload.status)
     : {
@@ -296,6 +301,23 @@ async function toMail(eventType: string, meta: EventType, payload: NotifyPayload
   const adminLink = !!payload.url && new URL(payload.url).pathname.startsWith('/admin/');
   await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => user.isAdmin || !adminLink).map((user) => user.id), { ...message, url: payload.url });
   await queueMail({ kind: eventType, topic: topic.key }, audience.filter((user) => !user.isAdmin && adminLink).map((user) => user.id), message);
+}
+
+// ─── News for one person ─────────────────────────────────────────────────────
+
+/**
+ * Tell a member something about what they have: on the overview until they have seen
+ * it, and by mail if they want that. Plain text. Never throws: what happened stands.
+ */
+export async function tellMember(userId: number, { title, body, path }: { title: string; body: string; path: string }) {
+  try {
+    await db.insert(userNews).values({ user_id: userId, title, body, path });
+    if (!await mailEnabled()) return;
+    const [user] = await db.select().from(userEmails).where(eq(userEmails.user_id, userId)).limit(1);
+    if (!user?.address || !normalizeTopics(user.topics).requests) return;
+    const label = MAIL_TOPICS.find((entry) => entry.key === 'requests')!.label;
+    await queueMail({ kind: 'member.news', topic: 'requests' }, [userId], { title, body, url: portalLink(path), reason: `You get this mail because "${label}" is on.` });
+  } catch (err) { console.warn(`[notify] could not tell user ${userId}: ${(err as Error).message}`); }
 }
 
 // ─── Alarms ──────────────────────────────────────────────────────────────────

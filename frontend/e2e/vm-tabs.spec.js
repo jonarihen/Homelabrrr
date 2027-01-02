@@ -181,8 +181,10 @@ test('the Power menu works by keyboard, and stays on screen on a phone', async (
 
 test('settings say what is missing, and hide what the user may not do', async ({ page }) => {
   await openVm(page, '/settings', { vm: { canDelete: false } });
-  await expect(page.getByRole('button', { name: 'Change hardware' })).toBeDisabled();
-  await expect(page.getByText(/Ask an administrator/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change hardware' })).toHaveCount(0);
+  await expect(page.getByText(/needs a permission that your account does not have/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask for it' })).toBeVisible();
+  await expect(page.getByText('This VM is not assigned to you')).toBeVisible();
   await expect(page.getByText('4 vCPU, 4.00 GB')).toBeVisible();
   await expect(page.getByText('ide2')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete VM' })).toHaveCount(0);
@@ -196,7 +198,6 @@ test('the owner grows a disk without the hardware right, and is told what it doe
     sizes.push(route.request().postDataJSON());
     return sizes.length === 1 ? route.fulfill({ status: 403, json: { error: 'Storage quota exceeded: 32/100 GB allocated, request needs 168 GB more' } }) : route.fulfill({ json: { ok: true } });
   });
-  await expect(page.getByRole('button', { name: 'Change hardware' })).toBeDisabled();
   await page.getByRole('button', { name: 'Grow disk scsi0' }).click();
   const dialog = page.getByRole('dialog', { name: 'Grow disk scsi0 of web-01' });
   await expect(dialog.getByText('It has 32 GB now. Your storage quota has 68 GB left.')).toBeVisible();

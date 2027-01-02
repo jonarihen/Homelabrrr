@@ -103,7 +103,7 @@ export default function WebsitesPage() {
             detail="Publishing a website needs a Caddy server registered in the portal — it is what terminates TLS and proxies the domain to your VM."
             to={canManageWebsites ? '/admin/websites' : undefined}
             actionLabel="Register a Caddy server"
-            fallback="Ask an admin to register a Caddy server under Admin → All Websites."
+            ask={{ kind: 'other', wanted: { subject: 'Publishing websites: no reverse proxy yet' }, label: 'Ask for it' }}
           />
         ) : (
           <>
@@ -113,7 +113,7 @@ export default function WebsitesPage() {
                 detail="Nobody can be told where to point a domain's A record, and the certificate step will keep failing. Set the WAN IP on the Caddy server, or link a FortiGate that has an external IP."
                 to={canManageWebsites ? '/admin/websites' : undefined}
                 actionLabel="Set the WAN IP"
-                fallback="Ask an admin to set the reverse proxy's WAN IP under Admin → All Websites."
+                ask={{ kind: 'other', wanted: { subject: 'Publishing websites: the proxy has no WAN IP' }, label: 'Ask for it' }}
               />
             )}
 

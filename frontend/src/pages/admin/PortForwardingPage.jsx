@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
+import AskButton from '../../components/requests/AskButton.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import { displayNode, routeNode } from '../../utils/nodeRef.js';
 import { shortenVipName, PORT_FORWARD_NAME_MAX } from '../../utils/vipName.js';
@@ -503,6 +504,8 @@ export default function PortForwardingPage() {
                     className="inline-block px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-white text-sm font-medium rounded-lg transition-colors">
                     {blockedCallout.action || 'Fix this'}
                   </Link>
+                ) : blockedCallout.code === 'vlan_not_assigned' ? (
+                  <AskButton kind="access" wanted={{ what: 'network' }}>Ask for the network</AskButton>
                 ) : blockedCallout.action ? (
                   <p className="text-xs text-gray-400">{blockedCallout.action}</p>
                 ) : null}
@@ -547,7 +550,7 @@ export default function PortForwardingPage() {
                   <p className="text-[11px] text-gray-400 mt-1">
                     {canManageAllPortForwards
                       ? 'No VMs found on any registered Proxmox host.'
-                      : 'No VMs are assigned to you yet — ask an admin for access.'}
+                      : 'No VMs are assigned to you yet. Ask for one on the Requests page.'}
                   </p>
                 )}
                 {selectableTargets.length > 0 && blockedTargets.length > 0 && (

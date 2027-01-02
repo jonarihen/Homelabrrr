@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import AskForVm from '../components/requests/AskForVm.jsx';
 import Layout from '../components/Layout.jsx';
 import VMCard from '../components/VMCard.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
@@ -506,7 +507,10 @@ export default function Dashboard() {
                 </button>
               </>
             ) : (
-              <p className="text-sm text-gray-400 mt-1">Contact an admin to get access to virtual machines.</p>
+              <>
+                <p className="text-sm text-gray-400 mt-1">Ask an administrator for one, or for permission to create your own.</p>
+                <AskForVm className="mt-4 justify-center" />
+              </>
             )}
           </div>
         ) : filteredVms.length === 0 ? (
