@@ -1,3 +1,5 @@
+export const MAX_SERVERS = 24; // as in backend/src/utils/sshWorkspace.ts
+
 // Pane order is independent of sidebar order. Switching to a third server
 // replaces only the focused pane, keeping both live connections mounted.
 export function showServer(layout, id, split = false) {

@@ -32,10 +32,11 @@ const refused = (err) => !err.isAxiosError || (err.response && err.response.stat
  * and a file browser over the same login. `leading` and `trailing` are placed
  * in the toolbar, so a page needs no second bar of its own. A phone has room for
  * a single row: there `trailing` is left out, and `menu` adds to its actions.
- * `files` goes to the file browser after signing in. `onUnsaved` hears whether a
- * file is open there with changes that closing the console would lose.
+ * `files` goes to the file browser after signing in. `login` are details to sign
+ * in with that somebody has just entered elsewhere (SshSignIn). `onUnsaved` hears
+ * whether a file is open with changes that closing the console would lose.
  */
-export default function SSHSessionPanel({ vm, visible = true, leading, trailing, menu = [], workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest, files = false, onUnsaved }) {
+export default function SSHSessionPanel({ vm, visible = true, leading, trailing, menu = [], workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest, files = false, onUnsaved, login, onSignedIn }) {
   const confirm = useConfirm();
   const { settings, update: updateSettings } = useConsoleSettings();
   const touch = useTouch();
@@ -100,21 +101,6 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     if (visible) return;
     setSettingsOpen(false); setWriting(false); setAdding(false);
   }, [visible]);
-
-  useEffect(() => {
-    if (!tabRequest) return;
-    if (tabRequest.step) {
-      // The last autosaved selection can lag behind a quick switch.
-      const ids = tabsRef.current.map((item) => item.id);
-      setView((current) => cycle(ids, current, tabRequest.step));
-      return;
-    }
-    const requested = tabRequest.tab;
-    const tab = tabsRef.current.find((item) => item.kind === requested.kind && item.title === requested.title);
-    if (!tab) return;
-    setView(tab.id);
-    terminals.current[tab.id]?.focus();
-  }, [tabRequest]);
 
   useEffect(() => {
     if (!unread.length) return;
@@ -226,6 +212,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
 
   const signedIn = useCallback((token, login) => {
     loginRef.current = login;
+    onSignedIn?.();
     setReview('');
     const changed = !!workspace?.identity && login.identity !== workspace.identity;
     if (changed) {
@@ -235,7 +222,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     }
     const first = workspace && !workspace.identity && settings.workspaceTmux;
     start(token, { firstSession: first ? 'workspace-' + workspaceId : '', notice: login.notice || (changed ? 'The host key or account changed. Started a fresh shell without attaching to saved sessions.' : '') });
-  }, [start, workspace, workspaceId, settings.workspaceTmux, setTabs]);
+  }, [start, workspace, workspaceId, settings.workspaceTmux, setTabs, onSignedIn]);
 
   const reconnect = useCallback(async () => {
     if (!loginRef.current || reconnecting) return;
@@ -351,13 +338,33 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     }
     setView('files');
   };
-  const wantsFiles = useRef(files);
   const startWithFiles = useEffectEvent(openFiles);
+  const wantsFiles = useRef(files); // as soon as it is signed in
   useEffect(() => {
     if (!wantsFiles.current || !isConnected(status)) return;
     wantsFiles.current = false;
     startWithFiles();
   }, [status]);
+
+  // What the workspace asks of this server: { tab }, { step } or { files }.
+  const onRequest = useEffectEvent((request) => {
+    if (request.files) {
+      if (isConnected(status)) openFiles();
+      else wantsFiles.current = true;
+      return;
+    }
+    if (request.step) {
+      // The last autosaved selection can lag behind a quick switch.
+      const ids = tabsRef.current.map((item) => item.id);
+      setView((current) => cycle(ids, current, request.step));
+      return;
+    }
+    const tab = tabsRef.current.find((item) => item.kind === request.tab.kind && item.title === request.tab.title);
+    if (!tab) return;
+    setView(tab.id);
+    terminals.current[tab.id]?.focus();
+  });
+  useEffect(() => { if (tabRequest) onRequest(tabRequest); }, [tabRequest]);
 
   if (!connection) {
     return (
@@ -368,7 +375,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             {menu.length > 0 && <MoreMenu items={menu} />}
           </div>
         ) : (leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
-        <div className="min-h-0 flex-1"><SshSignIn key={review || 'first'} vm={vm} workspaceServer={workspace?.id} focused={focused && visible} onStatus={onStatus} onConnect={signedIn} review={!!review} putKey={review === 'key'} problem={problem} /></div>
+        <div className="min-h-0 flex-1"><SshSignIn key={review || 'first'} vm={vm} workspaceServer={workspace?.id} focused={focused && visible} onStatus={onStatus} onConnect={signedIn} login={login} review={!!review} putKey={review === 'key'} problem={problem} /></div>
       </div>
     );
   }

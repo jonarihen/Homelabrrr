@@ -26,8 +26,12 @@ function retarget(form, changes) {
  *
  * `review` shows the form even when it could connect by itself. `putKey` starts
  * with getting the key onto the VM, after the VM has turned it down.
+ *
+ * With `onSaved` it stops once the details are stored, before connecting, and
+ * hands over { keyId, passphrase, notice }. Given to another sign-in as `login`,
+ * those connect without asking again.
  */
-export default function SshSignIn({ vm, onConnect, review = false, putKey = false, problem = '', workspaceServer, onStatus, focused = true }) {
+export default function SshSignIn({ vm, onConnect, onSaved, login, review = false, putKey = false, problem = '', workspaceServer, onStatus, focused = true }) {
   const { settings, loaded: settingsLoaded } = useConsoleSettings();
   const vmNode = routeNode(vm);
   const base = `${vmNode}/${vm.vmid}`;
@@ -58,6 +62,7 @@ export default function SshSignIn({ vm, onConnect, review = false, putKey = fals
         await api.put(`/ssh/config/${base}`, { host, port, username, hostFingerprint });
       }
       const { keyId, passphrase } = details;
+      if (onSaved) { await onSaved({ keyId, passphrase, notice }); return; }
       const request = async (resume) => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase, workspaceServer, resume })).data;
       const { token, identity } = await request();
       // `resume` is a console that lost its connection, to go on with its shells.
@@ -74,7 +79,7 @@ export default function SshSignIn({ vm, onConnect, review = false, putKey = fals
       setConnecting(false);
       setAuto(false);
     }
-  }, [base, vmNode, vm.vmid, onConnect, workspaceServer]);
+  }, [base, vmNode, vm.vmid, onConnect, onSaved, workspaceServer]);
 
   // Read the server's key, so its identity can be checked on every later visit.
   const readServerKey = useCallback(async (host, port, isCurrent) => {
@@ -102,16 +107,16 @@ export default function SshSignIn({ vm, onConnect, review = false, putKey = fals
         if (!current) return;
         const list = Array.isArray(keysReply.data) ? keysReply.data : [];
         const config = configReply.data || {};
-        const key = [config.keyId, settings.defaultKeyId, list[0]?.id].map((id) => list.find((item) => item.id === id)).find(Boolean);
+        const key = [login?.keyId, config.keyId, settings.defaultKeyId, list[0]?.id].map((id) => list.find((item) => item.id === id)).find(Boolean);
         const details = {
           host: config.host || '', port: config.port || 22, username: config.username || 'root',
-          hostFingerprint: config.hostFingerprint || '', newFingerprint: false, keyId: key?.id ?? null, passphrase: '',
+          hostFingerprint: config.hostFingerprint || '', newFingerprint: false, keyId: key?.id ?? null, passphrase: login?.passphrase || '',
         };
         setForm(details);
         setKeys(list);
-        if (config.complete && key && !key.encrypted && settings.autoConnect && !review) {
+        if (config.complete && key && !review && (login || (!key.encrypted && settings.autoConnect))) {
           setAuto(true);
-          connect(details, { saved: true });
+          connect(details, { saved: true, notice: login?.notice });
           return;
         }
         if (details.host) {

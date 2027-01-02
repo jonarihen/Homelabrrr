@@ -112,10 +112,12 @@ router.get('/:node/:vmid/status', async (req, res) => {
     const hostName = await hostNameForNode(node);
     // Lets the UI hide Delete from users who can see but not own the VM.
     const canDelete = await allowOp(req, node, vmid, 'vm.delete');
+    // Whether the SSH button can open it in the person's own workspace.
+    const assigned = await allowOp(req, node, vmid, 'vm.ssh.workspace');
     try {
-      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', lease, canDelete });
+      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', lease, canDelete, assigned });
     } catch {
-      res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', lease, canDelete });
+      res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', lease, canDelete, assigned });
     }
   } catch (err) {
     sendError(res, err);

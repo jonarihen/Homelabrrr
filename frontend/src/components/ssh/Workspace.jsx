@@ -4,7 +4,7 @@ import { workspacePath } from '../../contexts/MinimizedWorkspace.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
-import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
+import { MAX_SERVERS, cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import useUnsavedChangesGuard, { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
@@ -19,7 +19,7 @@ const disconnect = 'Plain shells will close. Your layout is saved and tmux sessi
 const CLOSE = { title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' };
 const desktop = '(min-width: 64rem)';
 
-function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest, leading, menu }) {
+function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest, leading, menu, login, onSignedIn }) {
   const { id } = server;
   const status = useCallback((value, target) => report(id, { status: value, target }), [id, report]);
   const activity = useCallback((unread) => report(id, { unread }), [id, report]);
@@ -35,7 +35,7 @@ function LiveServer({ vm, server, workspaceId, visible, focused, update, report,
 
   return (
     <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} focused={focused}
-      onLayout={snapshot} onStatus={status} onActivity={activity} onUnsaved={noteUnsaved} tabRequest={tabRequest} leading={leading} menu={menu} />
+      onLayout={snapshot} onStatus={status} onActivity={activity} onUnsaved={noteUnsaved} tabRequest={tabRequest} leading={leading} menu={menu} login={login} onSignedIn={onSignedIn} />
   );
 }
 
@@ -55,7 +55,11 @@ function SaveGuard({ dirty, unsaved, keepAlive, live }) {
   return null;
 }
 
-export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice, onLive }) {
+/**
+ * `request` asks for a server by { id, files }: the SSH button of a VM. `login`
+ * has the details somebody just signed in with there, { id, keyId, passphrase }.
+ */
+export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice, onLive, request, onRequestDone, login, onLoginUsed }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -114,12 +118,18 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   }, [hidden, wide, split]);
 
   const open = (id, tab, beside = false) => {
-    if (servers.length >= 24 && !servers.some((s) => s.id === id)) return toast.error('At most 24 servers per workspace.');
+    if (servers.length >= MAX_SERVERS && !servers.some((s) => s.id === id)) return toast.error(`At most ${MAX_SERVERS} servers per workspace.`);
     update((current) => showServer(current, id, beside));
     setLaunched((ids) => ids.has(id) ? ids : new Set(ids).add(id));
     setTabRequest(tab ? { id, tab } : null);
     setBrowsing(false);
   };
+  const onServerRequest = useEffectEvent(({ id, files }) => {
+    open(id);
+    if (files) setTabRequest({ id, files });
+    onRequestDone();
+  });
+  useEffect(() => { if (request && !hidden) onServerRequest(request); }, [request, hidden]);
 
   const reorder = useWorkspaceReorder((id, index) => update((current) => {
     const next = moveItem(current.servers, id, index);
@@ -344,7 +354,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
                     <div className="min-h-0 flex-1">
                       <LiveServer key={vm.nodeRef} vm={vm} server={server} workspaceId={project.id} update={update} report={report}
                         visible={visible} focused={focused} tabRequest={tabRequest?.id === id ? tabRequest : null}
-                        leading={chip} menu={phoneMenu} />
+                        leading={chip} menu={phoneMenu} login={login?.id === id ? login : undefined} onSignedIn={login?.id === id ? onLoginUsed : undefined} />
                     </div>
                   )}
                 </section>

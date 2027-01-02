@@ -55,7 +55,7 @@ export default function ConsoleTab({ vm, base, visible, running, onStart, busy, 
         </div>
         <span className="hidden text-xs text-gray-400 md:inline">{KINDS.find((item) => item.key === kind).about}</span>
         <div className="flex-1" />
-        <button type="button" onClick={() => onWindow(kind)} title="Keeps it open while you use the rest of the portal" className="text-xs text-gray-400 hover:text-white">Open as window</button>
+        <button type="button" onClick={() => onWindow(kind)} title="Keeps it open while you use the rest of the portal" className="text-xs text-gray-400 hover:text-white">{kind === 'ssh' && vm.assigned ? 'Open in workspace' : 'Open as window'}</button>
         <a href={page(kind)} target="_blank" rel="noopener noreferrer" className="text-xs text-gray-400 hover:text-white">Open in new tab</a>
       </div>
       <div className="relative min-h-0 flex-1">
