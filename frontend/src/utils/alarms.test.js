@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALARM_KINDS } from '../../../backend/src/utils/vmAlarms.ts';
-import { KINDS, describeAlarm, discordProblem, mailProblem } from './alarms.js';
+import { KINDS, describeAlarm, discordProblem, mailProblem, noChannel } from './alarms.js';
 
 test('the same kinds as in the backend', () => {
   assert.deepEqual(KINDS.map(({ key }) => key), [...ALARM_KINDS]);
@@ -24,4 +24,14 @@ test('a channel that would not work says why', () => {
   assert.equal(discordProblem({ names: ['#a'], optedOut: false }), '');
   assert.match(discordProblem({ names: [], optedOut: true }), /administrator/);
   assert.match(discordProblem({ names: ['#a'], optedOut: true }), /asked not/);
+});
+
+test('without any channel it says why, and who can change that', () => {
+  const discord = { names: [], optedOut: false };
+  assert.equal(noChannel({ mail: 'ready', discord }), null);
+  assert.equal(noChannel({ mail: 'no_server', discord: { ...discord, names: ['#a'] } }), null);
+  assert.deepEqual(noChannel({ mail: 'no_server', discord }), { why: 'Mail is not set up on this portal, and no Discord channel takes VM alarms. Ask an administrator for one of the two.', own: false });
+  assert.equal(noChannel({ mail: 'no_address', discord }).own, true);
+  assert.equal(noChannel({ mail: 'off', discord }).own, true);
+  assert.equal(noChannel({ mail: 'no_server', discord: { names: ['#a'], optedOut: true } }).own, true);
 });
