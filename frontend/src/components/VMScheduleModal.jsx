@@ -136,12 +136,12 @@ export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
             {/* Times */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 mb-1.5">Stop at</label>
-                <input type="time" value={form.stopTime} onChange={(e) => set({ stopTime: e.target.value })} className="input" />
+                <label htmlFor="off-stop" className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 mb-1.5">Stop at</label>
+                <input id="off-stop" type="time" value={form.stopTime} onChange={(e) => set({ stopTime: e.target.value })} className="input" />
               </div>
               <div>
-                <label className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 mb-1.5">Start at</label>
-                <input type="time" value={form.startTime} onChange={(e) => set({ startTime: e.target.value })} className="input" />
+                <label htmlFor="off-start" className="block font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 mb-1.5">Start at</label>
+                <input id="off-start" type="time" value={form.startTime} onChange={(e) => set({ startTime: e.target.value })} className="input" />
               </div>
             </div>
 
@@ -172,8 +172,8 @@ export default function VMScheduleModal({ vm, node, vmid, onClose, onSaved }) {
               </div>
             )}
 
-            {notice && <p className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{notice}</p>}
-            {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+            {notice && <p role="status" className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{notice}</p>}
+            {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
 
             {/* Actions */}
             <div className="flex items-center justify-between gap-3 pt-1">

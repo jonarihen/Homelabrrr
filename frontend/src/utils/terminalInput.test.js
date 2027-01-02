@@ -1,7 +1,7 @@
 // Run with:  node --test src/utils/terminalInput.test.js   (from frontend/)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines, edgeScroll, guessPanes, paneAt } from './terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines, edgeScroll, guessPanes, isPastedText, paneAt, paneText } from './terminalInput.js';
 
 test('one mouse notch scrolls the chosen number of lines in every browser', () => {
   assert.equal(wheelLines({ deltaY: 100, deltaMode: 0 }, 3).lines, 3); // Chrome
@@ -70,4 +70,20 @@ test('a drag belongs to the pane it began in', () => {
   assert.equal(paneAt(panes, 5, 11), null); // the line between them
   assert.deepEqual(guessPanes('[work] 0:bash*   "vm" 10:00', 80, 24), [{ left: 0, top: 0, right: 79, bottom: 22 }]);
   assert.deepEqual(guessPanes('user@host:~$ ', 80, 24), []);
+});
+
+test('what tmux shows leaves out its status line, at either end', () => {
+  const at = (time) => ['$ make', 'done   ', '', `[work] 0:bash*   "vm" ${time}`];
+  // Started by hand: only the usual line in the last row is known for what it is.
+  assert.equal(paneText(at('10:00')), '$ make\ndone\n');
+  assert.equal(paneText(at('10:00')), paneText(at('10:01')));
+  assert.equal(paneText(['$ make', 'done', '$ ']), null);
+  // From the menu, a line of any look, also on top.
+  assert.equal(paneText(['10:00 web', '$ make', ''], '$1'), paneText(['10:01 web', '$ make', ''], '$1'));
+  assert.notEqual(paneText(['', '$ make', '10:00'], '$1'), paneText(['', '$ make all', '10:00'], '$1'));
+});
+
+test('text that comes in one piece is told from keys', () => {
+  for (const yes of ['\x1b[200~ls\x1b[201~', 'ls -la', 'docker ']) assert.ok(isPastedText(yes), yes);
+  for (const no of ['v', '/', '\r', '\x1b', '\x1b[A', '\x1bOB', '\x1b[<64;1;1M', '']) assert.ok(!isPastedText(no), JSON.stringify(no));
 });

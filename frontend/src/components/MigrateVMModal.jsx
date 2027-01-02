@@ -487,7 +487,7 @@ export default function MigrateVMModal({ vm, onClose, onDone }) {
             )}
 
             {info && <p className="text-sm text-cyan-300 bg-cyan-900/15 border border-cyan-800/30 rounded-lg p-3 break-words">{info}</p>}
-            {error && <p className="text-sm text-red-400 bg-red-900/20 rounded-lg p-3 break-words">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-400 bg-red-900/20 rounded-lg p-3 break-words">{error}</p>}
 
             {bootIssue ? (
               <div className="space-y-3 bg-amber-900/10 border border-amber-800/30 rounded-lg p-3">

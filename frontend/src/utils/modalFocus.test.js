@@ -163,7 +163,35 @@ test('replacing active content refocuses the reused modal without changing its r
   assert.equal(doc.body.style.getPropertyValue('overflow-y'), '');
 });
 
-test('focus refresh preserves valid control and dialog focus and repairs disabled or missing controls', () => {
+test('a control that is busy gets the focus back, unless the person went on meanwhile', () => {
+  const { doc, trigger } = documentFixture();
+  const entry = modal(doc, { controls: [{ autofocus: true }, {}, {}] });
+  const release = open(entry, trigger);
+  const [field, other, save] = entry.controls;
+  const busy = (value) => { save.disabled = value; if (value && doc.activeElement === save) doc.activeElement = doc.body; refreshModalFocus(entry.dialog); };
+  save.focus();
+  busy(true);
+  assert.equal(doc.activeElement, entry.dialog);
+  busy(true); // still saving
+  busy(false);
+  assert.equal(doc.activeElement, save);
+
+  busy(true);
+  other.focus();
+  busy(false);
+  assert.equal(doc.activeElement, other);
+
+  // Saved, and the button made way for something else.
+  save.focus();
+  busy(true);
+  entry.content.children = [field];
+  save.isConnected = false;
+  refreshModalFocus(entry.dialog);
+  assert.equal(doc.activeElement, field);
+  release();
+});
+
+test('focus refresh preserves valid control and dialog focus and repairs missing controls', () => {
   const { doc, trigger } = documentFixture();
   const entry = modal(doc, { controls: [{ autofocus: true }, {}] });
   const release = open(entry, trigger);
@@ -172,7 +200,8 @@ test('focus refresh preserves valid control and dialog focus and repairs disable
   refreshModalFocus(entry.dialog);
   assert.equal(doc.activeElement, entry.controls[1]);
   assert.equal(entry.controls[1].focusOptions, focusOptions);
-  entry.controls[1].disabled = true;
+  entry.content.children = [entry.controls[0]];
+  doc.activeElement = doc.body;
   refreshModalFocus(entry.dialog);
   assert.equal(doc.activeElement, entry.controls[0]);
   entry.content.children = [];

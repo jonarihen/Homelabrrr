@@ -31,6 +31,7 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
   let pingTimer = null;
   const requests = new Map(); // tmux request id → { resolve, reject, timer }
   let nextRequest = 1;
+  let asking = Promise.resolve();
   let status = CONNECTING;
   let ended = false;
 
@@ -132,14 +133,18 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
       post({ type: 'open', ch: id, kind, session, mouse, ...size });
     },
     close(id) { post({ type: 'close', ch: id }); },
+    // One at a time: the portal refuses a second request while the first one runs.
     tmux(action, params = {}) {
-      return new Promise((resolve, reject) => {
+      const ask = () => new Promise((resolve, reject) => {
         if (ws.readyState !== WebSocket.OPEN) { reject(new Error('Not connected')); return; }
         const id = nextRequest++;
         const timer = setTimeout(() => { requests.delete(id); reject(new Error('The server did not answer')); }, TMUX_TIMEOUT_MS);
         requests.set(id, { resolve, reject, timer });
         post({ type: 'tmux', id, action, ...params });
       });
+      const answer = asking.then(ask, ask);
+      asking = answer;
+      return answer;
     },
     /** Runs once connected, with whether this terminal went on where it was. */
     onConnected(id, listener) {

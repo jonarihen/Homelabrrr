@@ -38,7 +38,7 @@ export default function Modal({ title, onClose, children, size = 'md' }) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`w-full ${sizes[size]} bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col max-h-[90dvh] max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0`}
+        className={`w-full outline-none ${sizes[size]} bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col max-h-[90dvh] max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0`}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-700 shrink-0">
           <h2 id={titleId} className="aaris-display text-sm text-gray-100">{title}</h2>

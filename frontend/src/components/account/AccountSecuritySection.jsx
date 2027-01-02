@@ -110,7 +110,7 @@ export default function AccountSecuritySection() {
         <h2 className="text-sm font-semibold text-white">Passkeys, recovery & sessions</h2>
         <p className="text-xs text-gray-500 mt-1">Use phishing-resistant authentication and revoke devices you no longer recognize.</p>
       </div>
-      {message && <p className={`text-xs ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? message.slice(6) : message}</p>}
+      {message && <p role={isError ? 'alert' : 'status'} className={`text-xs ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? message.slice(6) : message}</p>}
 
       <section className="space-y-3">
         <h3 className="text-xs uppercase tracking-wide text-gray-500">Passkeys</h3>

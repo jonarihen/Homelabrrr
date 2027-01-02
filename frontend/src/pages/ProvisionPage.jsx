@@ -73,6 +73,23 @@ function QuotaBanner({ quota }) {
   );
 }
 
+// What happens to a VM nobody renews, before there is one. Every new VM gets the
+// same lease (backend: utils/leases.ts); 0 days means that it has no end.
+function LeaseNote({ lease }) {
+  if (!lease?.defaultDays) return null;
+  const days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  const until = new Date(Date.now() + lease.defaultDays * 86_400_000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <div className="border border-gray-800 bg-gray-950/60 p-3 text-xs text-gray-400">
+      <p className="text-sm text-gray-100">Lease: {days(lease.defaultDays)}, until {until}</p>
+      <p className="mt-1">
+        Renewing it on the VM's page starts the {days(lease.defaultDays)} again, as often as you like. When the lease ends, the VM is shut down, not deleted: renew it, and you can start it again.
+        {' '}{lease.graceDays ? `Another ${days(lease.graceDays)} later, an administrator may remove it.` : 'An administrator may then remove it.'}
+      </p>
+    </div>
+  );
+}
+
 export default function ProvisionPage() {
   useDocumentTitle('New VM');
   const { user } = useAuth();
@@ -144,9 +161,9 @@ export default function ProvisionPage() {
               </div>
             )}
 
-            {tab === 'image' && canProvision && <CloudImageForm onStarted={setDeploying} />}
-            {tab === 'template' && canProvision && <CloneForm onStarted={setDeploying} />}
-            {tab === 'create' && canCreate && <CreateForm onStarted={setDeploying} />}
+            {tab === 'image' && canProvision && <CloudImageForm onStarted={setDeploying} lease={quota?.lease} />}
+            {tab === 'template' && canProvision && <CloneForm onStarted={setDeploying} lease={quota?.lease} />}
+            {tab === 'create' && canCreate && <CreateForm onStarted={setDeploying} lease={quota?.lease} />}
 
             <RecentProvisions />
           </>
@@ -520,7 +537,7 @@ function fmtSize(bytes) {
 
 // ── Create from Cloud Image (direct, no template) ───────────────────────────
 
-function CloudImageForm({ onStarted }) {
+function CloudImageForm({ onStarted, lease }) {
   const { user } = useAuth();
   // Whether *this* viewer can fix an empty catalog themselves, or has to ask.
   const canManageTemplates = !!(user?.isAdmin || user?.permissions?.canManageTemplates);
@@ -843,6 +860,8 @@ function CloudImageForm({ onStarted }) {
             Start the VM after deployment
           </label>
 
+          <LeaseNote lease={lease} />
+
           {error && <ErrorCallout error={error} />}
 
           <button
@@ -861,7 +880,7 @@ function CloudImageForm({ onStarted }) {
 
 // ── Clone from Template ─────────────────────────────────────────────────────
 
-function CloneForm({ onStarted }) {
+function CloneForm({ onStarted, lease }) {
   const { user } = useAuth();
   const canManageTemplates = !!(user?.isAdmin || user?.permissions?.canManageTemplates);
   const [templates, setTemplates] = useState([]);
@@ -1118,6 +1137,8 @@ function CloneForm({ onStarted }) {
             />
           </div>
 
+          <LeaseNote lease={lease} />
+
           {error && <ErrorCallout error={error} />}
 
           <button
@@ -1136,7 +1157,7 @@ function CloneForm({ onStarted }) {
 
 // ── Create from Scratch (admin only) ────────────────────────────────────────
 
-function CreateForm({ onStarted }) {
+function CreateForm({ onStarted, lease }) {
   const { user } = useAuth();
   const isAdmin = !!user?.isAdmin;
   const [nodes, setNodes] = useState([]);
@@ -1354,6 +1375,8 @@ function CreateForm({ onStarted }) {
           <label className="block text-xs text-gray-400 mb-1.5 font-medium">Description (optional)</label>
           <textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} className={`${inputCls} h-16 resize-none`} placeholder="What's this VM for?" />
         </div>
+
+        <LeaseNote lease={lease} />
 
         {error && <ErrorCallout error={error} />}
 

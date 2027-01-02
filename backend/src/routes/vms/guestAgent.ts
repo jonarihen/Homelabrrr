@@ -47,8 +47,11 @@ async function readGuest(node, vmid) {
 //   restart_required  switched on, but the running VM started without it
 //   stopped           on, VM not running
 //   forbidden         the portal's Proxmox token may not query agents
+//   starting          on, nothing answers yet, and the VM has not run for long
 //   not_responding    on, but nothing answers inside the guest
 //   running           answering; `guest` is filled in
+const STARTING_SECONDS = 10 * 60;
+
 router.get('/:node/:vmid/guest-agent', async (req, res) => {
   const { node, vmid } = req.params;
   if (!(await allowOp(req, node, vmid, 'vm.agent.read'))) {
@@ -59,7 +62,8 @@ router.get('/:node/:vmid/guest-agent', async (req, res) => {
     if (!agent) return res.json({ state: 'unsupported', canConfigure: false });
 
     const canConfigure = await allowOp(req, node, vmid, 'vm.agent.write');
-    const running = (await getVMStatus(node, vmid))?.status === 'running';
+    const { status, uptime } = (await getVMStatus(node, vmid)) ?? {};
+    const running = status === 'running';
     const reply = (state, extra = {}) => res.json({
       state, canConfigure, settings: agent.configured, restartRequired: running && agent.staged, ...extra,
     });
@@ -72,7 +76,8 @@ router.get('/:node/:vmid/guest-agent', async (req, res) => {
     try {
       info = await getVMAgentData(node, vmid, 'info');
     } catch (err) {
-      return reply(err?.upstreamStatus === 403 ? 'forbidden' : 'not_responding');
+      if (err?.upstreamStatus === 403) return reply('forbidden');
+      return reply(uptime < STARTING_SECONDS ? 'starting' : 'not_responding');
     }
     return reply('running', { guest: { agentVersion: normalizeAgentVersion(info), ...(await readGuest(node, vmid)) } });
   } catch (err) {

@@ -85,3 +85,19 @@ test('a socket that only looks open is found out and given up without ending the
   assert.deepEqual(statuses, ['Connected', 'Connection lost']);
   assert.equal(socket.closedWith, 4000);
 });
+
+test('tmux requests wait for each other, and one that fails does not hold up the next', async () => {
+  const { connection, socket } = open();
+  const asked = () => socket.sent.filter((m) => m.type === 'tmux').map((m) => m.action);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const first = connection.tmux('scrolled', { session: '$1' });
+  const second = connection.tmux('list');
+  await settle();
+  assert.deepEqual(asked(), ['scrolled']);
+  socket.receive({ type: 'tmux', id: 1, error: 'tmux did not answer' });
+  await assert.rejects(first, /did not answer/);
+  await settle();
+  assert.deepEqual(asked(), ['scrolled', 'list']);
+  socket.receive({ type: 'tmux', id: 2, sessions: [] });
+  assert.deepEqual((await second).sessions, []);
+});

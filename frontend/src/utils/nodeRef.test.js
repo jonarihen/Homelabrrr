@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeNodeRef, decodeNodeRef, displayNode, routeNode, vmIdentityKey } from './nodeRef.js';
+import { encodeNodeRef, decodeNodeRef, displayNode, routeNode, vmIdentityKey, sameNode } from './nodeRef.js';
 import * as backend from '../../../backend/src/utils/nodeRef.ts';
 
 test('frontend and backend nodeRef agree (copies must not drift)', () => {
@@ -22,4 +22,10 @@ test('display/route helpers handle encoded, bare and object inputs', () => {
   assert.equal(routeNode(null), '');
   assert.equal(vmIdentityKey({ nodeRef: '3~pve1', vmid: 100 }), '3~pve1-100');
   assert.equal(vmIdentityKey(null), '-');
+});
+
+test('the same node is recognised with and without its host', () => {
+  assert.ok(sameNode('1~pve1', '1~pve1'));
+  assert.ok(sameNode('pve1', '2~pve1'));
+  for (const [a, b] of [['1~pve1', '2~pve1'], ['1~pve1', '1~pve2'], ['', ''], [undefined, 'pve1']]) assert.ok(!sameNode(a, b), `${a} ${b}`);
 });

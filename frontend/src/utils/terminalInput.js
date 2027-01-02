@@ -49,6 +49,20 @@ export const paneAt = (panes, col, row) => panes.find((pane) => col >= pane.left
 export const guessPanes = (lastRow, cols, rows) => (/^\[[^\]]+\]\s*\d+:/.test(lastRow || '') ? [{ left: 0, top: 0, right: cols - 1, bottom: rows - 2 }] : []);
 
 /**
+ * What a tmux screen shows, without its status line: a clock there is no output.
+ * For a session from the menu that is the first or the last row, whatever it
+ * looks like. Null for a screen that is not tmux.
+ */
+export function paneText(rows, session) {
+  const inside = session ? rows.slice(1, -1) : guessPanes(rows.at(-1), 1, rows.length).length ? rows.slice(0, -1) : null;
+  return inside && inside.map((row) => row.trimEnd()).join('\n');
+}
+
+// Pasted or composed text, as opposed to single keys, which are commands while
+// tmux is scrolled back.
+export const isPastedText = (data) => data.startsWith('\x1b[200~') || (data.length > 1 && !data.startsWith('\x1b'));
+
+/**
  * 'copy', 'paste' or null for a key press. Ctrl+C only copies while text is
  * selected, so it still interrupts a program otherwise.
  */

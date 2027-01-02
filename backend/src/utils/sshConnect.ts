@@ -7,8 +7,8 @@ import { log } from './logger.ts';
 import { OutputHistory, canHold, registerConsole, resumeConsole } from './consoleResume.ts';
 import { wasRevoked } from './consoleSockets.ts';
 import {
-  attachCommand, captureCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand, listCommand,
-  parseCapture, parseLayout, parseSessions,
+  attachCommand, captureCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand, leaveScrollCommand, listCommand,
+  parseCapture, parseLayout, parseScrolled, parseSessions, scrolledCommand,
 } from './tmux.ts';
 
 // Decrypting a passphrase-protected key runs a deliberately slow KDF on the
@@ -150,6 +150,13 @@ async function runTmux(conn, msg) {
     const { code, output } = await runCommand(conn, layout ? layoutCommand(msg.session) : captureCommand(msg.session), layout ? undefined : HISTORY_MAX_OUTPUT);
     if (code !== 0) return { error: 'tmux did not answer. The session may have ended.' };
     return layout ? { panes: parseLayout(output) } : parseCapture(output);
+  }
+  if (msg.action === 'scrolled' || msg.action === 'leave-scroll') {
+    if (!isTmuxSessionId(msg.session)) return { error: 'Unknown tmux session' };
+    const ask = msg.action === 'scrolled';
+    const { code, output } = await runCommand(conn, ask ? scrolledCommand(msg.session) : leaveScrollCommand(msg.session));
+    if (code !== 0) return { error: 'tmux did not answer. The session may have ended.' };
+    return { scrolled: ask && parseScrolled(output) };
   }
   if (msg.action === 'create') {
     if (!isTmuxSessionName(msg.name)) return { error: 'Use letters, digits, - and _ in the name (at most 50)' };

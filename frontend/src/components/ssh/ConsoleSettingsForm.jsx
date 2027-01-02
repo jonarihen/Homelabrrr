@@ -104,6 +104,11 @@ export default function ConsoleSettingsForm() {
         <Row label="Terminal bell">{select('bell', [['off', 'Ignore'], ['flash', 'Flash the border']])}</Row>
       </Group>
 
+      <Group title="Keyboard and screen reader">
+        <p className="py-1.5 text-xs text-gray-400">Tab and Esc go to the server. Ctrl+Shift+F takes the keyboard out of the terminal, into its search field.</p>
+        <Row label="Screen reader support" help="Announces new output and lets a screen reader go through it line by line.">{flag('screenReader')}</Row>
+      </Group>
+
       <Group title="Signing in">
         <Row label="Connect right away" help="Skips the sign-in form when the VM's details are saved and your key has no passphrase.">{flag('autoConnect')}</Row>
         <Row label="Start in tmux in workspaces" help="On a new server, open or create a tmux session for this workspace if tmux is installed.">{flag('workspaceTmux')}</Row>

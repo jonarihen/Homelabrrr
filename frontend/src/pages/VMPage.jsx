@@ -48,6 +48,7 @@ const TABS = [
 // The page used to be one long scroll; its section links still find their way.
 const OLD_SECTIONS = { '#vm-performance': 'graphs', '#vm-snapshots': 'backups', '#vm-backups': 'backups', '#vm-ip': 'networking', '#vm-ssh': 'networking' };
 
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VMPage() {
@@ -309,7 +310,7 @@ export default function VMPage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="aaris-display min-w-0 break-words text-xl text-gray-100">{vm.name || `VM ${vm.vmid}`}</h1>
                   <StatusBadge status={vm.status} />
-                  <span role="status" className="font-mono text-[11px] text-blue-300 empty:-ml-3">{WATCHING[doing]}</span>
+                  <span role="status" className={doing ? 'font-mono text-[11px] text-blue-300' : 'sr-only'}>{WATCHING[doing] || `The VM is ${vm.status}`}</span>
                   {schedule?.enabled && (
                     <span title={`${sleepLabel(schedule)}, ${describeDays(schedule.days)}, ${schedule.timezone}`} className="font-mono text-[10px] uppercase tracking-wide text-gray-400">{sleepLabel(schedule)}{schedule.skipActive ? ', skipping next' : ''}</span>
                   )}

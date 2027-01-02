@@ -58,7 +58,7 @@ export default function TemplatesPage() {
       </div>
 
       {error && (
-        <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-6">{error}</div>
+        <div role="alert" className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-6">{error}</div>
       )}
 
       {loading ? (
@@ -455,7 +455,7 @@ function CloudImageDefaultStorageModal({ image, onClose, onSaved }) {
           );
         })}
         <p className="text-[11px] text-gray-400">Pre-selected as the disk target when someone deploys a VM directly from this image.</p>
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
         <button type="submit" disabled={saving} className="w-full btn-primary rounded-xl py-2.5 text-sm font-semibold">
           {saving ? 'Saving...' : 'Save'}
         </button>
@@ -558,7 +558,7 @@ function CloudImageFormModal({ onClose, onSaved }) {
           <input type="text" value={form.checksum} onChange={e => setForm(f => ({ ...f, checksum: e.target.value }))} className={`input font-mono`} placeholder="Verify the download (recommended)" />
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
 
         <button type="submit" disabled={saving || !form.node || !form.storage} className="w-full btn-primary rounded-xl py-2.5 text-sm font-semibold">
           {saving ? 'Starting download...' : 'Download Image'}
@@ -654,7 +654,7 @@ function CreateTemplateModal({ image, onClose, onStarted }) {
           </div>
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
 
         <button type="submit" disabled={saving || !form.storage} className="w-full btn-primary rounded-xl py-2.5 text-sm font-semibold">
           {saving ? 'Starting...' : 'Create Template'}
@@ -871,7 +871,7 @@ function IsoFormModal({ onClose, onSaved }) {
           <input type="text" value={form.checksum} onChange={e => setForm(f => ({ ...f, checksum: e.target.value }))} className={`input font-mono`} placeholder="Verify the download (recommended)" />
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
 
         <button type="submit" disabled={saving || !form.node || !form.storage} className="w-full btn-primary rounded-xl py-2.5 text-sm font-semibold">
           {saving ? 'Starting download...' : 'Download ISO'}
@@ -1126,7 +1126,7 @@ function TemplateFormModal({ template, onClose, onSaved }) {
           )}
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
 
         <button type="submit" disabled={saving} className="w-full btn-primary rounded-xl py-2.5 text-sm font-semibold">
           {saving ? 'Saving...' : isEdit ? 'Update Template' : 'Add Template'}
