@@ -89,7 +89,7 @@ export default function NotificationsPage() {
         </button>
       </div>
 
-      {error && <p className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
 
       {loading ? (
         <div className="space-y-3">
@@ -291,7 +291,7 @@ function WebhookFormModal({ webhook, eventTypes, onClose, onSaved }) {
           <span className="text-sm text-gray-300">Enabled</span>
         </label>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
 
         <button
           type="submit"

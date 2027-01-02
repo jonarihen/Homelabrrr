@@ -545,7 +545,7 @@ export default function PVEHostsPage() {
                   {testResult.presentedFingerprint && <p className="font-mono break-all mt-1">Presented SHA-256 {testResult.presentedFingerprint}</p>}
                 </div>
               )}
-              {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+              {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
               <div className="flex gap-3 pt-1">
                 <button type="button" disabled={busy || !form.host || !form.tokenId} onClick={testConnection} className="flex-1 border border-gray-600 hover:border-blue-400 disabled:opacity-50 text-gray-200 rounded-xl py-2.5 text-sm transition-colors">
                   {busy === 'test' ? 'Working...' : 'Test connection'}
@@ -589,7 +589,7 @@ export default function PVEHostsPage() {
                 />
                 <p className="text-xs text-gray-400 mt-1">If set, maintenance lifts itself automatically at this time.</p>
               </div>
-              {maintError && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{maintError}</p>}
+              {maintError && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{maintError}</p>}
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={() => setMaintTarget(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white rounded-xl py-2.5 text-sm transition-colors">
                   Cancel

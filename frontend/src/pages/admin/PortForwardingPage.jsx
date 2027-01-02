@@ -438,7 +438,7 @@ export default function PortForwardingPage() {
 
       {/* Error banner */}
       {error && (
-        <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 text-sm text-red-400 flex items-center justify-between">
+        <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 text-sm text-red-400 flex items-center justify-between">
           <span>{error}</span>
           <button onClick={() => setError('')} className="text-red-500 hover:text-red-400 ml-4 text-lg leading-none">&times;</button>
         </div>
@@ -623,7 +623,7 @@ export default function PortForwardingPage() {
             )}
 
             {createError && (
-              <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-sm text-red-400">
+              <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-sm text-red-400">
                 {createError}
               </div>
             )}

@@ -58,7 +58,7 @@ export default function DeleteVMModal({ vm, node, onClose }) {
           />
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
         {deleting && (
           <p className="text-xs text-yellow-300/80 bg-yellow-900/20 rounded-lg p-2.5">
             Deleting VM and backups — this can take a few minutes. Keep this page open.

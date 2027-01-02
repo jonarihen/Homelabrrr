@@ -70,7 +70,7 @@ export default function SnapshotsSection({ node, vmid }) {
         <Button onClick={() => setShowForm(!showForm)}>{showForm ? 'Cancel' : 'New snapshot'}</Button>
       </div>
 
-      {error && <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-3 text-red-400 text-xs">{error}</div>}
+      {error && <div role="alert" className="bg-red-900/20 border border-red-800/50 rounded-xl p-3 text-red-400 text-xs">{error}</div>}
       {success && <div className="bg-green-900/20 border border-green-800/50 rounded-xl p-3 text-green-400 text-xs">{success}</div>}
 
       {showForm && (

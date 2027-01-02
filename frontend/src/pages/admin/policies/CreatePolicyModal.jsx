@@ -90,7 +90,7 @@ export default function CreatePolicyModal({
             </div>
           </label>
 
-          {error && <p className="rounded-xl border border-red-800/30 bg-red-900/20 p-3 text-xs text-red-400">{error}</p>}
+          {error && <p role="alert" className="rounded-xl border border-red-800/30 bg-red-900/20 p-3 text-xs text-red-400">{error}</p>}
 
           <div className="flex gap-3">
             <button onClick={onCancel} className="flex-1 rounded-xl bg-slate-700 py-2.5 text-sm text-white transition-colors hover:bg-slate-600">

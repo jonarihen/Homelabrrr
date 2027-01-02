@@ -245,7 +245,7 @@ export default function BackupsSection({ node, vmid }) {
         <Button onClick={() => setShowForm((v) => !v)}>{showForm ? 'Cancel' : 'New backup'}</Button>
       </div>
 
-      {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
       {success && <p className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{success}</p>}
 
       {/* Running dump — survives a reload because the task is tracked server-side */}
@@ -423,7 +423,7 @@ export default function BackupsSection({ node, vmid }) {
             ))}
           </div>
 
-          {browseError && <p className="text-xs text-red-400 bg-red-900/20 p-3 mx-5 my-3 rounded-lg">{browseError}</p>}
+          {browseError && <p role="alert" className="text-xs text-red-400 bg-red-900/20 p-3 mx-5 my-3 rounded-lg">{browseError}</p>}
 
           {browseLoading ? (
             <div className="p-6 space-y-2">

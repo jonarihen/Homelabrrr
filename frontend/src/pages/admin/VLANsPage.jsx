@@ -154,7 +154,7 @@ export default function VLANsPage() {
         </button>
       </div>
 
-      {error && <p className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
 
       {loading ? (
         <div className="space-y-3">
@@ -554,7 +554,7 @@ function VLANFormModal({ user, vlan, vlans, firewalls, onClose, onSaved }) {
           );
         })()}
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button type="submit" disabled={saving} className="w-full btn-primary rounded-lg py-2.5 text-sm font-medium">
           {saving ? 'Saving...' : vlan ? 'Save Changes' : !isTaggedOnly && syncToFw ? 'Create VLAN & Push to Firewall' : 'Create VLAN'}
         </button>
@@ -680,7 +680,7 @@ function SyncModal({ vlan, firewalls, onClose, onSaved }) {
           </div>
         )}
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
       </div>
     </Modal>
   );

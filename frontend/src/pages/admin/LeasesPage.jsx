@@ -125,7 +125,7 @@ export default function LeasesPage() {
         </div>
       </div>
 
-      {error && <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">{error}</div>}
+      {error && <div role="alert" className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">{error}</div>}
       {notice && <div className="bg-green-900/20 border border-green-800/50 rounded-xl p-4 text-green-400 text-sm mb-5">{notice}</div>}
 
       {/* Settings */}

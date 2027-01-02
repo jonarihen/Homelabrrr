@@ -202,7 +202,7 @@ export default function AdminWebsitesPage() {
         <span className="font-semibold">Secure the Caddy admin API.</span> It is unauthenticated by default. Bind it to a management VLAN Homelabrrr can reach, or front it with mTLS / a token-checking proxy. Never expose <span className="font-mono">:2019</span> to untrusted networks.
       </div>
 
-      {error && <p className="text-red-400 text-sm bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
       {banner && <p className="text-green-400 text-sm bg-green-900/20 border border-green-800/30 rounded-xl p-3">{banner}</p>}
 
       {/* ── Caddy servers ── */}
@@ -500,7 +500,7 @@ export default function AdminWebsitesPage() {
                 )}
               </div>
 
-              {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+              {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={() => setShowForm(false)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white rounded-xl py-2.5 text-sm transition-colors">Cancel</button>
                 <button type="submit" disabled={saving} className="flex-1 btn-primary rounded-xl py-2.5 text-sm font-semibold shadow-lg shadow-blue-600/20">
