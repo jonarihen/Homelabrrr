@@ -72,14 +72,38 @@ test('choosing Discord warns that others can read it', async ({ page }) => {
   await expect(dialog.getByRole('alert')).toHaveText('Choose mail, Discord or both.');
 });
 
-test('channels that do not work cannot be chosen, and existing alarms say so', async ({ page }) => {
-  await openAlarms(page, { mail: 'no_address', discord: { names: [] }, alarms: [made(1, { kind: 'stopped' })] });
+test('a channel that does not work cannot be chosen, and existing alarms say so', async ({ page }) => {
+  await openAlarms(page, { mail: 'no_address', alarms: [made(1, { kind: 'stopped' })] });
   await expect(page.getByRole('note')).toContainText('Some alarms cannot reach you. You have not added a mail address yet.');
   await page.getByRole('button', { name: 'New alarm' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Mail')).toBeDisabled();
-  await expect(dialog.getByLabel('Discord')).toBeDisabled();
+  await expect(dialog.getByLabel('Discord')).toBeEnabled();
   await dialog.getByRole('link', { name: 'Open notification settings' }).click();
+  await expect(page).toHaveURL(/\/account\/notifications$/);
+});
+
+test('without mail and Discord the page says so before the form, and how to get one', async ({ page }) => {
+  await openAlarms(page, { mail: 'no_server', discord: { names: [] } });
+  await expect(page.getByRole('note')).toContainText('no Discord channel takes VM alarms. Ask an administrator for one of the two.');
+  await expect(page.getByRole('button', { name: 'New alarm' })).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'Open notification settings' })).toHaveCount(0);
+
+  await page.goto('about:blank');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const seen = await openAlarms(page, { mail: 'no_address', discord: { names: [] }, alarms: [made(1, { kind: 'stopped' })] });
+  await expect(page.getByRole('note')).toHaveCount(1);
+  await expect(page.getByRole('note')).toContainText('You have not added a mail address yet.');
+  // An alarm from before keeps its channel, even after a change of mind.
+  await page.getByRole('button', { name: 'Change: VM was stopped' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mail').uncheck();
+  await dialog.getByLabel('Mail').check();
+  await expect(dialog.getByLabel('Discord')).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Save alarm' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(seen.sent[0][2].byMail).toBe(true);
+  await page.getByRole('link', { name: 'Open notification settings' }).click();
   await expect(page).toHaveURL(/\/account\/notifications$/);
 });
 

@@ -21,7 +21,7 @@ function Stat({ label, value, hint, share }) {
   );
 }
 
-export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agent, agentError, onReloadAgent, onAgentSettings, onRebootForAgent, busy, onRenewLease }) {
+export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agent, agentError, onReloadAgent, onAgentSettings, onRebootForAgent, rebooting, busy, onRenewLease }) {
   const running = vm.status === 'running';
   const cores = vm.maxcpu || vm.cpus;
   const cpu = running && vm.cpu !== undefined ? vm.cpu * 100 : undefined;
@@ -29,6 +29,8 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
   // The guest knows how full its main disk is; Proxmox only knows its size.
   const root = agent?.guest?.filesystems.find((fs) => fs.mountpoint === '/' || /^C:/i.test(fs.mountpoint));
   const disk = root ? usedPercent(root) ?? undefined : undefined;
+  // Not the few megabytes that hold the boot settings of the VM.
+  const drives = disks.filter((item) => !/^(efidisk|tpmstate)/.test(item.name));
   const lease = vm.lease?.hasLease ? vm.lease : null;
 
   return (
@@ -36,7 +38,7 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="CPU" value={cpu === undefined ? '—' : `${cpu.toFixed(1)}%`} hint={cores ? `of ${cores} vCPU` : ''} share={cpu} />
         <Stat label="Memory" value={memory === undefined ? '—' : `${memory.toFixed(1)}%`} hint={vm.maxmem ? (running ? `${fmt(vm.mem)} of ${fmt(vm.maxmem)}` : `${fmt(vm.maxmem)} assigned`) : ''} share={memory} />
-        <Stat label="Disk" value={disk === undefined ? disks[0]?.size || '—' : `${disk.toFixed(0)}%`} hint={root ? `${fmt(root.usedBytes)} of ${fmt(root.totalBytes)} on ${root.mountpoint}` : disks.length > 1 ? `first of ${disks.length} disks` : 'assigned'} share={disk} />
+        <Stat label="Disk" value={disk === undefined ? drives[0]?.size || '—' : `${disk.toFixed(0)}%`} hint={root ? `${fmt(root.usedBytes)} of ${fmt(root.totalBytes)} on ${root.mountpoint}` : drives.length > 1 ? `first of ${drives.length} disks` : 'assigned'} share={disk} />
         <Stat label="Uptime" value={running ? fmtUptime(vm.uptime) : '—'} hint={running ? `since ${new Date(Date.now() - (vm.uptime || 0) * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'not running'} />
       </div>
 
@@ -61,7 +63,7 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
         </div>
       </Section>
 
-      <GuestAgentSection agent={agent} error={agentError} onReload={onReloadAgent} onConfigure={onAgentSettings} onReboot={onRebootForAgent} rebooting={busy} />
+      <GuestAgentSection agent={agent} error={agentError} onReload={onReloadAgent} onConfigure={onAgentSettings} onReboot={onRebootForAgent} rebooting={rebooting} />
     </div>
   );
 }

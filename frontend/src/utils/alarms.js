@@ -34,3 +34,14 @@ export function discordProblem({ names, optedOut }) {
   if (names.length === 0) return 'No Discord channel takes VM alarms yet. An administrator can choose one.';
   return optedOut ? 'You asked not to have your VMs mentioned in Discord.' : '';
 }
+
+/**
+ * Why no alarm can arrive at all, or null when mail or Discord works. `own` says
+ * whether the person can change that, or only an administrator.
+ */
+export function noChannel({ mail, discord }) {
+  const problems = [mailProblem(mail), discordProblem(discord)];
+  if (problems.includes('')) return null;
+  if (mail !== 'no_server' || discord.names.length > 0) return { why: problems.join(' '), own: true };
+  return { why: 'Mail is not set up on this portal, and no Discord channel takes VM alarms. Ask an administrator for one of the two.', own: false };
+}

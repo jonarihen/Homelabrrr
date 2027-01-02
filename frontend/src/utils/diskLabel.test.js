@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diskLabel, bootDiskKeys, diskRemoveBlocker } from './diskLabel.js';
+import { diskLabel, bootDiskKeys, diskRemoveBlocker, vmDisks } from './diskLabel.js';
 
 test('friendly disk label', () => {
   assert.equal(diskLabel({ name: 'scsi0', storage: 'local-lvm:vm-101-disk-0', size: '32G' }), 'SCSI 0 · local-lvm · 32G');
@@ -35,4 +35,17 @@ test('remove blockers', () => {
   assert.match(diskRemoveBlocker({ name: 'scsi2', storage: '/dev/disk/by-id/ata-x' }, ok), /Not a volume owned/);
   assert.match(diskRemoveBlocker({ name: 'scsi2', storage: 'local-lvm:vm-11-disk-0' }, ok), /Not a volume owned/);
   assert.equal(diskRemoveBlocker({ name: 'scsi1', storage: 'local-lvm:vm-1-disk-1' }, { ...ok, isRunning: true }), 'Stop the VM to remove disks');
+});
+
+test('the disks of a VM leave out CD drives and the cloud-init drive', () => {
+  const names = (config) => vmDisks(config).map((disk) => disk.name);
+  const config = { boot: 'order=scsi0', scsi0: 'local-lvm:vm-1-disk-0,size=32G', scsi1: 'cloudinit-pool:vm-1-disk-1,size=8G', net0: 'virtio=BC:24:11:00:00:00', scsihw: 'virtio-scsi-single' };
+  assert.deepEqual(vmDisks(config), [
+    { name: 'scsi0', storage: 'local-lvm:vm-1-disk-0', size: '32G', boot: true }, { name: 'scsi1', storage: 'cloudinit-pool:vm-1-disk-1', size: '8G', boot: false },
+  ]);
+  for (const drive of ['local-lvm:vm-1-cloudinit,media=cdrom,size=4M', 'local-lvm:vm-1-cloudinit,size=4M', 'local:1/vm-1-cloudinit.qcow2', 'local-lvm:cloudinit', 'none,media=cdrom', 'none', 'local:iso/x.iso,media=cdrom,size=1G']) {
+    assert.deepEqual(names({ ...config, ide2: drive }), ['scsi0', 'scsi1'], drive);
+  }
+  assert.deepEqual(names({ rootfs: 'local-lvm:vm-1-disk-0,size=8G', mp0: 'local-lvm:vm-1-disk-1,mp=/srv,size=4G' }), ['rootfs', 'mp0']);
+  assert.deepEqual(vmDisks(null), []);
 });

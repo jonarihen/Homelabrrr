@@ -294,7 +294,9 @@ function assertStableApiPath(url, path) {
 // or '-', 2 to 40 characters in all.
 const SNAPSHOT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{1,39}$/;
 function snapshotName(name) {
-  if (typeof name !== 'string' || !SNAPSHOT_NAME_RE.test(name)) throw invalidPathValue('Invalid snapshot name');
+  if (typeof name !== 'string' || !SNAPSHOT_NAME_RE.test(name)) {
+    throw invalidPathValue('A snapshot name has 2 to 40 letters, digits, - and _, and starts with a letter');
+  }
   return name;
 }
 

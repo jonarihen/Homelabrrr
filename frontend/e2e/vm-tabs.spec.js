@@ -7,7 +7,9 @@ const scope = {
 };
 const card = (name, extra) => ({ name, model: 'virtio', bridge: 'vmbr0', mac: `BC:24:11:00:00:0${name.at(-1)}`, ...extra });
 
-async function openVm(page, path = '', { status = 'running', permissions = {}, vm = {} } = {}) {
+const forwards = { addresses: ['10.0.0.21'], complete: true, publicIps: [], portForwards: [{ name: 'web', protocol: 'tcp', externalIp: '203.0.113.10', externalPort: 8443, targetIp: '10.0.0.21', targetPort: 443 }], websites: [{ id: 1, domain: 'app.example.com', status: 'live', targetIp: '10.0.0.21', targetPort: 80 }] };
+
+async function openVm(page, path = '', { status = 'running', permissions = {}, vm = {}, exposure = forwards } = {}) {
   const seen = { actions: [], reservations: [], vlans: [], tickets: 0, status };
   await page.route('**/api/**', (route) => {
     const request = route.request();
@@ -25,7 +27,7 @@ async function openVm(page, path = '', { status = 'running', permissions = {}, v
     if (at.includes('/ssh/config/')) return json({ host: '10.0.0.21', port: 22, username: 'ubuntu', hostFingerprint: 'SHA256:known' });
     if (at.endsWith('/ip-management')) return json({ interfaces: [card('net0', { vlanTag: 10, vlan: { name: 'servers' }, status: 'managed', dhcpScopes: [scope] }), card('net1', { vlanTag: 20, status: 'unsynced', message: 'This VLAN is not synced to a firewall.' })] });
     if (at.endsWith('/reservation')) { seen.reservations.push(request.postDataJSON()); return json({ ok: true, sshConfigHost: '10.0.0.30' }); }
-    if (at.endsWith('/exposure')) return json({ addresses: ['10.0.0.21'], publicIps: [], portForwards: [{ name: 'web', protocol: 'tcp', externalIp: '203.0.113.10', externalPort: 8443, targetIp: '10.0.0.21', targetPort: 443 }], websites: [{ id: 1, domain: 'app.example.com', status: 'live', targetIp: '10.0.0.21', targetPort: 80 }] });
+    if (at.endsWith('/exposure')) return json(exposure);
     if (at.endsWith('/my-vlans')) return json([{ id: 1, tag: 10, name: 'servers' }, { id: 2, tag: 20, name: 'lab' }]);
     if (at.endsWith('/vlan')) { seen.vlans.push(request.postDataJSON()); return json({ ok: true }); }
     if (at.endsWith('/vnc-ticket')) { seen.tickets += 1; return route.fulfill({ status: 503, json: { error: 'Test console offline' } }); }
@@ -74,6 +76,23 @@ test('the networking tab shows each card and reserves an address', async ({ page
   await page.getByRole('button', { name: 'Reserve address' }).click();
   await expect(page.getByLabel('Address', { exact: true })).toHaveValue('10.0.0.30');
   expect(seen.reservations).toEqual([{ firewallId: 1, ip: '10.0.0.30', description: '' }]);
+});
+
+test('the page only says that nothing leads to the VM when the portal can tell', async ({ page }) => {
+  const nothing = { addresses: ['10.0.0.21'], portForwards: [], websites: [], publicIps: [], complete: true };
+  const reachable = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Reachable from outside' }) });
+  for (const [exposure, text] of [
+    [nothing, 'Nothing in the portal leads to this VM from outside.'],
+    [{ ...nothing, complete: false }, /Nothing that you can see.*ask an administrator/],
+    [{ ...nothing, addresses: [], complete: false }, /does not know the address of this VM yet/],
+    [{ ...forwards, complete: false }, /There may be more that you cannot see/],
+  ]) {
+    await page.goto('about:blank');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await openVm(page, '/networking', { exposure });
+    await expect(reachable.getByText(text)).toBeVisible();
+    await expect(reachable.getByText('Nothing in the portal')).toHaveCount(exposure === nothing ? 1 : 0);
+  }
 });
 
 test('the VLAN is changed on the card it was asked for', async ({ page }) => {
