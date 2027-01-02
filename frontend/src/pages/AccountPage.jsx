@@ -307,7 +307,7 @@ function TwoFactorSection({ user, setUser }) {
       setBackupCodes(data.recoveryCodes || []);
       setUser(u => ({ ...u, twoFactorEnabled: true, twoFactorSetupRequired: false }));
       setStep('idle'); setCode('');
-      setSuccess('Two-factor authentication enabled. Save your backup codes now — they will not be shown again.');
+      setSuccess('Two-factor authentication enabled. Save your recovery codes now, they will not be shown again.');
     } catch (e) {
       setError(e.response?.data?.error || 'Failed to enable 2FA');
     } finally { setSaving(false); }
@@ -382,7 +382,7 @@ function TwoFactorSection({ user, setUser }) {
 
       {backupCodes.length > 0 && (
         <div className="border border-yellow-800/40 bg-yellow-900/10 rounded-xl p-3 space-y-2">
-          <p className="text-xs text-yellow-400">Backup codes (each works once if you lose your device):</p>
+          <p className="text-xs text-yellow-400">Recovery codes (each works once if you lose your device):</p>
           <p className="text-xs font-mono text-gray-200 select-all whitespace-pre-line">{backupCodes.join('\n')}</p>
           <button onClick={() => setBackupCodes([])} className="text-xs text-gray-400 hover:text-gray-200">I've saved them</button>
         </div>

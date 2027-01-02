@@ -32,7 +32,7 @@ export default function PayPalSetupPanel({ environment, act, busy, configVersion
     const { data } = await api.post('/payments/admin/monthly-plans', { environment, planId, amount }); setPlans(data.items);
   });
   const retirePlan = async (plan) => {
-    if (!await confirm({ message: 'Stop offering this amount to new subscribers? Existing subscriptions keep billing until cancelled.', confirmLabel: 'Stop offering', danger: true })) return;
+    if (!await confirm({ message: `Stop offering ${money(plan.amountOre)} a month to new subscribers? Existing subscriptions keep billing until cancelled.`, confirmLabel: 'Stop offering', danger: true })) return;
     act('retire-plan', async () => { const { data } = await api.post(`/payments/admin/monthly-plans/${plan.id}/deactivate`, { environment }); setPlans(data.items); });
   };
   const planValid = /^\d{1,6}(\.\d{2})?$/.test(planAmount);

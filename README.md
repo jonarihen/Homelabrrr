@@ -160,7 +160,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `Firewalls` — FortiGate registration, VDOM/link settings, WAN settings, and managed-switch discovery
 - `Workflows` — per-firewall, per-trigger provisioning flows (VLAN provision/deprovision, port-forward create/delete, policy create/delete): drag-to-reorder step cards, per-action parameter forms with a variable picker, enable/disable and continue-on-error toggles, subnet-derivation setting, a dry-run preview of the exact API calls, and a run-log viewer
 - `VLANs` — managed or tagged-only network definitions, subnet data, and FortiGate sync
-- `Policies` — visual traffic mesh plus address/service object management for admins
+- `Policies` — visual traffic mesh (a plain list on phones) plus address/service object management for admins; a policy can use the common services and every service object of the firewall
 - `Port Forwarding` — WAN VIP and firewall policy management, scoped for delegated users
 - `Assignments` — VM and VLAN-to-user mapping, grouped per user with unassigned VMs listed first; unassigned VMs can be claimed for your own account (per VM, or all at once — handy for fleets that predate the portal); owner + VLAN are stamped as Proxmox tags on each VM so ownership is visible in the PVE UI too. A **PVE Tag Auto-Sync** card runs the fleet-wide tag sync automatically in the background (default every 6h) and lets an admin pause/resume it, change the interval, and force an on-demand sync with live progress and last-run / failure visibility
 - `Users` — accounts, role assignment (or per-user permissions when no role is set), resource quotas (max cores/memory/storage) with live usage, VM/VLAN assignments, personal API token oversight (list/revoke), lockout unlocks, and enforced 2FA
@@ -169,7 +169,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `Roles` — named permission sets (built-in Administrator/User plus custom roles); editing a role updates every user holding it
 - `VM Leases` — set the default lease duration + grace period, review every VM's lease with owner and live status, renew/adjust/extend any lease, exempt infra VMs, run the expiry sweep on demand, and backfill leases onto VMs that predate the feature; expired-past-grace VMs are highlighted as reclaimable
 - `Notifications` — set up the mail server and send a test; add Discord webhooks, choose which event types each one receives, and send a test message; webhook URLs are encrypted at rest and all changes are audit-logged
-- `Audit Log` — change tracking with user/IP/timestamp
+- `Audit Log` — who did what, when and from which address; filter by person, VM or target, action and day, and export the same selection as CSV. The technical entry kept for every changing request is hidden until you ask for it
 - `Operations` — interrupted Proxmox task reconciliation, encrypted backup/restore-verification status, PostgreSQL retention/maintenance, and secret-key rotation planning
 - `Changelog` — recent platform changes shown from the sidebar for every signed-in user
 

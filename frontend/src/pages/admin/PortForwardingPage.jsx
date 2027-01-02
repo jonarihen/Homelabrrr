@@ -655,13 +655,13 @@ export default function PortForwardingPage() {
           <p className="text-gray-500 text-sm mt-3">Loading VIPs from FortiGate...</p>
         </div>
       ) : !needsWanConfig && (
-        <div className="bg-gray-900/50 border border-gray-800/50 rounded-xl overflow-hidden">
+        <div className="bg-gray-900 border border-gray-800/50 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="name-stays w-full">
               <thead>
                 <tr className="border-b border-gray-800/50">
-                  <th className="px-4 py-3 text-left text-[11px] text-gray-500 uppercase tracking-wider font-semibold">Status</th>
                   <th className="px-4 py-3 text-left text-[11px] text-gray-500 uppercase tracking-wider font-semibold">Name</th>
+                  <th className="px-4 py-3 text-left text-[11px] text-gray-500 uppercase tracking-wider font-semibold">Status</th>
                   <th className="px-4 py-3 text-left text-[11px] text-gray-500 uppercase tracking-wider font-semibold">Proto</th>
                   <th className="px-4 py-3 text-left text-[11px] text-gray-500 uppercase tracking-wider font-semibold">External</th>
                   <th className="px-4 py-3 text-center text-[11px] text-gray-500 uppercase tracking-wider font-semibold"></th>
@@ -680,6 +680,9 @@ export default function PortForwardingPage() {
                   <tr key={`${v.name}-${v.protocol}-${v.extport}`}
                     className="hover:bg-gray-800/20 transition-colors group">
                     <td className="px-4 py-3">
+                      <span className="text-sm text-white font-medium">{v.name}</span>
+                    </td>
+                    <td className="px-4 py-3">
                       {v.managed ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">
                           Managed
@@ -689,9 +692,6 @@ export default function PortForwardingPage() {
                           External
                         </span>
                       )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm text-white font-medium">{v.name}</span>
                     </td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold ${

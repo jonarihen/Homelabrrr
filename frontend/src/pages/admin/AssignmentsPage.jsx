@@ -331,8 +331,14 @@ export default function AssignmentsPage() {
     };
   }, [load, loadMigrations, user?.isAdmin]);
 
-  const unassign = async (assignment) => {
-    if (!await confirm({ message: 'Remove this VM assignment?', confirmLabel: 'Remove', danger: true })) return;
+  const unassign = async (vm) => {
+    const { assignment } = vm;
+    if (!await confirm({
+      title: `Take ${vm.name || `VM ${vm.vmid}`} away from ${assignment.username}?`,
+      message: `VM ${vm.vmid} on ${displayNode(vm.node)} will no longer belong to ${assignment.username}. The VM itself is not changed.`,
+      confirmLabel: 'Unassign',
+      danger: true,
+    })) return;
     try {
       await api.delete(`/admin/assignments/${assignment.id}`);
       load();
@@ -489,7 +495,7 @@ export default function AssignmentsPage() {
         </div>
       ) : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="name-stays w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-500 text-xs uppercase tracking-wider">
                 <th className="text-left px-4 py-3">VM</th>
@@ -504,10 +510,12 @@ export default function AssignmentsPage() {
                 <Fragment key={group.label}>
                   <tr className="border-b border-gray-800 bg-gray-950/60">
                     <td colSpan={5} className="px-4 py-2">
-                      <span className={`text-xs uppercase tracking-wider font-medium ${group.unassigned ? 'text-amber-500' : 'text-blue-400'}`}>
-                        {group.label}
-                      </span>
-                      <span className="text-xs text-gray-400 ml-2 font-mono">{group.count}</span>
+                      <div className="sticky left-4 w-fit">
+                        <span className={`text-xs uppercase tracking-wider font-medium ${group.unassigned ? 'text-amber-500' : 'text-blue-400'}`}>
+                          {group.label}
+                        </span>
+                        <span className="text-xs text-gray-400 ml-2 font-mono">{group.count}</span>
+                      </div>
                     </td>
                   </tr>
                   {group.vms.map(vm => (
@@ -534,7 +542,7 @@ export default function AssignmentsPage() {
                         )}
                         {vm.assignment ? (
                           <button
-                            onClick={() => unassign(vm.assignment)}
+                            onClick={() => unassign(vm)}
                             className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors"
                           >
                             Unassign

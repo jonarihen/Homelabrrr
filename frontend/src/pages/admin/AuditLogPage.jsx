@@ -2,6 +2,12 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import Field from '../../components/Field.jsx';
+import { Button } from '../../components/sections.jsx';
+import { localDayStart } from '../../utils/localDay.js';
+
+// On a phone each entry is a small block instead of a row wider than the screen.
+const cellCls = 'px-4 py-3 align-top max-sm:block max-sm:py-0.5 max-sm:empty:hidden';
 
 function actionBadgeClass(action) {
   if (action === 'login') return 'bg-green-500/15 text-green-400 border-green-500/20';
@@ -21,8 +27,9 @@ export default function AuditLogPage() {
   const [limit] = useState(50);
   const [actionFilter, setActionFilter] = useState(() => searchParams.get('action') || '');
   const [actionTypes, setActionTypes] = useState([]);
-  const [userFilter, setUserFilter] = useState('');
-  const [userDraft, setUserDraft] = useState('');
+  const [typed, setTyped] = useState({ user: '', about: '' }); // as it stands in the fields
+  const [search, setSearch] = useState({ user: '', about: '' }); // what the list is filtered by
+  const [technical, setTechnical] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const targetFilter = searchParams.get('target') || '';
@@ -38,14 +45,16 @@ export default function AuditLogPage() {
   const filterParams = useMemo(() => {
     const params = {};
     if (actionFilter) params.action = actionFilter;
-    if (userFilter) params.user = userFilter;
-    if (fromDate) params.from = fromDate;
-    if (toDate) params.to = toDate;
+    if (search.user) params.user = search.user;
+    if (search.about) params.about = search.about;
+    if (!technical) params.technical = 'false';
+    if (fromDate) params.from = localDayStart(fromDate);
+    if (toDate) params.to = localDayStart(toDate, 1);
     if (targetFilter) params.target = targetFilter;
     if (targetRefFilter) params.targetRef = targetRefFilter;
     if (legacyFilter) params.legacy = 'true';
     return params;
-  }, [actionFilter, userFilter, fromDate, toDate, targetFilter, targetRefFilter, legacyFilter]);
+  }, [actionFilter, search, technical, fromDate, toDate, targetFilter, targetRefFilter, legacyFilter]);
   const exportCsv = async () => {
     setError('');
     try {
@@ -83,8 +92,19 @@ export default function AuditLogPage() {
     api.get('/admin/audit-log/actions').then((r) => setActionTypes(Array.isArray(r.data) ? r.data : [])).catch(() => {});
   }, []);
 
-  const handleFilterChange = (e) => {
-    setActionFilter(e.target.value);
+  const applySearch = () => {
+    const next = { user: typed.user.trim(), about: typed.about.trim() };
+    if (next.user === search.user && next.about === search.about) return;
+    setSearch(next);
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    setTyped({ user: '', about: '' });
+    setSearch({ user: '', about: '' });
+    setActionFilter('');
+    setFromDate('');
+    setToDate('');
     setPage(1);
   };
 
@@ -99,78 +119,66 @@ export default function AuditLogPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="aaris-display text-xl text-gray-100">Audit Log</h1>
-          <p className="text-sm text-gray-500 mt-1">{total} total entries</p>
+          <p className="text-sm text-gray-400 mt-1">Who did what, newest first. {total} {total === 1 ? 'entry' : 'entries'}{technical ? '' : ', technical ones left out'}.</p>
         </div>
-        <div className="flex items-center gap-2">
-          {(targetFilter || targetRefFilter) && (
-            <button
-              onClick={clearTarget}
-              className="text-xs bg-gray-800 border border-gray-700 text-gray-300 rounded-lg px-3 py-2 hover:bg-gray-700 transition-colors"
-              title="Clear target filter"
-            >
-              {legacyFilter ? 'Legacy name match' : 'Target'}: <span className="font-mono text-white">{filterLabel}</span> ✕
-            </button>
-          )}
-          <select
-            value={actionFilter}
-            onChange={handleFilterChange}
-            className="bg-gray-800 border border-gray-700 text-gray-300 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-          >
-            <option value="">All actions</option>
-            {/* Keep a deep-linked action selectable even before the list loads. */}
-            {[...new Set([...(actionFilter ? [actionFilter] : []), ...actionTypes])].map(a => (
-              <option key={a} value={a}>{a}</option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={exportCsv}
-            className="text-sm bg-gray-800 border border-gray-700 text-gray-300 rounded-lg px-3 py-2 hover:bg-gray-700 transition-colors"
-          >
-            Export CSV
-          </button>
-        </div>
+        <Button onClick={exportCsv}>Export CSV</Button>
       </div>
 
       <form
-        onSubmit={(e) => { e.preventDefault(); setUserFilter(userDraft.trim()); setPage(1); }}
-        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => { e.preventDefault(); applySearch(); }}
+        className="border border-gray-800 bg-gray-900 p-4 space-y-4"
       >
-        <label className="text-xs text-gray-400">
-          <span className="block mb-1">User</span>
-          <input
-            type="text"
-            value={userDraft}
-            onChange={(e) => setUserDraft(e.target.value)}
-            onBlur={() => { if (userDraft.trim() !== userFilter) { setUserFilter(userDraft.trim()); setPage(1); } }}
-            placeholder="exact username"
-            className="bg-gray-800 border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-          />
-        </label>
-        <label className="text-xs text-gray-400">
-          <span className="block mb-1">From</span>
-          <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
-            className="bg-gray-800 border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
-        </label>
-        <label className="text-xs text-gray-400">
-          <span className="block mb-1">To (inclusive)</span>
-          <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => { setToDate(e.target.value); setPage(1); }}
-            className="bg-gray-800 border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/40" />
-        </label>
-        {(userFilter || fromDate || toDate) && (
-          <button
-            type="button"
-            onClick={() => { setUserDraft(''); setUserFilter(''); setFromDate(''); setToDate(''); setPage(1); }}
-            className="text-xs text-gray-400 hover:text-white px-2 py-2"
-          >
-            Clear filters
-          </button>
-        )}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <Field label="User">
+            <input type="text" value={typed.user} onChange={(e) => setTyped({ ...typed, user: e.target.value })} onBlur={applySearch}
+              placeholder="Name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
+          </Field>
+          <Field label="VM or target">
+            <input type="text" value={typed.about} onChange={(e) => setTyped({ ...typed, about: e.target.value })} onBlur={applySearch}
+              placeholder="104 or a name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
+          </Field>
+          <div className="col-span-2 lg:col-span-1">
+            <Field label="Action">
+              <select value={actionFilter} onChange={(e) => { setActionFilter(e.target.value); setPage(1); }} className="input">
+                <option value="">All actions</option>
+                {/* Keep a deep-linked action selectable even before the list loads. */}
+                {[...new Set([...(actionFilter ? [actionFilter] : []), ...actionTypes])].map(a => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field label="From">
+            <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="input" />
+          </Field>
+          <Field label="To, this day included">
+            <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="input" />
+          </Field>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex max-w-2xl cursor-pointer items-start gap-2.5 text-sm text-gray-300">
+            <input type="checkbox" checked={technical} onChange={(e) => { setTechnical(e.target.checked); setPage(1); }} className="mt-0.5" />
+            <span>
+              Show technical entries
+              <span className="block text-xs text-gray-400">Every request that could change something, including refused and failed ones. Most also have an entry of their own.</span>
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {(search.user || search.about || actionFilter || fromDate || toDate) && <Button onClick={clearFilters}>Clear filters</Button>}
+            <Button type="submit">Search</Button>
+          </div>
+        </div>
       </form>
+
+      {(targetFilter || targetRefFilter) && (
+        <Button onClick={clearTarget} title="Show everything again">
+          {legacyFilter ? 'Legacy name match' : 'Target'}: <span className="font-mono text-white">{filterLabel}</span> ✕
+        </Button>
+      )}
 
       {legacyFilter && (
         <p className="text-xs text-amber-300 bg-amber-900/20 border border-amber-800/40 rounded-lg px-3 py-2">
@@ -184,40 +192,33 @@ export default function AuditLogPage() {
         </div>
       )}
 
-      <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-x-auto">
-        <table className="w-full">
-          <thead>
+      <div className="bg-gray-900 border border-gray-800 overflow-x-auto">
+        <table className="w-full max-sm:block">
+          <thead className="max-sm:hidden">
             <tr className="bg-gray-800/50">
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">Time</th>
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">User</th>
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">Action</th>
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">Target</th>
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">Detail</th>
-              <th className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">IP</th>
+              {['Time', 'User', 'Action', 'Target', 'Detail', 'IP'].map((name) => (
+                <th key={name} className="text-left text-xs font-medium text-gray-400 uppercase tracking-wider px-4 py-3">{name}</th>
+              ))}
             </tr>
           </thead>
-          <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan="6" className="px-4 py-8 text-center text-gray-500 text-sm">Loading...</td>
-              </tr>
-            ) : rows.length === 0 ? (
-              <tr>
-                <td colSpan="6" className="px-4 py-8 text-center text-gray-500 text-sm">No audit log entries found.</td>
+          <tbody className="max-sm:block">
+            {loading || rows.length === 0 ? (
+              <tr className="max-sm:block">
+                <td colSpan="6" className="px-4 py-8 text-center text-gray-400 text-sm max-sm:block">{loading ? 'Loading…' : 'No entries found.'}</td>
               </tr>
             ) : (
               rows.map(row => (
-                <tr key={row.id} className="border-b border-gray-800/50 hover:bg-gray-800/20 transition-colors">
-                  <td className="px-4 py-3 text-xs text-gray-500 font-mono whitespace-nowrap">{row.created_at}</td>
-                  <td className="px-4 py-3 text-sm text-gray-300">{row.username}</td>
-                  <td className="px-4 py-3">
+                <tr key={row.id} className="border-b border-gray-800/50 hover:bg-gray-800/20 transition-colors max-sm:block max-sm:py-3">
+                  <td className={`${cellCls} text-xs text-gray-400 whitespace-nowrap max-sm:float-right`} title={row.created_at}>{new Date(row.created_at).toLocaleString()}</td>
+                  <td className={`${cellCls} text-sm text-gray-300`}>{row.username}</td>
+                  <td className={cellCls}>
                     <span className={`inline-block text-xs font-medium px-2 py-0.5 rounded-full border ${actionBadgeClass(row.action)}`}>
                       {row.action}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-300">{row.target}</td>
-                  <td className="px-4 py-3 text-sm text-gray-300 max-w-xs truncate">{row.detail}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500 font-mono">{row.ip}</td>
+                  <td className={`${cellCls} text-sm text-gray-300 [overflow-wrap:anywhere] sm:min-w-32`}>{row.target}</td>
+                  <td className={`${cellCls} text-sm text-gray-300 [overflow-wrap:anywhere] sm:min-w-56 sm:max-w-md`}>{row.detail}</td>
+                  <td className={`${cellCls} text-xs text-gray-400 font-mono`}>{row.ip}</td>
                 </tr>
               ))
             )}

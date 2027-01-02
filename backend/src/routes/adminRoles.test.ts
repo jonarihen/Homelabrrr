@@ -152,3 +152,21 @@ test('a fully valid update applies every field and audits it', async () => {
   assert.equal(audits.length, 1, 'only the successful update should have been audited');
   assert.equal(audits[0].target, START.name, 'the audit records the role as it was named going in');
 });
+
+test('the audit log records the limits of a new role and what changed in them later', async () => {
+  const details = async (action, id) => (await testDb.db.select().from(auditLog).where(eq(auditLog.target_ref, `role:${id}`)).orderBy(auditLog.id))
+    .filter((r) => r.action === action).map((r) => r.detail);
+
+  const created = await request(app).post('/roles').send({ name: 'limited', permissions: ['can_manage_hosts'], maxCores: 4, maxMemoryGb: 16 });
+  assert.equal(created.status, 200);
+  const { id } = created.body;
+  assert.deepEqual(await details('admin_create_role', id), ['can_manage_hosts; cores: 4, memory: 16 GB, storage: unlimited']);
+
+  await request(app).put(`/roles/${id}`).send({ maxCores: 2, maxMemoryGb: 16, maxStorageGb: 100 });
+  await request(app).put(`/roles/${id}`).send({ maxCores: null, maxMemoryGb: 16, maxStorageGb: 100 });
+  await request(app).put(`/roles/${id}`).send({ description: 'no change to the limits' });
+  assert.deepEqual(await details('admin_update_role', id), ['cores: 4 → 2, storage: unlimited → 100 GB', 'cores: 2 → unlimited', '']);
+
+  const clone = await request(app).post(`/roles/${id}/clone`).send({});
+  assert.deepEqual(await details('admin_clone_role', clone.body.id), ['from: limited; cores: unlimited, memory: 16 GB, storage: 100 GB']);
+});

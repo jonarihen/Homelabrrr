@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import request from 'supertest';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
+import { auditLog } from '../db/schema/index.ts';
 
 let testDb: TestDatabase;
 let app: express.Express;
@@ -35,4 +36,17 @@ test('non-numeric template ids answer 404 instead of crashing', async () => {
 
   const deleted = await request(app).delete('/admin/templates/abc');
   assert.equal(deleted.status, 404, `expected 404, got ${deleted.status}: ${JSON.stringify(deleted.body)}`);
+});
+
+test('registering, changing and removing a template is written to the audit log', async () => {
+  const { body } = await request(app).post('/admin/templates').send({ name: 'debian', node: '1~pve1', vmid: 9000 });
+  await request(app).put(`/admin/templates/${body.id}`).send({ name: 'debian-13', enabled: false });
+  await request(app).delete(`/admin/templates/${body.id}`);
+  await request(app).delete(`/admin/templates/${body.id}`);
+  const rows = await testDb.db.select().from(auditLog).orderBy(auditLog.id);
+  assert.deepEqual(rows.map((r) => [r.action, r.target, r.detail]), [
+    ['admin_create_template', 'debian', '1~pve1/9000'],
+    ['admin_update_template', 'debian-13', '1~pve1/9000; disabled'],
+    ['admin_delete_template', 'debian-13', '1~pve1/9000'],
+  ]);
 });

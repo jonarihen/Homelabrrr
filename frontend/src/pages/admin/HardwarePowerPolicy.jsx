@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import api from '../../api.js';
 import { manualPowerDurationRequest } from '../../utils/manualPowerDuration.js';
 import { POWER_MODES as modes, controlStatusLines, modeLabel, outcomeLabel, policyRequest } from '../../utils/powerPolicyView.js';
+import { displayNode } from '../../utils/nodeRef.js';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
 const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -104,7 +105,7 @@ export default function HardwarePowerPolicy({ connection, onConnectionChange }) 
     setPreview(null);
   });
   const control = (enable) => action(async () => {
-    if (enable && !await confirm('Enable live iLO Power Regulator changes for this physical server? The server and VMs stay running.')) return;
+    if (enable && !await confirm(`Enable live iLO Power Regulator changes for ${displayNode(connection.node_ref)}? The server and VMs stay running.`)) return;
     await api.post(`/admin/power-control/${connection.id}/${enable ? 'enable' : 'disable'}`, enable ? { acknowledgeLiveControl: true } : {});
     onConnectionChange({ ...connection, control_enabled: enable });
     setNotice(enable ? 'Live mode control enabled.' : 'Live mode control disabled. In-flight commands cannot be recalled.');

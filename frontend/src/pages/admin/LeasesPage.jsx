@@ -184,10 +184,10 @@ export default function LeasesPage() {
           <p className="text-sm text-gray-400 mt-1">Leases start at provisioning. Use “Backfill missing” to lease existing VMs.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto border border-gray-800 rounded-2xl">
-          <table className="w-full text-sm">
+        <div className="bg-gray-900 overflow-x-auto border border-gray-800 rounded-2xl">
+          <table className="name-stays w-full text-sm">
             <thead>
-              <tr className="bg-gray-900/80 text-left font-mono text-[11px] uppercase tracking-[0.12em] text-gray-500">
+              <tr className="text-left font-mono text-[11px] uppercase tracking-[0.12em] text-gray-500">
                 <th className="px-4 py-3">VM</th>
                 <th className="px-4 py-3">Owner</th>
                 <th className="px-4 py-3">Lease</th>
@@ -198,7 +198,7 @@ export default function LeasesPage() {
             </thead>
             <tbody className="divide-y divide-gray-800">
               {leases.map(row => (
-                <tr key={`${row.nodeRef}-${row.vmid}`} className="hover:bg-gray-900/40">
+                <tr key={`${row.nodeRef}-${row.vmid}`} className="hover:bg-gray-800/50">
                   <td className="px-4 py-3">
                     <div className="text-gray-200 font-medium">{row.name}</div>
                     <div className="font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">

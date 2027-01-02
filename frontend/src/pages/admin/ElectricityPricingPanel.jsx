@@ -112,7 +112,7 @@ export default function ElectricityPricingPanel() {
       <Field label="Reason"><input required {...text(ending, setEnding, 'reason')} className={inputClass} /></Field>
       <Actions>
         <button disabled={busy} className={btnPrimary}>End contract</button>
-        <button type="button" disabled={busy} onClick={async () => { if (await confirm({ message: 'Deactivate this electricity contract? Price-based power rules will fall back to the schedule until another configured contract is selected.', confirmLabel: 'Deactivate', danger: true })) action(() => api.post(`/admin/electricity-pricing/contracts/${selected}/deactivate`)); }} className={btnDanger}>Deactivate selected contract</button>
+        <button type="button" disabled={busy} onClick={async () => { if (await confirm({ message: `Deactivate the electricity contract ${selectedContract.label}? Price-based power rules will fall back to the schedule until another configured contract is selected.`, confirmLabel: 'Deactivate', danger: true })) action(() => api.post(`/admin/electricity-pricing/contracts/${selected}/deactivate`)); }} className={btnDanger}>Deactivate selected contract</button>
       </Actions>
     </form>}
     <form onSubmit={(e) => { e.preventDefault(); const body = { ...contract, fixedMonthlyOre: contract.fixedMonthlyOre === '' ? null : Number(contract.fixedMonthlyOre), validFrom: new Date(contract.validFrom).toISOString(), validTo: contract.validTo ? new Date(contract.validTo).toISOString() : null };

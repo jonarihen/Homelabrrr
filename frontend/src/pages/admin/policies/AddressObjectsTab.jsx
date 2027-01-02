@@ -51,7 +51,7 @@ export default function AddressObjectsTab({ objects, selectedFw }) {
 
       {showAddrForm && (
         <div className="border-t border-gray-700 bg-gray-800/30 px-5 py-4">
-          <div className="mb-3 grid grid-cols-3 gap-3">
+          <div className="mb-3 grid gap-3 sm:grid-cols-3">
             <input
               type="text"
               placeholder="Name (e.g. NET-10.10.5.0_24)"
