@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import VMCard from '../components/VMCard.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
@@ -22,6 +22,7 @@ export default function Dashboard() {
   const confirm = useConfirm();
   useDocumentTitle('My VMs');
   const { user } = useAuth();
+  const mayCreate = !!(user?.isAdmin || user?.canProvision || user?.canCreateVms);
   const navigate = useNavigate();
   const [vms, setVms] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -220,7 +221,7 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {(user?.isAdmin || user?.canProvision) && (
+            {mayCreate && (
               <button
                 onClick={() => navigate('/provision')}
                 className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-[0.12em] text-gray-950 bg-orange-600 hover:bg-orange-500 border border-orange-600 hover:border-orange-500 px-4 py-2 transition-colors"
@@ -493,10 +494,10 @@ export default function Dashboard() {
                 <path d="M8 21h8M12 17v4" strokeLinecap="round" />
               </svg>
             </div>
-            <p className="text-gray-400 font-medium">No VMs assigned</p>
-            {(user?.isAdmin || user?.canProvision || user?.canCreateVms) ? (
+            <p className="text-gray-100 font-medium">No VMs yet</p>
+            {mayCreate ? (
               <>
-                <p className="text-sm text-gray-400 mt-1">You have no virtual machines yet.</p>
+                <p className="text-sm text-gray-400 mt-1">You can create one yourself. It shows up here when it is ready.</p>
                 <button
                   onClick={() => navigate('/provision')}
                   className="mt-4 font-mono text-xs font-semibold uppercase tracking-[0.12em] text-gray-950 bg-orange-600 hover:bg-orange-500 px-4 py-2 transition-colors"
@@ -505,7 +506,10 @@ export default function Dashboard() {
                 </button>
               </>
             ) : (
-              <p className="text-sm text-gray-400 mt-1">Contact an admin to get access to virtual machines.</p>
+              <>
+                <p className="text-sm text-gray-400 mt-1">An administrator can assign you a VM, or let you create your own.</p>
+                <p className="text-sm text-gray-400 mt-1">Until then, you can <Link to="/ssh-keys" className="text-orange-400 hover:text-orange-300">add the SSH key</Link> you will sign in with.</p>
+              </>
             )}
           </div>
         ) : filteredVms.length === 0 ? (

@@ -4,7 +4,7 @@ import Layout from '../components/Layout.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
-import { routeNode } from '../utils/nodeRef.js';
+import { encodeNodeRef, routeNode, sameNode } from '../utils/nodeRef.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
 
 const OVERALL_STATES = {
@@ -37,6 +37,7 @@ export default function WelcomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const isAdmin = !!user?.isAdmin;
+  const mayCreate = !!(isAdmin || user?.canProvision || user?.canCreateVms);
 
   const [status, setStatus] = useState(null);
   const [statusError, setStatusError] = useState('');
@@ -398,6 +399,7 @@ export default function WelcomePage() {
                         className={`px-4 py-3 border-l-2 ${level.accent} border-b border-gray-800/60 last:border-b-0 ${!n.active ? 'opacity-40' : ''}`}
                       >
                         <NoticeContent notice={n} />
+                        <OwnVmsOnNode vms={vms} maintenance={status?.maintenance?.find((m) => m.noticeId === n.id)} />
                         {isAdmin && n.source === 'node_maintenance' ? (
                           <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
                             Auto-managed — closes when the node leaves maintenance (PVE Hosts)
@@ -432,9 +434,16 @@ export default function WelcomePage() {
                       <Stat value={stopped} label="Stopped" valueClass="text-gray-500" />
                     </div>
                     {vmList.length === 0 ? (
-                      <p className="px-4 py-4 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-400">
-                        No VMs assigned — contact an admin.
-                      </p>
+                      <div className="px-4 py-4 text-sm text-gray-400">
+                        <p className="text-gray-100">No VMs yet</p>
+                        {mayCreate ? <>
+                          <p className="mt-1">You can create one yourself.</p>
+                          <Link to="/provision" className="btn-primary mt-3 inline-block px-3 py-1.5 text-xs font-medium">Create your first VM</Link>
+                        </> : <>
+                          <p className="mt-1">An administrator can assign you a VM, or let you create your own.</p>
+                          <p className="mt-1">Until then, you can <Link to="/ssh-keys" className="text-orange-400 hover:text-orange-300">add the SSH key</Link> you will sign in with.</p>
+                        </>}
+                      </div>
                     ) : (
                       <>
                         {vmList.map(vm => (
@@ -636,6 +645,30 @@ function NoticeContent({ notice }) {
         <div className="notice-body text-sm text-gray-300 mt-2 wrap-anywhere" dangerouslySetInnerHTML={{ __html: notice.bodyHtml }} />
       ) : notice.body && <p className="text-sm text-gray-400 mt-1.5 whitespace-pre-wrap">{notice.body}</p>}
     </>
+  );
+}
+
+// A notice about a node says which of the reader's own VMs it concerns. People who
+// see every VM get a list without owners, so there it stays out.
+function OwnVmsOnNode({ vms, maintenance }) {
+  if (!maintenance) return null;
+  const node = encodeNodeRef(maintenance.hostId, maintenance.node);
+  const own = vms.filter((vm) => vm.assignmentId && sameNode(routeNode(vm), node));
+  if (!own.length) return null;
+  const shown = own.slice(0, own.length > 4 ? 3 : 4);
+  const last = own.length - 1;
+  return (
+    <p className="mt-2 border border-amber-500/40 px-3 py-2 text-sm text-amber-400">
+      {own.length === 1 ? 'Your VM ' : 'Your VMs '}
+      {shown.map((vm, i) => (
+        <span key={`${vm.node}-${vm.vmid}`}>
+          {i > 0 && (i === last ? ' and ' : ', ')}
+          <Link to={`/vm/${routeNode(vm)}/${vm.vmid}`} className="font-mono text-gray-100 underline decoration-gray-600 underline-offset-2 hover:text-orange-400">{vm.name || `VM ${vm.vmid}`}</Link>
+        </span>
+      ))}
+      {own.length > shown.length && ` and ${own.length - shown.length} more`}
+      {own.length === 1 ? ' is on this node.' : ' are on this node.'}
+    </p>
   );
 }
 

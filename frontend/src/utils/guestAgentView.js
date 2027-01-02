@@ -4,6 +4,7 @@ export const AGENT_STATES = {
   disabled: { label: 'Off', led: 'off' },
   stopped: { label: 'On, VM stopped', led: 'off' },
   restart_required: { label: 'Restart needed', led: 'warning' },
+  starting: { label: 'Starting', led: 'warning' },
   not_responding: { label: 'Not responding', led: 'warning' },
   forbidden: { label: 'No access', led: 'error' },
   running: { label: 'Running', led: 'ok' },

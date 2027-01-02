@@ -137,6 +137,7 @@ export default function GuestAgentSection({ agent, error, onReload, onConfigure,
             </div>
             <AgentInstallHelp />
           </>}
+          {agent.state === 'starting' && <p>The VM started a few minutes ago, and its agent has not answered yet. Its operating system, disk space and addresses appear here once it does. If nothing has answered after ten minutes, this shows how to install it.</p>}
           {agent.state === 'not_responding' && <>
             <p>The agent is on, but nothing answers inside the guest. It is probably not installed, not started, or the VM is still booting.</p>
             <p className="text-yellow-300">Until it runs, Shutdown and Reboot can time out, because Proxmox sends them through the agent. Install it, or turn it off under Settings.</p>
