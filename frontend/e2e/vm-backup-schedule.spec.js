@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 const plan = { time: '03:00', days: 127, timezone: 'Europe/Copenhagen', storage: 'nas', keep: 7, nextRunAt: '2030-01-03T02:00:00Z', stopped: '', lastRunAt: '2030-01-02T02:00:00Z', lastResult: 'ok', lastError: '' };
 
-async function openBackups(page, { schedule = null, canEdit = true, storages = ['nas', 'pbs'], refuse = '' } = {}) {
+async function openBackups(page, { schedule = null, canEdit = true, storages = ['nas', 'pbs'], refuse = '', on = true } = {}) {
   const seen = { schedule, sent: [], refuse, tasks: [], archives: [] };
   await page.route('**/api/**', (route) => {
     const request = route.request();
@@ -14,13 +14,13 @@ async function openBackups(page, { schedule = null, canEdit = true, storages = [
     if (path.endsWith('/config')) return json({});
     if (path.endsWith('/backup-storages')) return json(storages.map((storage) => ({ storage, type: 'nfs' })));
     if (path.endsWith('/backup-schedule')) {
-      if (method === 'GET') return json({ schedule: seen.schedule, canEdit });
+      if (method === 'GET') return json({ schedule: seen.schedule, enabled: on, canEdit });
       seen.sent.push([method, method === 'PUT' ? request.postDataJSON() : null]);
       if (method === 'PUT' && seen.refuse) return json({ error: seen.refuse }, 400);
       seen.schedule = method === 'DELETE' ? null : { ...plan, ...request.postDataJSON(), lastRunAt: null };
       return json({ ok: true });
     }
-    if (path.endsWith('/attention')) return json({ checkedAt: Date.now(), problems: [], backupReminder: true, canChange: canEdit });
+    if (path.endsWith('/attention')) return json({ checkedAt: Date.now(), problems: [], portalBackups: on, backupReminder: true, canChange: canEdit });
     if (path.endsWith('/backup-tasks')) return json(seen.tasks);
     if (path.endsWith('/backups')) return json(seen.archives);
     return json([]);
@@ -86,6 +86,22 @@ test('a backup that starts by itself shows up in the open list, and the ones it 
   seen.archives = [archive(3)]; // deleted a moment after the new one was there
   await page.clock.runFor(32_000);
   await expect(names).toHaveText([/2030_01_03/]);
+});
+
+test('where Proxmox looks after the backups, the tab offers no schedule, but says so to who has one', async ({ page }) => {
+  await openBackups(page, { on: false });
+  await expect(page.getByRole('heading', { name: 'Backups', exact: true })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page.getByText(/Automatic backups|Remind me of missing backups/)).toHaveCount(0);
+
+  await page.unrouteAll();
+  const seen = await openBackups(page, { on: false, schedule: plan });
+  await expect(page.getByText('Switched off: an administrator has turned automatic backups off for the whole portal.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Remove the backup schedule' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByText('Switched off:')).toHaveCount(0);
+  expect(seen.schedule).toBe(null);
 });
 
 test('without a storage there is nothing to set up, and viewers only look', async ({ page }) => {

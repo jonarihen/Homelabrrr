@@ -7,6 +7,7 @@ import { logAudit } from '../../utils/audit.ts';
 import { parsePlan } from '../../utils/backupPlan.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
+import { portalBackupsOn } from '../../utils/portalBackups.ts';
 import { nextRun } from '../../utils/schedule.ts';
 import { filterExposedStorages } from '../../utils/storageVisibility.ts';
 import { withVmPolicyWrite } from '../../utils/vmMigrationLock.ts';
@@ -29,7 +30,7 @@ router.get('/:node/:vmid/backup-schedule', async (req, res) => {
   if (!(await allowOp(req, node, vmid, 'vm.backups.list'))) return res.status(403).json({ error: 'Access denied' });
   try {
     const [row] = await db.select().from(vmBackupSchedules).where(ofVm(node, vmid)).limit(1);
-    res.json({ schedule: row ? serialize(row) : null, canEdit: await allowOp(req, node, vmid, op) });
+    res.json({ schedule: row ? serialize(row) : null, enabled: await portalBackupsOn(), canEdit: await allowOp(req, node, vmid, op) });
   } catch (err) { sendError(res, err); }
 });
 
@@ -39,6 +40,7 @@ router.put('/:node/:vmid/backup-schedule', async (req, res) => {
   const plan = parsePlan(req.body);
   if ('error' in plan) return res.status(400).json({ error: plan.error });
   try {
+    if (!await portalBackupsOn()) throw httpError(409, 'Automatic backups are switched off in this portal');
     const storages: { storage: string }[] = await filterExposedStorages(node, await getBackupStorages(node), req.session, vmid);
     if (!storages.some(({ storage }) => storage === plan.storage)) throw httpError(400, 'This storage cannot be used for backups of this VM');
     const values = { ...plan, user_id: req.session.userId, next_run_at: new Date(nextRun(Date.now(), plan)), stopped: '' };

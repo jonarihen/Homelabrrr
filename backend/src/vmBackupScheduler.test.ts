@@ -78,7 +78,9 @@ before(async () => {
   ({ closeDb } = await import('./db/client.ts'));
   scheduler = await import('./vmBackupScheduler.ts');
   const { encryptSecret } = await import('./utils/secrets.ts');
+  const { setSetting } = await import('./db/settings.ts');
   const { default: routes } = await import('./routes/vms.ts');
+  const { default: adminSettings } = await import('./routes/admin/settings.ts');
   const { db } = testDb;
   await db.insert(pveHosts).values({ id: 1, name: 'pve', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
   // Port 1 refuses, so mail stays in the queue where the test can read it.
@@ -88,10 +90,12 @@ before(async () => {
     ids[name] = row!.id;
     await db.insert(userEmails).values({ user_id: row!.id, address: `${name}@example.com`, verified_at: new Date(), topics: { activity: true } });
   }
+  await setSetting('portal_vm_backups', 'true');
   app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { ...session, username: 'x' } as any; next(); });
   app.use('/vms', routes);
+  app.use('/admin', adminSettings);
 });
 after(async () => {
   await scheduler.stopVmBackupScheduler();
@@ -215,6 +219,35 @@ test('a VM that moved to another node right after its backup loses neither the r
   const row = await read(id);
   assert.deepEqual([row.last_result, row.last_error, row.made.length], ['ok', '', 3]);
   assert.deepEqual(deleted, [first!.volid]);
+});
+
+test('switched off, nothing is started, deleted or set up, and nothing counts as missed afterwards', async () => {
+  const id = await due({ next_run_at: new Date(Date.now() - 7 * HOUR) });
+  const turn = (enabled: boolean) => request(app).put('/admin/vm-backups').send({ enabled });
+  assert.equal((await turn(false)).status, 403);
+  as('admin');
+  assert.equal((await turn(false)).status, 200);
+  as('owner');
+  await tick();
+  assert.deepEqual([sent, deleted], [[], []]);
+  assert.equal((await request(app).get(url)).body.enabled, false);
+  assert.equal((await request(app).put(url).send(plan)).status, 409);
+  // A backup somebody starts by hand is still followed.
+  assert.equal((await request(app).post(`/vms/${NODE}/100/backup`).send({ storage: 'nas' })).status, 200);
+  end();
+  await tick();
+  assert.deepEqual((await request(app).get(`/vms/${NODE}/100/backup-tasks`)).body.map((task: any) => task.status), ['ok']);
+  sent = [];
+
+  as('admin');
+  assert.equal((await turn(true)).status, 200);
+  assert.deepEqual((await request(app).get('/admin/vm-backups')).body, { enabled: true, schedules: 1 });
+  await tick();
+  assert.deepEqual(sent, []);
+  const row = await read(id);
+  assert.equal(row.last_result, '');
+  assert.ok(row.next_run_at!.getTime() > Date.now());
+  assert.ok(!(await subjects()).some((subject) => /missed|scheduled/.test(subject)));
 });
 
 test('a failed run deletes nothing and tells the owner once, whoever set it up', async () => {
@@ -361,7 +394,7 @@ test('it stops and says why when its maker lost the VM or the storage was closed
 });
 
 test('whoever may make and delete backups may schedule them; the rest may look', async () => {
-  assert.deepEqual((await request(app).get(url)).body, { schedule: null, canEdit: true });
+  assert.deepEqual((await request(app).get(url)).body, { schedule: null, enabled: true, canEdit: true });
   const saved = await request(app).put(url).send(plan);
   assert.equal(saved.status, 200);
   assert.deepEqual([saved.body.schedule.time, saved.body.schedule.keep, saved.body.schedule.storage], ['03:00', 2, 'nas']);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027-01-02 — Automatic backups stay off until you switch them on
+
+- The portal no longer offers backups at set times by itself. An administrator switches them on under Operations. While they are off, it starts and deletes no backups, does not read the lists of backups in the background, and reminds nobody of missing ones. That is right where Proxmox jobs or a Proxmox Backup Server take care of it.
+- A schedule that somebody had already set up does not run while it is off, and says so. Backups made by hand work as before.
+
+![The switch under Operations](docs/screenshots/changelog/2027-01-02-backups-switch.png)
+
 ## 2027-01-02 — Type a path, edit files and select several in Files
 
 - Click the path, or press `/` or Ctrl+L, to type where you want to go. Names are suggested as you type, Tab completes them, and `~`, `..` and pasted paths work. Recent folders are offered first.
