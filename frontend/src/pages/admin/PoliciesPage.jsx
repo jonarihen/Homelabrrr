@@ -3,15 +3,18 @@ import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
+import { usePhone } from '../../utils/touchDevice.js';
 import GraphLegend from './policies/GraphLegend.jsx';
 import usePoliciesData from './policies/usePoliciesData.js';
 import usePolicyObjects from './policies/usePolicyObjects.js';
 import usePolicyMesh from './policies/usePolicyMesh.js';
 import PolicyMeshCanvas from './policies/PolicyMeshCanvas.jsx';
+import PolicyList from './policies/PolicyList.jsx';
 import PolicyRulesTab from './policies/PolicyRulesTab.jsx';
 import AddressObjectsTab from './policies/AddressObjectsTab.jsx';
 import ServiceObjectsTab from './policies/ServiceObjectsTab.jsx';
 import CreatePolicyModal from './policies/CreatePolicyModal.jsx';
+import { describeServices } from './policies/services.js';
 
 export default function PoliciesPage() {
   const confirm = useConfirm();
@@ -32,14 +35,17 @@ export default function PoliciesPage() {
   const objects = usePolicyObjects({ selectedFw, canManageObjects });
   const { activeTab, setActiveTab } = objects;
 
-  const mesh = usePolicyMesh({ vlans, policies, srcVlan, loading });
+  // Too little room for the mesh: a list instead. The canvas mounts again when
+  // the phone is no longer one, so the mesh sets itself up like after loading.
+  const phone = usePhone();
+  const mesh = usePolicyMesh({ vlans, policies, srcVlan, loading: loading || phone });
   const { dragRef, setDragOverrides, linePopover, setLinePopover, peerTags, selectedLineCount } = mesh;
 
   // Esc walks back one step: modal → line popover → source selection
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== 'Escape') return;
-      if (showModal) { cancelSelection(); return; }
+      if (showModal) { closeCreate(); return; }
       if (linePopover) { setLinePopover(null); return; }
       if (srcVlan) cancelSelection();
     };
@@ -66,6 +72,10 @@ export default function PoliciesPage() {
       cancelSelection();
       return;
     }
+    startCreate(vlan);
+  };
+
+  const startCreate = (vlan) => {
     setDstVlan(vlan);
     setSelectedServices(new Set(['ALL']));
     setBidirectional(false);
@@ -81,6 +91,14 @@ export default function PoliciesPage() {
     setDragOverrides({});
   };
 
+  // The list keeps its network, so the next policy from there is one tap away.
+  const closeCreate = () => {
+    if (!phone) { cancelSelection(); return; }
+    setDstVlan(null);
+    setShowModal(false);
+    setError('');
+  };
+
   const createPolicy = async () => {
     setCreating(true);
     setError('');
@@ -93,7 +111,7 @@ export default function PoliciesPage() {
         action: 'accept',
         bidirectional,
       });
-      cancelSelection();
+      closeCreate();
       loadData();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to create policy');
@@ -103,7 +121,15 @@ export default function PoliciesPage() {
   };
 
   const deletePolicy = async (policyId) => {
-    if (!await confirm({ message: 'Delete this policy?', confirmLabel: 'Delete', danger: true })) return;
+    const policy = policies.find((p) => p.policyid === policyId);
+    const from = policy?.srcVlan?.name || policy?.srcintf;
+    const to = policy?.isInternet ? 'the internet' : policy?.dstVlan?.name || policy?.dstintf;
+    if (!await confirm({
+      title: `Delete the policy from ${from} to ${to}?`,
+      message: `It ${policy?.action === 'accept' ? 'allows' : 'blocks'} ${describeServices(policy?.service)} from ${from} to ${to}, and stops doing so right away.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })) return;
     try {
       await api.delete(`/admin/policies/${policyId}?firewallId=${selectedFw}`);
       setLinePopover(null);
@@ -128,18 +154,18 @@ export default function PoliciesPage() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="space-y-3">
               <div>
-                <h1 className="aaris-display text-xl text-gray-100">Policy Mesh</h1>
+                <h1 className="aaris-display text-xl text-gray-100">{phone ? 'Policies' : 'Policy Mesh'}</h1>
                 <p className="mt-1 text-sm text-slate-400">
-                  {srcVlan
+                  {phone ? 'What each network may reach.' : srcVlan
                     ? `Source locked on ${srcVlan.name}. Existing peers pull inward so you can see the neighborhood before choosing a destination.`
                     : 'Choose a source VLAN to pull its existing peers into focus, then click a destination to define the rule.'}
                 </p>
               </div>
-              <GraphLegend usedServices={usedServices} hasDeny={hasDeny} />
+              {!phone && <GraphLegend usedServices={usedServices} hasDeny={hasDeny} />}
             </div>
 
             <div className="flex flex-col gap-3 sm:flex-row">
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-sm">
+              {!phone && <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-sm">
                 <p className="text-[11px] uppercase tracking-[0.22em] text-slate-500">Selection</p>
                 <p className="mt-1 font-medium text-white">
                   {srcVlan ? srcVlan.name : 'No source selected'}
@@ -149,7 +175,7 @@ export default function PoliciesPage() {
                     ? `${peerTags.size} linked VLANs, ${selectedLineCount || 0} visible routes`
                     : `${vlans.length} VLANs in this firewall mesh`}
                 </p>
-              </div>
+              </div>}
 
               <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-sm">
                 <p className="text-[11px] uppercase tracking-[0.22em] text-slate-500">Firewall</p>
@@ -157,7 +183,8 @@ export default function PoliciesPage() {
                   <select
                     value={selectedFw || ''}
                     onChange={e => { setSelectedFw(parseInt(e.target.value, 10)); cancelSelection(); }}
-                    className="mt-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"
+                    aria-label="Firewall"
+                    className="mt-1 max-md:w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"
                   >
                     {firewalls.map(fw => <option key={fw.id} value={fw.id}>{fw.name}</option>)}
                   </select>
@@ -168,18 +195,30 @@ export default function PoliciesPage() {
             </div>
           </div>
 
-          <PolicyMeshCanvas
-            mesh={mesh}
-            vlans={vlans}
-            srcVlan={srcVlan}
-            dstVlan={dstVlan}
-            policiesLoading={policiesLoading}
-            onCardClick={handleCardClick}
-            onDeletePolicy={deletePolicy}
-          />
+          {phone ? (
+            <PolicyList
+              vlans={vlans}
+              policies={policies}
+              srcVlan={srcVlan}
+              loading={policiesLoading}
+              onSource={setSrcVlan}
+              onAllow={startCreate}
+              onDelete={deletePolicy}
+            />
+          ) : (
+            <PolicyMeshCanvas
+              mesh={mesh}
+              vlans={vlans}
+              srcVlan={srcVlan}
+              dstVlan={dstVlan}
+              policiesLoading={policiesLoading}
+              onCardClick={handleCardClick}
+              onDeletePolicy={deletePolicy}
+            />
+          )}
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-2">
+        {!phone && <div className="grid gap-4 lg:grid-cols-2">
           <div className="rounded-3xl border border-gray-800 bg-gray-900/90 p-5">
             <p className="text-[11px] uppercase tracking-[0.24em] text-slate-500">How To Read It</p>
             <div className="mt-3 space-y-3 text-sm text-slate-300">
@@ -213,11 +252,11 @@ export default function PoliciesPage() {
               <p className="mt-3 text-sm text-slate-500">No VLAN selected. Click any node in the mesh to start routing from that source.</p>
             )}
           </div>
-        </div>
+        </div>}
       </div>
 
       <div className="overflow-hidden rounded-3xl border border-gray-800 bg-gray-900">
-        <div className="flex border-b border-gray-800">
+        <div className="flex overflow-x-auto border-b border-gray-800">
           {[
             { id: 'rules', label: 'Policies', count: policies.length },
             ...(canManageObjects ? [
@@ -228,7 +267,7 @@ export default function PoliciesPage() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`relative px-5 py-3 text-sm font-medium transition-colors ${
+              className={`relative shrink-0 px-5 max-sm:px-3 py-3 text-sm font-medium transition-colors ${
                 activeTab === tab.id ? 'text-white' : 'text-gray-500 hover:text-gray-300'
               }`}
             >
@@ -248,6 +287,7 @@ export default function PoliciesPage() {
 
       {showModal && srcVlan && dstVlan && (
         <CreatePolicyModal
+          firewallId={selectedFw}
           srcVlan={srcVlan}
           dstVlan={dstVlan}
           selectedServices={selectedServices}
@@ -256,7 +296,7 @@ export default function PoliciesPage() {
           setBidirectional={setBidirectional}
           creating={creating}
           error={error}
-          onCancel={cancelSelection}
+          onCancel={closeCreate}
           onCreate={createPolicy}
         />
       )}

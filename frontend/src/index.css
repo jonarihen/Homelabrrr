@@ -148,6 +148,21 @@ html:has(.xterm), html:has(.xterm) body { overscroll-behavior: none; }
   50%      { opacity: 0.35; }
 }
 
+/* A table that scrolls sideways on a small screen keeps its first column in
+   place: it says which row the buttons at the other end belong to. */
+@media (width < 64rem) {
+  .name-stays > * > tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 7rem;
+    max-width: 40vw;
+    overflow-wrap: break-word;
+    background: var(--bg-raise);
+    box-shadow: 1px 0 0 var(--line);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }

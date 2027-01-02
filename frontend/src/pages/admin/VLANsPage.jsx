@@ -167,7 +167,7 @@ export default function VLANsPage() {
         </div>
       ) : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="name-stays w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-500 text-xs uppercase tracking-wider">
                 <th className="text-left px-4 py-3">Tag</th>
@@ -567,6 +567,7 @@ function SyncModal({ vlan, firewalls, onClose, onSaved }) {
   const toast = useToast();
   const [syncs, setSyncs]     = useState(vlan.firewallSync || []);
   const [syncing, setSyncing] = useState(false);
+  const confirm = useConfirm();
   const [removing, setRemoving] = useState(null);
   const [error, setError]     = useState('');
   const [results, setResults] = useState(null);
@@ -594,6 +595,12 @@ function SyncModal({ vlan, firewalls, onClose, onSaved }) {
   };
 
   const removeSync = async (firewallId) => {
+    const firewall = firewalls.find((fw) => fw.id === firewallId)?.name || 'the firewall';
+    if (!await confirm({
+      title: `Remove ${vlan.name} from ${firewall}?`,
+      message: `The interface of VLAN ${vlan.tag}, its DHCP server, its rules and its port forwards are deleted on ${firewall}. VMs in this network lose their connection.`,
+      confirmLabel: 'Remove from firewall', danger: true,
+    })) return;
     setRemoving(firewallId);
     try {
       await api.delete(`/admin/vlans/${vlan.id}/sync/${firewallId}`);

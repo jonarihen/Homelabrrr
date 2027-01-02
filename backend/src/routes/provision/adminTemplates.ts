@@ -6,6 +6,7 @@ import { isUniqueViolation } from '../../db/errors.ts';
 import { getAllVMs, getVMConfig } from '../../proxmox.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { sendError } from '../../utils/httpError.ts';
+import { logAudit } from '../../utils/audit.ts';
 import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
 import { canonicalVmid } from '../../utils/validation.ts';
 import { vmAssignees } from '../../utils/vmAccess.ts';
@@ -114,6 +115,7 @@ router.post('/admin/templates', requirePermission('can_manage_templates'), async
       default_storage: defaultStorage || 'local-lvm',
       cloud_init: !!cloudInit,
     }).returning({ id: vmTemplates.id });
+    await logAudit(req, 'admin_create_template', String(name), `${node}/${sourceVmid}`);
     res.json({ id: r.id });
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -128,7 +130,7 @@ router.put('/admin/templates/:id', requirePermission('can_manage_templates'), as
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Template not found' });
-  await db.update(vmTemplates).set({
+  const updated = await db.update(vmTemplates).set({
     name, description: description || '',
     default_cores: parseInt(defaultCores) || 2,
     default_memory: parseInt(defaultMemory) || 2048,
@@ -136,14 +138,16 @@ router.put('/admin/templates/:id', requirePermission('can_manage_templates'), as
     default_storage: defaultStorage || 'local-lvm',
     cloud_init: !!cloudInit,
     enabled: enabled !== false,
-  }).where(eq(vmTemplates.id, id));
+  }).where(eq(vmTemplates.id, id)).returning({ node: vmTemplates.node, vmid: vmTemplates.vmid });
+  for (const t of updated) await logAudit(req, 'admin_update_template', String(name), `${t.node}/${t.vmid}; ${enabled !== false ? 'enabled' : 'disabled'}`);
   res.json({ ok: true });
 });
 
 router.delete('/admin/templates/:id', requirePermission('can_manage_templates'), async (req: any, res: any) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Template not found' });
-  await db.delete(vmTemplates).where(eq(vmTemplates.id, id));
+  const deleted = await db.delete(vmTemplates).where(eq(vmTemplates.id, id)).returning();
+  for (const t of deleted) await logAudit(req, 'admin_delete_template', t.name, `${t.node}/${t.vmid}`);
   res.json({ ok: true });
 });
 

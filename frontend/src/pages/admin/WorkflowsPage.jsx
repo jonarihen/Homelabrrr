@@ -83,15 +83,16 @@ function StepCard({ step, index, count, actionDef, actions, onChange, onMove, on
       onDrop={(e) => onDrop(e, index)}
       className={`${panel} p-3`}
     >
-      <div className="flex items-center gap-2">
-        <span className="cursor-grab select-none px-1 font-mono text-gray-600" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+      {/* On a phone: number and buttons first, then the type and the name on lines of their own. */}
+      <div className="flex items-center gap-2 max-sm:flex-wrap">
+        <span className="cursor-grab select-none px-1 font-mono text-gray-600 pointer-coarse:hidden" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
         <span className={`${label} text-orange-500`}>{String(index + 1).padStart(2, '0')}</span>
         <select value={step.action} onChange={(e) => onChange({ ...step, action: e.target.value, params: defaultParams(actions.find((a) => a.action === e.target.value)) })}
-          className={`${inputMono} max-w-[16rem]`} aria-label="Step action">
+          className={`${inputMono} sm:max-w-[16rem] max-sm:order-1`} aria-label="Step action">
           {actions.map((a) => <option key={a.action} value={a.action}>{a.label}</option>)}
         </select>
         <input type="text" value={step.step_key || ''} onChange={(e) => onChange({ ...step, step_key: e.target.value })}
-          placeholder="step key" aria-label="Step key" className={`${inputMono} w-28`} />
+          placeholder="step key" aria-label="Step key" className={`${inputMono} sm:w-28 max-sm:order-1`} />
         <div className="ml-auto flex items-center gap-1">
           <button onClick={() => onMove(index, -1)} disabled={index === 0} className={btnGhost} aria-label="Move up">↑</button>
           <button onClick={() => onMove(index, 1)} disabled={index === count - 1} className={btnGhost} aria-label="Move down">↓</button>
@@ -156,7 +157,7 @@ function CallList({ calls }) {
         <div key={i} className="border border-gray-800 bg-gray-950 px-2.5 py-1.5 font-mono text-[11px]">
           <div className="flex items-center gap-2">
             <span className="text-orange-500">{c.method}</span>
-            <span className="text-gray-300">/api/v2/{c.path}</span>
+            <span className="min-w-0 break-all text-gray-300">/api/v2/{c.path}</span>
             {c.scope && <span className="text-gray-400">· {c.scope}</span>}
           </div>
           {c.summary && <div className="mt-0.5 text-gray-500">{c.summary}</div>}

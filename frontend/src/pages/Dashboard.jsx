@@ -155,9 +155,10 @@ export default function Dashboard() {
 
   const executeBulkAction = useCallback(async (action) => {
     if (selectedVms.length === 0) return;
-    const label = action === 'start' ? 'Starting' : action === 'stop' ? 'Stopping' : 'Shutting down';
-    const confirmMsg = `${label} ${selectedVms.length} VM${selectedVms.length > 1 ? 's' : ''}. Continue?`;
-    if (!await confirm(confirmMsg)) return;
+    const verb = action === 'start' ? 'Start' : action === 'stop' ? 'Stop' : 'Shut down';
+    const names = selectedVms.map(vm => vm.name || `VM ${vm.vmid}`);
+    const title = names.length === 1 ? `${verb} ${names[0]}?` : `${verb} ${names.length} VMs?`;
+    if (!await confirm({ title, message: names.length === 1 ? '' : names.join(', '), confirmLabel: verb })) return;
 
     setBulkLoading(true);
     setBulkError('');

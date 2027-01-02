@@ -53,7 +53,7 @@ export default function ServiceObjectsTab({ objects, selectedFw }) {
 
       {showSvcForm && (
         <div className="border-t border-gray-700 bg-gray-800/30 px-5 py-4">
-          <div className="mb-3 grid grid-cols-4 gap-3">
+          <div className="mb-3 grid gap-3 sm:grid-cols-4">
             <input
               type="text"
               placeholder="Name"

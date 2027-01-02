@@ -128,7 +128,7 @@ export default function RolesPage() {
         </div>
       ) : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="name-stays w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-500 text-xs uppercase tracking-wider">
                 <th className="text-left px-4 py-3">Role</th>
@@ -320,12 +320,13 @@ function RoleModal({ role, prefill, onClose, onSaved }) {
     ? changes.length > 0
     : JSON.stringify({ ...draft, permissions: [...perms].sort() }) !== JSON.stringify(initial) || !!prefill;
 
+  const discardQuestion = editing ? `Discard unsaved changes to the role ${role.name}?` : 'Discard this new role?';
   const requestClose = async () => {
-    if (dirty && !saving && !await confirm({ message: 'Discard unsaved changes to this role?', confirmLabel: 'Discard', danger: true })) return;
+    if (dirty && !saving && !await confirm({ message: discardQuestion, confirmLabel: 'Discard', danger: true })) return;
     onClose();
   };
 
-  useUnsavedChangesGuard(dirty && !saving, 'Discard unsaved changes to this role?');
+  useUnsavedChangesGuard(dirty && !saving, discardQuestion);
 
   const toggle = (key) => {
     setPerms(prev => {

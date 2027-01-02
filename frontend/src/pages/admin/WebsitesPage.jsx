@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import Modal from '../../components/Modal.jsx';
+import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
 const inputCls = 'w-full bg-gray-800 border border-gray-700/50 rounded-xl px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-all';
 const selectCls = inputCls;
@@ -18,6 +19,7 @@ function defaultForm() {
 
 export default function AdminWebsitesPage() {
   useDocumentTitle('Websites');
+  const confirm = useConfirm();
   const [servers, setServers] = useState([]);
   const [statuses, setStatuses] = useState({});
   const [sites, setSites] = useState([]);
@@ -99,7 +101,13 @@ export default function AdminWebsitesPage() {
     } finally { setSaving(false); }
   };
 
-  const remove = async (id) => {
+  const remove = async ({ id, name }) => {
+    if (!await confirm({
+      title: `Delete ${name}?`,
+      message: 'The portal forgets the address and keys of this Caddy server. The server itself is not changed. Published sites have to be removed first.',
+      confirmLabel: 'Delete server',
+      danger: true,
+    })) return;
     setError('');
     try { await api.delete(`/websites/servers/${id}`); load(); }
     catch (e) { setError(e.response?.data?.error || 'Failed to delete'); }
@@ -132,9 +140,9 @@ export default function AdminWebsitesPage() {
     } catch (e) { setError(e.response?.data?.error || 'Failed to assign'); }
   };
 
-  const [confirmDeleteSite, setConfirmDeleteSite] = useState(null);
   const deleteSite = async (site) => {
-    try { await api.delete(`/websites/admin/sites/${site.id}`); setConfirmDeleteSite(null); load(); }
+    if (!await confirm({ title: `Delete ${site.domain}?`, message: 'The address stops working. The VM behind it is not changed.', confirmLabel: 'Delete site', danger: true })) return;
+    try { await api.delete(`/websites/admin/sites/${site.id}`); load(); }
     catch (e) { setError(e.response?.data?.error || 'Failed to delete'); }
   };
 
@@ -252,10 +260,10 @@ export default function AdminWebsitesPage() {
                   <button onClick={() => openImport(s)} className="text-xs text-gray-400 hover:text-white px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 transition-colors" title="Read the Caddy config and import pre-existing sites">
                     Import sites
                   </button>
-                  <button onClick={() => openEdit(s)} className="text-gray-500 hover:text-white p-1.5 rounded-lg hover:bg-gray-800 transition-colors" aria-label="Edit">
+                  <button onClick={() => openEdit(s)} className="text-gray-500 hover:text-white p-1.5 rounded-lg hover:bg-gray-800 transition-colors" aria-label={`Edit ${s.name}`}>
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" /></svg>
                   </button>
-                  <button onClick={() => remove(s.id)} className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-red-500/10 transition-colors" aria-label="Delete">
+                  <button onClick={() => remove(s)} className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg hover:bg-red-500/10 transition-colors" aria-label={`Delete ${s.name}`}>
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166M18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165" /></svg>
                   </button>
                 </div>
@@ -302,14 +310,7 @@ export default function AdminWebsitesPage() {
                     </select>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    {confirmDeleteSite === site.id ? (
-                      <span className="inline-flex gap-1">
-                        <button onClick={() => deleteSite(site)} className="text-xs text-red-400 hover:text-red-300 px-2 py-1 rounded hover:bg-red-500/10">Confirm</button>
-                        <button onClick={() => setConfirmDeleteSite(null)} className="text-xs text-gray-500 hover:text-gray-300 px-2 py-1 rounded hover:bg-gray-800">Cancel</button>
-                      </span>
-                    ) : (
-                      <button onClick={() => setConfirmDeleteSite(site.id)} className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors">Delete</button>
-                    )}
+                    <button onClick={() => deleteSite(site)} className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors">Delete</button>
                   </td>
                 </tr>
               ))}

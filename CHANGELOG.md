@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-02 — Admin pages on a phone, and a clearer audit log
+
+- **Audit log:** local time, a search by VM or target, and names in any case. Technical entries stay hidden until you ask for them. Changes to a role's limits and to templates are recorded now.
+- **On a phone** you can drain a node from PVE Hosts, Policies is a list, the steps of a workflow are readable, and wide tables keep the name in view.
+- **Policies can use the firewall's own service objects**, such as `postgres`, instead of "All TCP".
+- **Questions before deleting** name what is deleted. Passkeys, published sites and a network on a firewall ask now too.
+- **New recovery codes** ask first when unused ones would stop working.
+- VM totals include containers everywhere.
+
+![The audit log with its filters](docs/screenshots/changelog/2027-01-02-audit-log.png)
+![PVE Hosts on a phone](docs/screenshots/changelog/2027-01-02-pve-hosts-phone.png)
+![Policies as a list on a phone](docs/screenshots/changelog/2027-01-02-policies-phone.png)
+![Choosing a service object for a policy](docs/screenshots/changelog/2027-01-02-policy-services.png)
+![A question that names the user](docs/screenshots/changelog/2027-01-02-delete-question.png)
+![The question before replacing recovery codes](docs/screenshots/changelog/2027-01-02-recovery-codes.png)
+![Workflow steps on a phone](docs/screenshots/changelog/2027-01-02-workflows-phone.png)
+![Users on a phone](docs/screenshots/changelog/2027-01-02-admin-table-phone.png)
+
 ## 2027-01-02 — Files you can trust
 
 - Uploading a file that is already in the folder asks first: replace it, keep both, or skip it. Before, it was overwritten without a word.
