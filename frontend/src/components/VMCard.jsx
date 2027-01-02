@@ -1,8 +1,10 @@
 import { Link, useNavigate } from 'react-router-dom';
 import StatusBadge from './StatusBadge.jsx';
 import LeaseBadge from './LeaseBadge.jsx';
+import VmOwners from './VmOwners.jsx';
 import { displayNode, routeNode } from '../utils/nodeRef.js';
 import { sleepLabel } from '../utils/schedule.js';
+import { isNobodys } from '../utils/vmOwners.js';
 
 function fmt(bytes) {
   if (!bytes) return '—';
@@ -74,6 +76,8 @@ export default function VMCard({ vm, selected, onSelect }) {
               IP <span className="text-gray-300 select-all">{vm.detectedIp}</span>
             </p>
           )}
+          {vm.owners?.length > 0 && <p className="mt-1 text-xs text-gray-400">Belongs to <VmOwners vm={vm} /></p>}
+          {isNobodys(vm) && <p className="mt-1 text-xs text-gray-400">Nobody’s</p>}
           {vm.lease && <LeaseBadge lease={vm.lease} className="mt-1.5" />}
           {vm.schedule?.enabled && (
             <span

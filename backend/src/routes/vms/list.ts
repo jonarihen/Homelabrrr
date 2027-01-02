@@ -4,7 +4,8 @@ import { db } from '../../db/client.ts';
 import { vmSchedules, pveHosts, vmDetectedIps } from '../../db/schema/index.ts';
 import { getVMStatus, getAllVMs, getLXCStatus } from '../../proxmox.ts';
 import { sendError } from '../../utils/httpError.ts';
-import { assignedVmNodes, userSeesAllVms } from '../../utils/vmAccess.ts';
+import { assignedVmNodes, userSeesAllVms, vmAssignees } from '../../utils/vmAccess.ts';
+import { allVmOwners, ownerTeller, rowsByVm } from '../../utils/vmDirectory.ts';
 import { summarizeLease } from '../../utils/leases.ts';
 import { decodeNodeRef, nodeLookupCandidates } from '../../utils/nodeRef.ts';
 import { scheduleBadge } from '../../utils/schedule.ts';
@@ -62,11 +63,14 @@ router.get('/', async (req, res) => {
   if (await userSeesAllVms(userId, !!req.session.isAdmin)) {
     try {
       const vms = await getAllVMs();
+      const [tell, owners] = await Promise.all([ownerTeller({ userId, isAdmin: !!req.session.isAdmin }), allVmOwners()]);
+      const ownersOf = rowsByVm(vms, owners);
       const withLease = await Promise.all(vms.map(async (vm) => {
         const identity = serializeNodeIdentity(vm.nodeRef || vm.node);
         return {
           ...vm,
           ...identity,
+          ...tell(ownersOf(vm)),
           lease: await summarizeLease(identity.nodeRef, vm.vmid),
         };
       }));
@@ -84,13 +88,13 @@ router.get('/', async (req, res) => {
     const hostName = await hostNameForNode(a.node);
     try {
       const status = await getVMStatus(a.node, a.vmid);
-      return { ...status, ...nodeIdentity, hostName, assignmentId: a.id, lease, type: 'qemu' };
+      return { ...status, ...nodeIdentity, hostName, assignmentId: a.id, mine: true, lease, type: 'qemu' };
     } catch {
       try {
         const status = await getLXCStatus(a.node, a.vmid);
-        return { ...status, ...nodeIdentity, hostName, assignmentId: a.id, lease, type: 'lxc' };
+        return { ...status, ...nodeIdentity, hostName, assignmentId: a.id, mine: true, lease, type: 'lxc' };
       } catch {
-        return { vmid: a.vmid, ...nodeIdentity, hostName, name: `VM ${a.vmid}`, status: 'error', assignmentId: a.id, lease };
+        return { vmid: a.vmid, ...nodeIdentity, hostName, name: `VM ${a.vmid}`, status: 'error', assignmentId: a.id, mine: true, lease };
       }
     }
   }));
@@ -111,10 +115,12 @@ router.get('/:node/:vmid/status', async (req, res) => {
     const hostName = await hostNameForNode(node);
     // Lets the UI hide Delete from users who can see but not own the VM.
     const canDelete = await allowOp(req, node, vmid, 'vm.delete');
+    const tell = await ownerTeller({ userId: req.session.userId, isAdmin: !!req.session.isAdmin });
+    const extra = { lease, canDelete, ...tell(await vmAssignees(node, Number(vmid))) };
     try {
-      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', lease, canDelete });
+      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', ...extra });
     } catch {
-      res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', lease, canDelete });
+      res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', ...extra });
     }
   } catch (err) {
     sendError(res, err);

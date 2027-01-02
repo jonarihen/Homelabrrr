@@ -18,6 +18,7 @@ import {
 import { assignedUnderAnyAlias, pAssignments, refusedSelfGrant, serializeNodeIdentity } from './shared.ts';
 import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
 import { canonicalVmid } from '../../utils/validation.ts';
+import { allVmOwners, rowsByVm } from '../../utils/vmDirectory.ts';
 
 const router = Router();
 
@@ -26,30 +27,14 @@ const router = Router();
 router.get('/vms', pAssignments, async (req, res) => {
   try {
     const vms = await getAllVMs();
-    const assignments = await db.select({
-      id: vmAssignments.id, user_id: vmAssignments.user_id, node: vmAssignments.node, vmid: vmAssignments.vmid,
-      username: users.username,
-    }).from(vmAssignments).innerJoin(users, eq(users.id, vmAssignments.user_id));
-    const rawVmCounts = new Map();
-    vms.forEach(vm => {
-      const key = `${vm.node}-${vm.vmid}`;
-      rawVmCounts.set(key, (rawVmCounts.get(key) || 0) + 1);
-    });
-
-    const assignedMap = new Map(assignments.map(a => [`${a.node}-${a.vmid}`, a]));
-
-    const enriched = vms.map(vm => {
-      const exactKey = `${vm.nodeRef || vm.node}-${vm.vmid}`;
-      const rawKey = `${vm.node}-${vm.vmid}`;
-      const assignment = assignedMap.get(exactKey)
-        || (rawVmCounts.get(rawKey) === 1 ? assignedMap.get(rawKey) : null)
-        || null;
+    const ownerOf = rowsByVm(vms, await allVmOwners());
+    const enriched = vms.map((vm) => {
+      const [owner] = ownerOf(vm);
       return {
         ...vm,
-        assignment,
+        assignment: owner ? { id: owner.id, user_id: owner.userId, node: owner.node, vmid: owner.vmid, username: owner.username } : null,
       };
     });
-
     res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: sanitizeError(err.message) });

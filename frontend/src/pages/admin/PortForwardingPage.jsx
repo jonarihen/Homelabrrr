@@ -6,6 +6,8 @@ import { displayNode, routeNode } from '../../utils/nodeRef.js';
 import { shortenVipName, PORT_FORWARD_NAME_MAX } from '../../utils/vipName.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
+import VmOwners from '../../components/VmOwners.jsx';
+import { TextLink } from '../../components/sections.jsx';
 
 const inputCls = 'w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 focus:ring-1 focus:ring-blue-500 focus:border-blue-500';
 
@@ -712,6 +714,12 @@ export default function PortForwardingPage() {
                     </td>
                     <td className="px-4 py-3 text-sm font-mono text-gray-300">
                       {v.mappedip}:{v.mappedport}
+                      {v.vms?.map((vm) => (
+                        <p key={`${vm.node}/${vm.vmid}`} className="mt-1 font-sans text-xs text-gray-400">
+                          <TextLink to={`/vm/${vm.node}/${vm.vmid}`}>{vm.name}</TextLink>
+                          {vm.owners && <>, belongs to <VmOwners vm={vm} /></>}
+                        </p>
+                      ))}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {v.managed ? (

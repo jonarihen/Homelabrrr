@@ -1,4 +1,5 @@
 import { useCallback, useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import Modal from '../../components/Modal.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
@@ -26,6 +27,14 @@ export default function UsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [manageUser, setManageUser] = useState(null);
   const [error, setError]           = useState('');
+
+  // A name elsewhere in the portal leads here: /admin/users?user=12
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('user');
+  useEffect(() => {
+    const user = users.find((u) => String(u.id) === asked);
+    if (user && (canGrantPrivileges || !user.is_admin)) setManageUser(user);
+  }, [asked, users, canGrantPrivileges]);
 
   const load = async () => {
     try {
@@ -240,7 +249,7 @@ export default function UsersPage() {
           allVLANs={allVLANs}
           roles={roles}
           usage={usage[manageUser.id]}
-          onClose={() => { setManageUser(null); load(); }}
+          onClose={() => { setManageUser(null); setParams({}, { replace: true }); load(); }}
         />
       )}
     </div>
