@@ -25,7 +25,7 @@ import { generateApiToken, hashApiToken } from '../utils/apiTokens.ts';
 import { effectivePermissions } from '../utils/permissions.ts';
 import { hashInviteToken, inviteStatus, summarizeInvitePreset } from '../utils/invites.ts';
 import type { MemberVm, StoredInvitePreset } from '../utils/invites.ts';
-import { createMember, stillTheSameVms, tagMemberVms } from '../services/members.ts';
+import { createMember, MemberError, stillTheSameVms, tagMemberVms } from '../services/members.ts';
 import { apiTokenGuide } from '../utils/apiTokenCalls.ts';
 import { API_TOKEN_SCOPES } from '../utils/apiTokenScopes.ts';
 import { validateObject, validatePassword, validateUsername } from '../utils/validation.ts';
@@ -445,7 +445,13 @@ router.post('/invite/:token', inviteLimiter, async (req, res, next) => {
     return res.status(400).json({ error: 'That username is not available', field: 'username' });
   }
 
-  const { vms: wanted, gone } = await stillTheSameVms(preset.vms);
+  let checked;
+  try { checked = await stillTheSameVms(preset.vms); }
+  catch (err) {
+    if (err instanceof MemberError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  const { vms: wanted, gone } = checked;
   const hash = await bcrypt.hash(password, 10);
   const require2fa = !!invite!.require_2fa;
 

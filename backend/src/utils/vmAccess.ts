@@ -242,13 +242,14 @@ export async function vmAssignees(node: string, vmid: number): Promise<{ userId:
 // True when an existing row already stands for the same guest, under this node
 // ref or the other spelling of it (bare legacy name vs "<hostId>~<node>").
 export async function assignedUnderAnyAlias(executor: DbOrTx, nodeRef: string, vmid: number) {
-  const requested = decodeNodeRef(nodeRef);
   const rows = await executor.select({ node: vmAssignments.node }).from(vmAssignments).where(eq(vmAssignments.vmid, vmid));
-  return rows.some((row) => {
-    const existing = decodeNodeRef(row.node);
-    if (row.node === nodeRef) return true;
-    return existing.nodeName === requested.nodeName && (existing.hostId === null || requested.hostId === null);
-  });
+  return rows.some((row) => sameNode(row.node, nodeRef));
+}
+
+/** Whether two spellings of a node can mean the same one. */
+export function sameNode(a: string, b: string) {
+  const [one, other] = [decodeNodeRef(a), decodeNodeRef(b)];
+  return a === b || (one.nodeName === other.nodeName && (one.hostId === null || other.hostId === null));
 }
 
 // Resolve the facts canPerformVmOp needs, with one user lookup rather than one
