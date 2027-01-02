@@ -1,5 +1,24 @@
 # Changelog
 
+## 2027-01-02 — The VM page says what happened
+
+- **Snapshots** show up right away and say when they are ready, however long Proxmox takes. Deleting one and rolling back ask first, and say what is lost.
+- **Reachable from outside** lists the port forwards and websites an admin set up for your VM. Before, the page said that nothing led to it.
+- **Reboot** asks first, like Stop, and a message tells you when the VM is back. Renewing a lease is confirmed too.
+- **VNC** takes the keyboard as soon as it is connected. Shift+F12 leads out of it again, and Tab reaches the screen.
+- Asking for more than your own limit says so, instead of sending you to an admin for room on the host.
+- Without mail or a Discord channel, Alarms says what is missing before you fill in the form.
+- The buttons on a backup have words on them, and the cloud-init drive no longer counts as a disk.
+
+![A snapshot being made, with the older ones below](docs/screenshots/changelog/2027-01-02-snapshot-progress.png)
+![The question before rolling back](docs/screenshots/changelog/2027-01-02-snapshot-question.png)
+![A port forward that an admin made](docs/screenshots/changelog/2027-01-02-forwards-to-your-vm.png)
+![The question before a reboot](docs/screenshots/changelog/2027-01-02-reboot-question.png)
+![A message when the reboot is done](docs/screenshots/changelog/2027-01-02-reboot-done.png)
+![Typing into the VNC screen](docs/screenshots/changelog/2027-01-02-vnc-keyboard.png)
+![Alarms without a channel](docs/screenshots/changelog/2027-01-02-alarm-without-channel.png)
+![Backup buttons with words on a phone](docs/screenshots/changelog/2027-01-02-backup-buttons.png)
+
 ## 2027-01-02 — Admin pages on a phone, and a clearer audit log
 
 - **Audit log:** local time, a search by VM or target, and names in any case. Technical entries stay hidden until you ask for them. Changes to a role's limits and to templates are recorded now.
