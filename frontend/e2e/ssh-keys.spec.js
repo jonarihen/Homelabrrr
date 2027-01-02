@@ -64,6 +64,19 @@ test('without a key, the console makes one, puts it on the VM and opens', async 
   await expect(page.getByRole('alert')).toContainText('SHA256:after');
 });
 
+test('an address that turns up while the VM restarts is the one it connects to', async ({ page }) => {
+  const seen = await setup(page);
+  await page.route('**/detected-ips', async (route) => {
+    while (!seen.resets.length) await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await route.fulfill({ json: { candidates: [{ ip: '192.0.2.10', source: 'guest_agent' }] } });
+  });
+  await page.goto('/ssh/1~pve1/101?name=web-01');
+  await button(page, 'Create a key for me').click();
+  await button(page, 'Put the key on it and restart').click();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(seen.saved).toEqual([{ host: '192.0.2.10', port: 22, username: 'ubuntu', hostFingerprint: 'SHA256:after' }]);
+});
+
 test('where the portal may not do it, there is a line to paste through VNC', async ({ page }) => {
   const seen = await setup(page, { cloudInit: { cloudInit: true, canReset: false, ciuser: 'ubuntu' } });
   await page.goto('/ssh/1~pve1/101?name=web-01');
