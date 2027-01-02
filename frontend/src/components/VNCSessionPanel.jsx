@@ -3,6 +3,8 @@ import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
 import { readClipboardText, typeIntoVnc } from '../utils/vncPaste.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import useVncScreen from '../hooks/useVncScreen.js';
+import VncTyping, { keepTyping } from './VncTyping.jsx';
 import {
   CONNECTING, CONNECTED, DISCONNECTED, CONNECTION_LOST,
   canReconnect, isConnected,
@@ -40,6 +42,7 @@ export default function VNCSessionPanel({ vm, visible = true }) {
   // Bumping this re-runs the connect effect, which mints a fresh VNC ticket —
   // the old one is single-use and already consumed by the dead connection.
   const [attempt, setAttempt] = useState(0);
+  const screen = useVncScreen(containerRef, { connected: isConnected(status), visible, name: vm.name || `VM ${vm.vmid}` });
 
   useEffect(() => {
     let cancelled = false;
@@ -141,7 +144,7 @@ export default function VNCSessionPanel({ vm, visible = true }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 border-b border-gray-700 bg-gray-900 shrink-0">
+      <div onMouseDown={keepTyping(screen)} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 border-b border-gray-700 bg-gray-900 shrink-0">
         <span className={`text-xs px-2 py-0.5 rounded ${
           isConnected(status) ? 'bg-green-900 text-green-300' : 'bg-gray-800 text-gray-400'
         }`}>{status}</span>
@@ -183,9 +186,10 @@ export default function VNCSessionPanel({ vm, visible = true }) {
         >
           Refresh
         </button>
+        {isConnected(status) && <VncTyping {...screen} />}
       </div>
 
-      <div className="relative flex-1 min-h-0 bg-black overflow-hidden">
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-black -outline-offset-1 outline-orange-600 focus-within:outline-1">
         {/* Always mounted: a reconnect needs this element to attach the new RFB
             to, and it is gone by the time the effect runs if we swap it out for
             the error state. */}
