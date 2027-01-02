@@ -9,6 +9,7 @@ import { db } from './db/client.ts';
 import { backupTasks, provisionedVms, vmBackupWaivers, vmLeases, vmReboots, vmSchedules } from './db/schema/index.ts';
 import { getAllVMs, getHosts, getVMConfig, hostGet } from './proxmox.ts';
 import { computeLeaseView, getLeaseSettings } from './utils/leases.ts';
+import { portalBackupsOn } from './utils/portalBackups.ts';
 import { storageVisibilityMap } from './utils/storageVisibility.ts';
 import { diskLevel, type Level } from './utils/vmAlarms.ts';
 import { assignedVmNodes } from './utils/vmAccess.ts';
@@ -104,17 +105,19 @@ async function look() {
     db.select().from(backupTasks).where(inArray(backupTasks.status, ['running', 'failed'])),
     db.select({ node: provisionedVms.node, vmid: provisionedVms.vmid, created_at: provisionedVms.created_at }).from(provisionedVms),
   ]);
+  // Somebody else looks after the backups: their lists are not even read.
+  const watchBackups = await portalBackupsOn();
   const backups = new Map<number, Awaited<ReturnType<typeof hostBackups>>>();
-  await inParallel(hosts.filter((host) => vms.some((vm) => vm.hostId === host.id)), async (host) => { backups.set(host.id, await hostBackups(host)); });
+  if (watchBackups) await inParallel(hosts.filter((host) => vms.some((vm) => vm.hostId === host.id)), async (host) => { backups.set(host.id, await hostBackups(host)); });
 
   const next = new Map<string, Look>();
   await inParallel(vms, async (vm) => {
     const found = backups.get(vm.hostId);
-    if (!found) return;
-    const storages = found.storages.get(vm.node) ?? [];
-    const at = newestGoodBackup(found.archives.get(Number(vm.vmid)) ?? [], tasks.filter((task) => isAbout(vm, task)));
+    if (watchBackups && !found) return;
+    const storages = found?.storages.get(vm.node) ?? [];
+    const at = newestGoodBackup(found?.archives.get(Number(vm.vmid)) ?? [], tasks.filter((task) => isAbout(vm, task)));
     const recent = at !== null && now - at <= BACKUP_MAX_AGE_MS;
-    const known = recent || (storages.length > 0 && found.complete && await olderThanADay(vm, provisioned, now));
+    const known = recent || (storages.length > 0 && !!found?.complete && await olderThanADay(vm, provisioned, now));
     let disk: Level | null = null;
     if (vm.status === 'running') {
       try { disk = diskLevel(await filesystemsOf(vm), ''); } catch { /* no guest agent */ }
@@ -154,7 +157,7 @@ async function judge(chosen: Look[], isAdmin: boolean): Promise<Map<Look, Proble
   const now = Date.now();
   const vmids = [...new Set(chosen.map(({ vm }) => Number(vm.vmid)))];
   const hostIds = [...new Set(chosen.map(({ vm }) => vm.hostId as number))];
-  const [leases, waivers, done, starts, { graceDays }, hidden] = await Promise.all([
+  const [leases, waivers, done, starts, { graceDays }, hidden, remind] = await Promise.all([
     db.select().from(vmLeases).where(inArray(vmLeases.vmid, vmids)),
     db.select().from(vmBackupWaivers).where(inArray(vmBackupWaivers.vmid, vmids)),
     // Finished since the last look. An older one is in what that look found, or has been deleted.
@@ -162,6 +165,7 @@ async function judge(chosen: Look[], isAdmin: boolean): Promise<Map<Look, Proble
     failedStarts(vmids, now),
     getLeaseSettings(),
     Promise.all(hostIds.map(async (id) => [id, await storageVisibilityMap(id)] as const)).then((entries) => new Map(entries)),
+    portalBackupsOn(),
   ]);
   // The last look may be older than the press of a button.
   const live = starts.length ? await getAllVMs() : [];
@@ -174,7 +178,7 @@ async function judge(chosen: Look[], isAdmin: boolean): Promise<Map<Look, Proble
     const off = failed && item.runningAt < failed.at && findLive(live, vm.nodeRef, Number(vm.vmid))?.status === 'stopped';
     // Nothing to ask of somebody who has no storage to put a backup on.
     const canBackUp = isAdmin || item.storages.some((storage) => hidden.get(vm.hostId)?.get(storage) ?? true);
-    const reminder = canBackUp && !waivers.some(isThis) && !done.some(isThis);
+    const reminder = remind && canBackUp && !waivers.some(isThis) && !done.some(isThis);
     result.set(item, problemsOf({
       disk: item.disk,
       backup: reminder ? item.backup : null,

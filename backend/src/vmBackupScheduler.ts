@@ -1,4 +1,5 @@
-// Makes the backups people scheduled for their VMs (vm_backup_schedules).
+// Makes the backups people scheduled for their VMs (vm_backup_schedules), if an
+// administrator has switched that on (utils/portalBackups.ts).
 //
 // The host does the work. A row is moved to its next time before the host is
 // asked, so a run can never happen twice, and everything needed to follow it is
@@ -16,6 +17,7 @@ import { archiveFromLog, retention, type Made } from './utils/backupPlan.ts';
 import { parseUpid } from './utils/backupTask.ts';
 import { decodeNodeRef } from './utils/nodeRef.ts';
 import { notifyVmOwner } from './utils/notifyVmOwner.ts';
+import { portalBackupsOn } from './utils/portalBackups.ts';
 import { portalLink } from './utils/portalLink.ts';
 import { nextRun } from './utils/schedule.ts';
 import { storageExposedForHost } from './utils/storageVisibility.ts';
@@ -177,7 +179,6 @@ async function discard(row: Schedule, old: Made, hostId: number) {
 }
 
 async function follow() {
-  await refreshBackupTasks(await db.select().from(backupTasks).where(eq(backupTasks.status, 'running')));
   const open = await db.select({ row: vmBackupSchedules, task: backupTasks }).from(vmBackupSchedules)
     .leftJoin(backupTasks, eq(backupTasks.id, vmBackupSchedules.task_id)).where(eq(vmBackupSchedules.last_result, 'running'));
   for (const { row, task } of open) {
@@ -190,13 +191,16 @@ async function follow() {
 }
 
 async function tick() {
+  await refreshBackupTasks(await db.select().from(backupTasks).where(eq(backupTasks.status, 'running')));
+  // Switched off, nothing is started and nothing is deleted.
+  if (!await portalBackupsOn()) return;
   await follow();
   const now = Date.now();
   const due = await db.select().from(vmBackupSchedules).where(lte(vmBackupSchedules.next_run_at, new Date(now))).orderBy(asc(vmBackupSchedules.next_run_at), asc(vmBackupSchedules.id));
   if (!due.length) return;
   const vms = await getAllVMs();
   for (const row of due) {
-    if (stopping) return;
+    if (stopping || !await portalBackupsOn()) return;
     // A busy VM leaves the row due; the next tick tries again until it is too late.
     try { await run(row, vms); }
     catch (err: any) { if (err.statusCode !== 409) console.warn(`[backups] ${row.node}/${row.vmid}: ${err.message}`); }

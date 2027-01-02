@@ -14,6 +14,12 @@
 ![Members and VMs of a network](docs/screenshots/changelog/2027-01-02-network-usage.png)
 ![Adding a member](docs/screenshots/changelog/2027-01-02-add-member.png)
 ![The text to send](docs/screenshots/changelog/2027-01-02-add-member-text.png)
+## 2027-01-02 — Automatic backups stay off until you switch them on
+
+- The portal no longer offers backups at set times by itself. An administrator switches them on under Operations. While they are off, it starts and deletes no backups, does not read the lists of backups in the background, and reminds nobody of missing ones. That is right where Proxmox jobs or a Proxmox Backup Server take care of it.
+- A schedule that somebody had already set up does not run while it is off, and says so. Backups made by hand work as before.
+
+![The switch under Operations](docs/screenshots/changelog/2027-01-02-backups-switch.png)
 
 ## 2027-01-02 — Type a path, edit files and select several in Files
 

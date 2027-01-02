@@ -5,6 +5,7 @@ import RecentReauthDialog from '../../components/account/RecentReauthDialog.jsx'
 import { backupVerificationLabel } from '../../utils/backupVerification.js';
 import { operationNeedsReview, readyResolution } from '../../utils/operationRecovery.js';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
+import VmBackupsSection from './VmBackupsSection.jsx';
 
 const card = 'bg-gray-900 border border-gray-800 rounded-2xl p-5';
 
@@ -110,6 +111,8 @@ export default function OperationsPage() {
           {data.capabilities?.rotateEncryption && (data.encryptionRotation?.total || 0) > 0 && <button disabled={!!busy || data.encryptionRotation.undecryptable > 0} onClick={() => act('rotation', () => api.post('/admin/operations/encryption/rotate'))} className="mt-4 px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-xs text-white">{busy === 'rotation' ? 'Rotating…' : 'Rotate now'}</button>}
         </section>
       </div>
+
+      <VmBackupsSection />
 
       <section className={card}>
         <div className="flex items-center justify-between gap-4 mb-4">
