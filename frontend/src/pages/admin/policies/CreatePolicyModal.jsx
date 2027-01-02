@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
+import api from '../../../api.js';
 import Modal from '../../../components/Modal.jsx';
-import { SERVICES, SERVICE_COLORS, describeServices } from './services.js';
+import { SERVICES, SERVICE_COLORS, describeServices, ownServices, servicePorts } from './services.js';
 
 // Create Policy modal: service mix, direction and a plain-language preview.
 export default function CreatePolicyModal({
-  srcVlan, dstVlan, selectedServices, setSelectedServices, bidirectional, setBidirectional, creating, error, onCancel, onCreate,
+  firewallId, srcVlan, dstVlan, selectedServices, setSelectedServices, bidirectional, setBidirectional, creating, error, onCancel, onCreate,
 }) {
   const selectedServiceList = Array.from(selectedServices);
   const serviceSummary = describeServices(selectedServiceList);
@@ -11,6 +13,19 @@ export default function CreatePolicyModal({
     ? `Allow ${serviceSummary} from ${srcVlan.name} to ${dstVlan.name}${bidirectional ? `, and mirror the same access back from ${dstVlan.name} to ${srcVlan.name}` : ''}.`
     : '';
   const policyCountPreview = bidirectional ? 2 : 1;
+
+  // Read when the form opens, so an object made a moment ago is there.
+  const [own, setOwn] = useState({ items: [], error: '' });
+  const [find, setFind] = useState('');
+  useEffect(() => {
+    let open = true;
+    api.get('/admin/objects/services', { params: { firewallId } })
+      .then(({ data }) => { if (open) setOwn({ items: ownServices(data), error: '' }); })
+      .catch(() => { if (open) setOwn({ items: [], error: 'The services of this firewall could not be loaded. Close this form and open it again to retry.' }); });
+    return () => { open = false; };
+  }, [firewallId]);
+  const needle = find.trim().toLowerCase();
+  const found = own.items.filter((o) => selectedServices.has(o.name) || `${o.name} ${servicePorts(o)}`.toLowerCase().includes(needle));
 
   const toggleService = (svc) => {
     setSelectedServices(prev => {
@@ -54,6 +69,7 @@ export default function CreatePolicyModal({
                   <button
                     key={service.name}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleService(service.name)}
                     className="rounded-full border px-3 py-1.5 text-xs font-medium uppercase tracking-[0.14em] transition-all"
                     style={active
@@ -66,6 +82,29 @@ export default function CreatePolicyModal({
               })}
             </div>
           </div>
+
+          {own.error && <p className="text-xs text-red-400">{own.error}</p>}
+          {own.items.length > 0 && (
+            <fieldset>
+              <legend className="mb-2 text-xs font-medium text-slate-400">More services on this firewall</legend>
+              <div className="border border-slate-800">
+                {own.items.length > 6 && (
+                  <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name or port" aria-label="Find a service"
+                    className="w-full border-b border-slate-800 bg-transparent px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none" />
+                )}
+                <div className="max-h-36 divide-y divide-slate-800 overflow-y-auto">
+                  {found.map((object) => (
+                    <label key={object.name} className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm text-slate-200 pointer-coarse:min-h-10">
+                      <input type="checkbox" checked={selectedServices.has(object.name)} onChange={() => toggleService(object.name)} className="shrink-0 accent-orange-500" />
+                      <span className="min-w-0 break-words">{object.name}</span>
+                      <span className="ml-auto shrink-0 font-mono text-xs text-slate-400">{servicePorts(object)}</span>
+                    </label>
+                  ))}
+                  {found.length === 0 && <p className="px-3 py-2 text-xs text-slate-400">No service matches “{find.trim()}”.</p>}
+                </div>
+              </div>
+            </fieldset>
+          )}
 
           <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
             <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500">Policy Preview</p>
@@ -92,7 +131,7 @@ export default function CreatePolicyModal({
 
           {error && <p className="rounded-xl border border-red-800/30 bg-red-900/20 p-3 text-xs text-red-400">{error}</p>}
 
-          <div className="flex gap-3">
+          <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-slate-800 bg-gray-900 px-5 py-4">
             <button onClick={onCancel} className="flex-1 rounded-xl bg-slate-700 py-2.5 text-sm text-white transition-colors hover:bg-slate-600">
               Cancel
             </button>

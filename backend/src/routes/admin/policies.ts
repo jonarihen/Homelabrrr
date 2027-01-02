@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq, getTableColumns } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vlans, userVlans, firewalls, firewallVlanSync } from '../../db/schema/index.ts';
+import { vlans, userVlans, firewalls, firewallVlanSync, managedVips } from '../../db/schema/index.ts';
 import { createClient } from '../../fortigate.ts';
 import { requireAdmin } from '../../middleware/auth.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
@@ -88,6 +88,9 @@ router.post('/policies', pPolicies, async (req, res) => {
   }
   if (srcVlanTag === dstVlanTag) {
     return res.status(400).json({ error: 'Source and destination VLANs must be different' });
+  }
+  if (!Array.isArray(services) || services.length === 0 || services.some((s) => typeof s !== 'string' || !s || s.length > 79)) {
+    return res.status(400).json({ error: 'Choose at least one service' });
   }
 
   const fw = (await db.select().from(firewalls).where(eq(firewalls.id, Number(firewallId))).limit(1))[0];
@@ -317,7 +320,9 @@ router.delete('/objects/addresses/:name', requireAdmin, async (req, res) => {
   }
 });
 
-router.get('/objects/services', requireAdmin, async (req, res) => {
+// Delegates choose services for their policies too, so they may read the list:
+// names and ports only, without the objects that belong to someone's port forward.
+router.get('/objects/services', pPolicies, async (req, res) => {
   const { firewallId } = req.query;
   if (!firewallId) return res.status(400).json({ error: 'firewallId required' });
   const fw = (await db.select().from(firewalls).where(eq(firewalls.id, Number(firewallId))).limit(1))[0];
@@ -325,14 +330,18 @@ router.get('/objects/services', requireAdmin, async (req, res) => {
   try {
     const client = createClient(fw);
     const objects = await client.getServiceObjects();
-    res.json(objects.map(o => ({
+    const forwards = await db.select({ name: managedVips.service_name }).from(managedVips).where(eq(managedVips.firewall_id, fw.id));
+    const managed = new Set(forwards.map((f) => f.name).filter(Boolean));
+    const list = objects.map(o => ({
       name: o.name,
       protocol: o.protocol,
       tcpPortrange: o['tcp-portrange'] || '',
       udpPortrange: o['udp-portrange'] || '',
-      comment: o.comment || '',
-      color: o.color || 0,
-    })));
+      category: o.category || '',
+      managed: managed.has(o.name),
+      ...(req.session.isAdmin ? { comment: o.comment || '', color: o.color || 0 } : {}),
+    }));
+    res.json(req.session.isAdmin ? list : list.filter((o) => !o.managed));
   } catch (err) {
     res.status(500).json({ error: sanitizeError(err.message) });
   }
