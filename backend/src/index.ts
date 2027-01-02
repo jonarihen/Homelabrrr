@@ -63,6 +63,7 @@ import { trustProxyCheck, inspectProxyChain } from './middleware/trustProxyCheck
 import { buildConfigReport, formatConfigReport } from './utils/configReport.ts';
 import { startScheduler, stopScheduler, waitForSchedulerIdle } from './scheduler.ts';
 import { startAlarmMonitor, stopAlarmMonitor } from './alarmMonitor.ts';
+import { tellAccessChanges } from './services/accessNews.ts';
 import { startMailDelivery, stopMailDelivery } from './utils/mail.ts';
 import { startRebootScheduler, stopRebootScheduler } from './rebootScheduler.ts';
 import { collectBoundedBody } from './utils/boundedBody.ts';
@@ -737,6 +738,7 @@ async function shutdown(signal) {
     waitForSchedulerIdle(10_000),
     waitForBackupIdle(10_000),
     stopAlarmMonitor(),
+    tellAccessChanges(),
     stopMailDelivery(),
     waitForBackgroundWork(),
   ], 15_000);

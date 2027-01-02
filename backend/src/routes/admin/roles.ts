@@ -4,6 +4,7 @@ import { db } from '../../db/client.ts';
 import { users, roles, rolePermissions } from '../../db/schema/index.ts';
 import { isUniqueViolation, isForeignKeyViolation } from '../../db/errors.ts';
 import { requireAdmin } from '../../middleware/auth.ts';
+import { watchAccess } from '../../services/accessNews.ts';
 import { logAudit } from '../../utils/audit.ts';
 import { PERMISSION_KEYS } from '../../utils/permissions.ts';
 import { boundedString } from '../../utils/validation.ts';
@@ -104,6 +105,8 @@ async function nextCopyName(tx, base) {
   }
 }
 
+const holderIds = async (roleId: number) => (await db.select({ id: users.id }).from(users).where(eq(users.role_id, roleId))).map((user) => user.id);
+
 router.get('/roles', pUsers, async (req, res) => {
   const roleRows = await db.select().from(roles).orderBy(desc(roles.built_in), roles.name);
   res.json({ roles: await Promise.all(roleRows.map(serializeRole)), permissionKeys: PERMISSION_KEYS });
@@ -173,6 +176,7 @@ router.post('/roles/:id/assign', requireAdmin, async (req, res) => {
   const ids = [...new Set(userIds.map(parseRoleId))];
   if (ids.some((id) => id === null)) return res.status(400).json({ error: 'userIds must be integers' });
 
+  await watchAccess(req, ids);
   let changing;
   try {
     changing = await db.transaction(async (tx) => {
@@ -273,6 +277,7 @@ router.put('/roles/:id', requireAdmin, async (req, res) => {
 
   // One transaction for metadata + permissions + quotas, so a DB failure anywhere
   // in the update rolls the whole thing back.
+  await watchAccess(req, await holderIds(role.id));
   let before;
   try {
     await db.transaction(async (tx) => {
@@ -320,6 +325,7 @@ router.delete('/roles/:id', requireAdmin, async (req, res) => {
     if (target.id === role.id) return res.status(400).json({ error: 'Cannot reassign holders to the role being deleted' });
   }
 
+  await watchAccess(req, await holderIds(role.id));
   let moved;
   try {
     moved = await db.transaction(async (tx) => {
@@ -374,6 +380,7 @@ router.put('/users/:id/role', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Role not found' });
   }
 
+  await watchAccess(req, [userId]);
   let result;
   try {
     result = await db.transaction(async (tx) => {

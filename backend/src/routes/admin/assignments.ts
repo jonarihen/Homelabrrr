@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { users, vmAssignments } from '../../db/schema/index.ts';
 import { getAllVMs } from '../../proxmox.ts';
+import { watchAccess } from '../../services/accessNews.ts';
 import { assignVm } from '../../services/memberGrants.ts';
 import { sendError } from '../../utils/httpError.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
@@ -73,6 +74,7 @@ router.post('/assignments', pAssignments, async (req, res) => {
   const targetUserId = Number(userId);
   if (!Number.isInteger(targetUserId) || targetUserId <= 0) return res.status(400).json({ error: 'userId must be a user id' });
   if (refusedSelfGrant(req, res, targetUserId)) return;
+  await watchAccess(req, [targetUserId]);
   try {
     res.json({ id: await assignVm(req, targetUserId, node, vmid) });
   } catch (err) { sendError(res, err); }
@@ -81,6 +83,7 @@ router.post('/assignments', pAssignments, async (req, res) => {
 router.delete('/assignments/:id', pAssignments, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Assignment not found' });
+  await watchAccess(req, (await db.select({ id: vmAssignments.user_id }).from(vmAssignments).where(eq(vmAssignments.id, id))).map((row) => row.id));
   const [removed] = await db.delete(vmAssignments).where(eq(vmAssignments.id, id))
     .returning({ node: vmAssignments.node, vmid: vmAssignments.vmid, user_id: vmAssignments.user_id });
   if (removed) {
