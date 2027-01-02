@@ -1,5 +1,22 @@
 # Changelog
 
+## 2027-01-02 — Clearer terminals, first steps and keyboard use
+
+- Scrolled back in tmux, **Jump to the end** brings you back to the prompt. Pasting does it by itself.
+- A clock in tmux no longer counts as new output. After a reload, a new shell says that it is one.
+- On a phone, the open tab stays in view with its close button.
+- New members see what they can do next. The New VM form names the lease and what happens when it ends.
+- A maintenance notice names your own VMs on that node. A VM that has just started no longer says that its guest agent is missing.
+- Without a mouse: skip the menu, leave a terminal with **Ctrl+Shift+F**, and keep your place in a dialog when saving fails. **Screen reader support** is under Account → SSH console.
+
+![The way back after scrolling in tmux](docs/screenshots/changelog/2027-01-02-tmux-jump-to-end.png)
+![The open tab with its close button on a phone](docs/screenshots/changelog/2027-01-02-phone-tab-close.png)
+![A new member is led to the first VM](docs/screenshots/changelog/2027-01-02-first-vm.png)
+![The lease on the New VM form](docs/screenshots/changelog/2027-01-02-lease-on-form.png)
+![Your own VMs in a maintenance notice](docs/screenshots/changelog/2027-01-02-maintenance-own-vms.png)
+![How to leave the terminal](docs/screenshots/changelog/2027-01-02-leave-terminal.png)
+![Screen reader support in the console settings](docs/screenshots/changelog/2027-01-02-screen-reader-setting.png)
+
 ## 2027-01-02 — The VM page says what happened
 
 - **Snapshots** show up right away and say when they are ready, however long Proxmox takes. Deleting one and rolling back ask first, and say what is lost.
