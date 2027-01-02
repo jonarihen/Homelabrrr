@@ -335,7 +335,7 @@ export default function AssignmentsPage() {
     const { assignment } = vm;
     if (!await confirm({
       title: `Take ${vm.name || `VM ${vm.vmid}`} away from ${assignment.username}?`,
-      message: `VM ${vm.vmid} on ${displayNode(vm.node)} no longer belongs to ${assignment.username}. The VM itself is not changed.`,
+      message: `VM ${vm.vmid} on ${displayNode(vm.node)} will no longer belong to ${assignment.username}. The VM itself is not changed.`,
       confirmLabel: 'Unassign',
       danger: true,
     })) return;
