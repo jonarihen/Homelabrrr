@@ -4,12 +4,14 @@ import { workspacePath } from '../../contexts/MinimizedWorkspace.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
-import { MAX_SERVERS, cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
+import { KEYS_FOR, consoleShortcut, inField } from '../../utils/consoleShortcuts.js';
+import { HALF, MAX_SERVERS, cycle, moveItem, removeServer, resizeSplit, showServer, swapSides } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import useUnsavedChangesGuard, { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
+import SplitDivider from './SplitDivider.jsx';
 import { EditServer, ServerSheet, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
 import { MoreMenu } from '../ActionMenu.jsx';
 import { usePhone, useUncovered } from '../../utils/touchDevice.js';
@@ -86,6 +88,9 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   const phone = usePhone();
   // A tablet counts as a phone while its keyboard takes half the screen.
   const panes = wide && split && !phone ? split : [active];
+  const [dragged, setDragged] = useState(null); // where the divider is while it moves
+  const ratio = dragged ?? layout.ratio ?? HALF;
+  const resize = (value) => update((current) => resizeSplit(current, value));
   const uncovered = useUncovered();
   // A file open in the editor of one of the servers.
   const unsaved = servers.some(({ id }) => states[id]?.unsaved);
@@ -146,14 +151,22 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     setBrowsing(!servers.some((s) => s.id !== id && launched.has(s.id)));
   };
 
+  const canSplit = wide && !phone && !browsing && !!active && (!!split || byId.has(active));
+  const toggleSplit = () => (split ? update((current) => ({ active: current.active, servers: current.servers })) : setDialog({ switcher: true, beside: active }));
+  const swap = () => update(swapSides);
+
   const onShortcut = useEffectEvent((event) => {
-    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || dialog || document.querySelector('[role="dialog"]')) return;
-    const field = event.target;
-    if (field.isContentEditable || (field.matches?.('input, textarea, select') && !field.matches('.xterm-helper-textarea'))) return;
+    const action = consoleShortcut(event);
+    if (!action && (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing)) return;
+    if (dialog || document.querySelector('[role="dialog"]') || inField(event.target)) return;
     const key = event.key.toLowerCase();
     const ids = servers.filter((s) => byId.has(s.id)).map((s) => s.id);
     const server = servers.find((s) => s.id === active);
-    if (!event.shiftKey && key === 'k') setDialog({ switcher: true });
+    if (action) {
+      if (action === 'split') { if (canSplit) toggleSplit(); }
+      else if (action === 'swap') { if (canSplit && split) swap(); }
+      else if (!browsing && server && byId.has(active)) setTabRequest({ id: active, action });
+    } else if (!event.shiftKey && key === 'k') setDialog({ switcher: true });
     else if (event.shiftKey && ids.length && ['arrowup', 'arrowdown'].includes(key)) {
       const next = cycle(ids, active, key === 'arrowup' ? -1 : 1);
       open(next);
@@ -243,14 +256,18 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
           Quick switch <kbd className="hidden text-[11px] text-gray-400 sm:inline">Ctrl K</kbd>
         </button>
-        {!hidden && wide && !browsing && active && (
-          <button type="button" className={control} disabled={!split && !byId.has(active)} onClick={() => split
-            ? update((current) => ({ active: current.active, servers: current.servers }))
-            : setDialog({ switcher: true, beside: active })}>
+        {!hidden && wide && !browsing && active && <>
+          {split && (
+            <button type="button" className={control} onClick={swap} title={`Swap the two sides (${KEYS_FOR.swap})`}>
+              <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7h13m-3-3 3 3-3 3M17 13H4m3-3-3 3 3 3" /></svg>
+              Swap sides
+            </button>
+          )}
+          <button type="button" className={control} disabled={!canSplit} onClick={toggleSplit} title={`${split ? 'Show one server' : 'Show two servers'} (${KEYS_FOR.split})`}>
             <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="16" height="14" /><path d="M10 3v14" /></svg>
             {split ? 'Single view' : 'Split view'}
           </button>
-        )}
+        </>}
         <button type="button" className={control} aria-label="Workspace shortcuts" title="Keyboard shortcuts" onClick={() => setDialog({ help: true })}>?</button>
         <span role="status" className="text-xs text-gray-400">{failure ? 'Not saved' : saving ? 'Saving…' : '✓ Autosaved'}</span>
         <button type="button" disabled={hidden || saving || !!failure || !servers.length} onClick={preset} className={control + ' border border-gray-700'}>{project.preset ? 'Update preset' : 'Save preset'}</button>
@@ -319,7 +336,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
               <ServerDirectory {...directory} servers={servers} open={open} />
             </div>
           )}
-          <div className={browsing ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 gap-px bg-gray-700'}>
+          <div className={browsing ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
+            {!hidden && !browsing && panes.length === 2 && <SplitDivider ratio={ratio} onDrag={setDragged} onResize={resize} />}
             {servers.map((server) => {
               const { id, label, color } = server;
               const vm = byId.get(id);
@@ -328,7 +346,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
               const focus = () => { if (visible && !focused) open(id); };
               if (!visible && !launched.has(id)) return null;
               return (
-                <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: panes.indexOf(id) }}
+                <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: 2 * panes.indexOf(id), ...(panes.length === 2 && { flexGrow: panes[0] === id ? ratio : 100 - ratio }) }}
                   onPointerDownCapture={focus} onFocusCapture={focus}
                   className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-gray-950' : 'hidden'}>
                   {!phone && <div className={'flex min-h-11 shrink-0 items-center gap-2 border-b px-3 ' + (focused ? 'border-orange-500 bg-gray-900' : 'border-gray-700 bg-gray-900/80')}>

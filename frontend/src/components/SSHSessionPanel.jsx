@@ -18,7 +18,7 @@ import TmuxMenu, { TmuxSessions } from './ssh/TmuxMenu.jsx';
 import WriteSheet from './ssh/WriteSheet.jsx';
 import { openConsoleConnection } from './ssh/consoleConnection.js';
 import { MAIN, resolveSessions, restoreTabs, terminalLayout } from '../utils/workspaceTerminals.js';
-import { KEYS_FOR, consoleShortcut } from '../utils/consoleShortcuts.js';
+import { KEYS_FOR, consoleShortcut, inField } from '../utils/consoleShortcuts.js';
 import { SAVED } from '../utils/keyBar.js';
 import { cycle, moveItem } from '../utils/workspaceLayout.js';
 import useConsoleRecovery from '../hooks/useConsoleRecovery.js';
@@ -350,8 +350,35 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     startWithFiles();
   }, [status]);
 
-  // What the workspace asks of this server: { tab }, { step } or { files }.
+  const connected = isConnected(status);
+  // Broken off, but the portal still has the shells and it comes back by itself.
+  const away = status === CONNECTION_LOST;
+  const down = canReconnect(status) && !away;
+  const terminal = terminals.current[view];
+  // A new connection always opens its login shell, even after an explicit exit.
+  const full = tabs.length + Number(!tabs.some((tab) => tab.id === MAIN.id)) >= MAX_TERMINALS;
+  const selected = tabs.find((tab) => tab.id === view);
+  const missing = selected?.kind === 'tmux' && !selected.session;
+  const newShell = () => {
+    const number = nextShell.current++;
+    openTab({ kind: 'shell', title: `Shell ${number}`, number });
+  };
+  const toggleFiles = () => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles());
+  const openCommands = () => setCommanding(true);
+  // The shortcuts that concern one server (utils/consoleShortcuts.js).
+  const actions = {
+    files: () => { if (connected && !sftp.connecting) toggleFiles(); },
+    shell: () => {
+      if (full) setProblem(`A connection can have ${MAX_TERMINALS} terminals. Close one first.`);
+      else if (connected && !restoring) newShell();
+    },
+    copy: () => { if (view !== 'files') terminals.current[view]?.copyPart('output'); },
+    commands: () => { if (connected && view !== 'files') openCommands(); },
+  };
+
+  // What the workspace asks of this server: { tab }, { step }, { files } or { action }.
   const onRequest = useEffectEvent((request) => {
+    if (request.action) { actions[request.action](); return; }
     if (request.files) {
       if (isConnected(status)) openFiles();
       else wantsFiles.current = true;
@@ -384,25 +411,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     );
   }
 
-  const connected = isConnected(status);
-  // Broken off, but the portal still has the shells and it comes back by itself.
-  const away = status === CONNECTION_LOST;
-  const down = canReconnect(status) && !away;
-  const terminal = terminals.current[view];
-  // A new connection always opens its login shell, even after an explicit exit.
-  const full = tabs.length + Number(!tabs.some((tab) => tab.id === MAIN.id)) >= MAX_TERMINALS;
-  const selected = tabs.find((tab) => tab.id === view);
-  const missing = selected?.kind === 'tmux' && !selected.session;
-  const newShell = () => {
-    const number = nextShell.current++;
-    openTab({ kind: 'shell', title: `Shell ${number}`, number });
-  };
   // Only tmux knows where its terminal is. Nothing tells for a plain shell: its
   // prompt could be that of another host or user.
   const behindFiles = tabs.find((tab) => tab.id === lastTerminal.current);
   const terminalFolder = connected && behindFiles?.session ? async () => (await connection.tmux('folder', { session: behindFiles.session })).folder : undefined;
-  const toggleFiles = () => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles());
-  const openCommands = () => setCommanding(true);
   const typeSaved = (text, run) => {
     setCommanding(false);
     // Once the dialog has given the focus back.
@@ -410,10 +422,11 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   };
   // Before the terminal can send the keys on to the server.
   const onShortcut = (event) => {
-    if (consoleShortcut(event.nativeEvent) !== 'commands' || document.querySelector('[role="dialog"]')) return;
+    const action = actions[consoleShortcut(event.nativeEvent)];
+    if (!action || inField(event.target) || document.querySelector('[role="dialog"]')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (connected && view !== 'files') openCommands();
+    action();
   };
   const copyItems = [
     { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
@@ -473,7 +486,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
           <span className={`aaris-led ${connected ? 'aaris-led--ok' : down ? 'aaris-led--error' : 'aaris-led--warning aaris-led--pulse'}`} />
           <span className="@max-md:sr-only">{reconnecting ? 'Reconnecting…' : status}</span>
         </span>
-        <button type="button" aria-pressed={view === 'files'} onClick={toggleFiles} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
+        <button type="button" aria-pressed={view === 'files'} title={`Files (${KEYS_FOR.files})`} onClick={toggleFiles} disabled={sftp.connecting || !connected} className={`h-7 px-2 text-xs transition-colors disabled:opacity-40 ${view === 'files' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}>
           {sftp.connecting ? 'Opening…' : 'Files'}
         </button>
         {visible && connected && !restoring && tmux.installed && <TmuxMenu connection={connection} sessions={tmux.sessions} onSessions={setTmux} openIds={tabs.map((tab) => tab.session)} onOpen={openSession} full={full} />}
