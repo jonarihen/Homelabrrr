@@ -26,6 +26,7 @@ let archives: any[];
 let configs: Record<number, any>;
 let asked: string[] = [];
 let clock = 0;
+let slow: Promise<void> | null; // what the guest of VM 101 waits for
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 before(async () => {
@@ -63,6 +64,7 @@ beforeEach(async (t) => {
   archives = [];
   configs = {};
   asked = [];
+  slow = null;
   as('owner');
   const { db } = testDb;
   for (const table of [vmAssignments, vmBackupWaivers, vmLeases, vmReboots, vmSchedules, backupTasks, provisionedVms, storageVisibility]) await db.delete(table);
@@ -73,19 +75,22 @@ beforeEach(async (t) => {
   (t as any).mock.method(https, 'request', (url: URL, _options: unknown, callback: (res: any) => void) => {
     const req = new EventEmitter() as any;
     Object.assign(req, { setTimeout() {}, write() {}, destroy(err: Error) { req.emit('error', err); } });
-    req.end = () => setImmediate(() => {
+    req.end = () => setImmediate(async () => {
       const res = new EventEmitter() as any;
       const path = url.pathname.replace('/api2/json', '');
       let data: unknown = null;
       asked.push(path);
       res.statusCode = 200;
       const vmid = Number(/\/(?:qemu|lxc)\/(\d+)\//.exec(path)?.[1]);
+      if (slow && vmid === 101 && path.endsWith('/agent/get-fsinfo')) await slow;
       if (path === '/cluster/resources') data = vms;
       else if (path === '/nodes') data = [{ node: 'pve1', status: 'online' }];
       else if (path === '/nodes/pve1/storage') data = storages;
       else if (path === '/storage') data = configured;
       else if (path.endsWith('/content')) data = archives.filter((a) => a.volid.startsWith(`${path.split('/')[4]}:`));
       else if (path.endsWith('/agent/get-fsinfo')) { if (disks && vmid === 100) data = { result: disks }; else res.statusCode = 500; }
+      else if (path.endsWith('/agent/info')) data = { result: { version: '8.2.2' } };
+      else if (path.endsWith('/pending')) data = Object.entries(configs[vmid] ?? {}).map(([key, value]) => ({ key, value }));
       else if (path.endsWith('/config')) data = configs[vmid] ?? {};
       else if (path.endsWith('/status/current')) data = { vmid, status: vms.find((vm) => vm.vmid === vmid)?.status };
       callback(res);
@@ -121,6 +126,61 @@ test('a full disk and a missing backup are listed without any setup, and viewing
   archives = [backedUp(100, 20), backedUp(101, 1)];
   await look();
   assert.deepEqual(await lines(), ['web-01 backup']);
+});
+
+test('room that was made shows at the next look at the full disks, without asking about the others', async () => {
+  archives = [backedUp(100, 1), backedUp(101, 1)];
+  await look();
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  asked = [];
+  disks![0]['used-bytes'] = 60;
+  const answer = disks;
+  disks = null; // the guest does not answer: what is known stays
+  clock += 60_000;
+  await health.recheckFullDisks();
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  disks = answer;
+  clock += 60_000;
+  await health.recheckFullDisks();
+  assert.deepEqual(await lines(), []);
+  assert.deepEqual([...new Set(asked)], ['/cluster/resources', '/nodes/pve1/qemu/100/agent/get-fsinfo']);
+  asked = [];
+  await health.recheckFullDisks(); // nothing is full any more
+  assert.deepEqual(asked, []);
+});
+
+test('what the page of a VM reads from the guest counts at once', async () => {
+  archives = [backedUp(100, 1), backedUp(101, 1)];
+  await look();
+  configs[100] = { agent: '1' };
+  const ofVm = async () => (await request(app).get(`/vms/${NODE}/100/attention`)).body;
+  const { checkedAt, problems } = await ofVm();
+  assert.equal(problems[0].percent, 91);
+  disks![0]['used-bytes'] = 70;
+  clock += 10 * 60_000;
+  const agent = await request(app).get(`/vms/${NODE}/100/guest-agent`);
+  assert.deepEqual([agent.body.state, agent.body.guest?.filesystems[0].usedBytes], ['running', 70], JSON.stringify(agent.body));
+  const now = await ofVm();
+  assert.deepEqual(now.problems, []);
+  assert.ok(now.checkedAt - checkedAt >= 10 * 60_000);
+  assert.deepEqual(await lines(), []);
+});
+
+test('a look that waits for a slow guest does not bring back what was read before', async () => {
+  archives = [backedUp(100, 1), backedUp(101, 1)];
+  await look();
+  let go!: () => void;
+  slow = new Promise((resolve) => { go = resolve; });
+  asked = [];
+  const looking = look();
+  const waiting = () => ['100', '101'].every((vmid) => asked.some((path) => path.includes(`/${vmid}/agent/get-fsinfo`)));
+  while (!waiting()) await new Promise((resolve) => { setTimeout(resolve, 5); });
+  await new Promise((resolve) => { setTimeout(resolve, 50); }); // VM 100 has answered
+  clock += 5000;
+  health.noteDisks(NODE, 100, [{ mountpoint: '/', usedBytes: 60, totalBytes: 100 }]);
+  go();
+  await looking;
+  assert.deepEqual(await lines(), []);
 });
 
 test('members see their own VMs, administrators all, the most urgent first', async () => {

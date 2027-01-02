@@ -169,6 +169,37 @@ test('a new workspace server can start in tmux, and conflicts are visible', asyn
   expect(seen.messages.filter((m) => m.action === 'create')).toHaveLength(1);
 });
 
+test('a server added in another browser tab joins, and the shells here go on', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1)] });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await saved(page);
+  const [project] = seen.projects;
+  project.layout = { active: 2, servers: [...project.layout.servers, entry(2)] };
+  project.revision += 1;
+  await button(page, 'New shell on this connection').click();
+  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await saved(page);
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  expect(project.layout.servers.map((server) => [server.id, server.tabs.length])).toEqual([[1, 2], [2, 1]]);
+  expect(project.layout.active).toBe(1);
+  expect([seen.sockets.length, seen.closed]).toEqual([1, 0]);
+});
+
+test('Back to the list of workspaces asks before it closes the shells', async ({ page }) => {
+  const seen = await setup(page);
+  await button(page, 'Open api-01').click();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await saved(page);
+  await page.evaluate(() => window.history.back());
+  const question = page.getByRole('dialog', { name: 'Close workspace?' });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  expect(seen.closed).toBe(0);
+  await page.evaluate(() => window.history.back());
+  await question.getByRole('button', { name: 'Close workspace' }).click();
+  await expect(page.getByRole('heading', { name: 'SSH Workspaces' })).toBeVisible();
+});
+
 test('a passphrase is requested on demand and never saved, also at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
   const seen = await setup(page, { servers: [entry(1, 'logs')], locked: true });
@@ -258,6 +289,93 @@ test('split view keeps both connections, persists the focused pane and shows jus
   await expect.poll(() => seen.projects[0].layout.active).toBeNull();
   await expect(page.getByRole('heading', { name: /My servers/ })).toBeVisible();
   expect(seen.connects).toHaveLength(6);
+});
+
+test('the divider of a split is dragged, moved by keys and reset, and the sides trade places', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1), entry(2)] });
+  const api = page.getByRole('region', { name: 'api-01' });
+  const db = page.getByRole('region', { name: 'db-01' });
+  const divider = page.getByRole('separator', { name: /Divider/ });
+  const width = async (pane) => (await pane.boundingBox()).width;
+  const share = async () => { const [left, right] = [await width(api), await width(db)]; return Math.round((left / (left + right)) * 100); };
+  const savedRatio = () => seen.projects[0].layout.ratio;
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await expect(divider).toHaveCount(0);
+  await button(page, 'Split view').click();
+  await page.getByRole('option', { name: /db-01/ }).click();
+  await expect(db.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  expect(await share()).toBe(50);
+
+  const box = await divider.boundingBox();
+  const main = await page.locator('main').boundingBox();
+  await page.mouse.move(box.x, 400);
+  await page.mouse.down();
+  await page.mouse.move(main.x + main.width * 0.3, 420, { steps: 6 });
+  expect(await share()).toBe(30);
+  expect(savedRatio()).toBeUndefined(); // on the way, nothing is saved
+  await page.mouse.up();
+  await expect.poll(savedRatio).toBe(30);
+  await expect(db.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+  // The terminal tells its server about the new size.
+  await expect.poll(() => seen.messages.filter((msg) => msg.type === 'resize').length).toBeGreaterThan(2);
+
+  await divider.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(savedRatio).toBe(32);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(divider).toHaveAttribute('aria-valuenow', '20');
+  await page.keyboard.press('End');
+  await expect.poll(savedRatio).toBe(80);
+
+  // Each server takes its width along.
+  await button(page, 'Swap sides').click();
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([2, 1]);
+  expect(savedRatio()).toBe(20);
+  expect((await db.boundingBox()).x).toBeLessThan((await api.boundingBox()).x);
+  await saved(page);
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', '20');
+  await divider.dblclick();
+  await expect.poll(savedRatio).toBeUndefined();
+  expect(await share()).toBe(50);
+});
+
+test('splitting, shells, Files and copying need no mouse, and the shell hears none of it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const seen = await setup(page, { servers: [entry(1), entry(2)] });
+  const typing = page.locator('.xterm-helper-textarea:focus');
+  const api = page.getByRole('region', { name: 'api-01' });
+  await expect(typing).toHaveCount(1);
+  await page.keyboard.press('Alt+Shift+N');
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+Shift+ArrowLeft');
+  await expect(tab(page, 'Shell')).toHaveAttribute('aria-selected', 'true');
+
+  seen.sockets[0].send({ type: 'data', ch: 'main', data: Buffer.from('ops@api-01:~$ uptime\r\nup 3 days\r\nops@api-01:~$ ').toString('base64') });
+  await expect(page.locator('.xterm-rows').first()).toContainText('up 3 days');
+  await page.keyboard.press('Alt+Shift+C');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('up 3 days');
+
+  await page.keyboard.press('Alt+Shift+F');
+  await expect(button(page, 'Files')).toHaveAttribute('aria-pressed', 'true');
+  await expect(typing).toHaveCount(0);
+  await page.keyboard.press('Alt+Shift+F');
+  await expect(typing).toHaveCount(1);
+
+  await page.keyboard.press('Alt+Shift+S');
+  await page.getByRole('combobox').press('Enter');
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([1, 2]);
+  await page.keyboard.press('Alt+Shift+X');
+  await expect.poll(() => seen.projects[0].layout.split).toEqual([2, 1]);
+  await page.keyboard.press('Alt+Shift+S');
+  await expect(api).toBeHidden();
+  await expect.poll(() => seen.projects[0].layout.split).toBeUndefined();
+  expect(seen.messages.filter((msg) => msg.type === 'data')).toEqual([]);
+
+  await button(page, 'Workspace shortcuts').click();
+  const list = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  for (const keys of ['Alt + Shift + N', 'Alt + Shift + S', 'Ctrl + Shift + F', 'Ctrl + K']) await expect(list.getByText(keys, { exact: true })).toBeVisible();
 });
 
 test('server and tab dragging stays in its own group and preserves the login shell', async ({ page }) => {
@@ -594,7 +712,7 @@ test('restoring an admin workspace drops a VM unassigned while minimized', async
   expect(seen.connects).toHaveLength(1);
 });
 
-test('Back to a former minimize destination cannot discard changes in a reopened workspace', async ({ page }) => {
+test('Back to a former minimize destination keeps the changes in a reopened workspace', async ({ page }) => {
   const options = { servers: [entry(1)] };
   const seen = await setup(page, options);
   await button(page, 'Minimize workspace').click();
@@ -611,9 +729,10 @@ test('Back to a former minimize destination cannot discard changes in a reopened
   await button(page, 'New shell on this connection').click();
   await expect(page.getByText('Changed elsewhere')).toBeVisible();
   await page.evaluate(() => window.history.back());
-  await expect(button(page, 'Cancel')).toBeFocused();
-  await button(page, 'Cancel').click();
+  await button(page, 'Restore workspace Storefront').click();
   await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Changed elsewhere')).toBeVisible();
+  expect(seen.closed).toBe(1);
 });
 
 test('minimize preserves unsaved layout edits and closing still asks before discarding them', async ({ page }) => {

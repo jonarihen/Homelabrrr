@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { matchPath, useNavigate } from 'react-router-dom';
 import { workspacePath } from '../../contexts/MinimizedWorkspace.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { canReconnect, isConnected } from '../../utils/consoleStatus.js';
-import { cycle, moveItem, removeServer, showServer } from '../../utils/workspaceLayout.js';
+import { KEYS_FOR, consoleShortcut, inField } from '../../utils/consoleShortcuts.js';
+import { HALF, MAX_SERVERS, cycle, moveItem, removeServer, resizeSplit, showServer, swapSides } from '../../utils/workspaceLayout.js';
 import useWorkspaceLayout from '../../hooks/useWorkspaceLayout.js';
 import useWorkspaceReorder from '../../hooks/useWorkspaceReorder.js';
 import useUnsavedChangesGuard, { UNSAVED_FILE, useUnloadGuard } from '../../hooks/useUnsavedChangesGuard.js';
 import SSHSessionPanel from '../SSHSessionPanel.jsx';
 import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
+import SplitDivider from './SplitDivider.jsx';
 import { EditServer, ServerSheet, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
 import { MoreMenu } from '../ActionMenu.jsx';
 import { usePhone, useUncovered } from '../../utils/touchDevice.js';
@@ -21,7 +23,7 @@ const disconnect = 'Plain shells will close. Your layout is saved and tmux sessi
 const CLOSE = { title: 'Close workspace?', message: disconnect, confirmLabel: 'Close workspace' };
 const desktop = '(min-width: 64rem)';
 
-function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest, leading, menu }) {
+function LiveServer({ vm, server, workspaceId, visible, focused, update, report, tabRequest, leading, menu, login, onSignedIn }) {
   const { id } = server;
   const status = useCallback((value, target) => report(id, { status: value, target }), [id, report]);
   const activity = useCallback((unread) => report(id, { unread }), [id, report]);
@@ -37,7 +39,7 @@ function LiveServer({ vm, server, workspaceId, visible, focused, update, report,
 
   return (
     <SSHSessionPanel vm={vm} workspace={server} workspaceId={workspaceId} visible={visible} focused={focused}
-      onLayout={snapshot} onStatus={status} onActivity={activity} onUnsaved={noteUnsaved} tabRequest={tabRequest} leading={leading} menu={menu} />
+      onLayout={snapshot} onStatus={status} onActivity={activity} onUnsaved={noteUnsaved} tabRequest={tabRequest} leading={leading} menu={menu} login={login} onSignedIn={onSignedIn} />
   );
 }
 
@@ -49,15 +51,20 @@ function StatusDot({ value }) {
 // React Router supports a single blocker. Leave it to the foreground page
 // while the workspace is minimized, even if a save is still running.
 function SaveGuard({ dirty, unsaved, keepAlive, live }) {
-  // A phone's Back is too easy to hit to let it end a session without a word.
-  // To another page it minimizes the workspace instead (WorkspaceRoutes).
+  // Back is too easy to hit to let it end a session without a word. To another
+  // page it minimizes the workspace instead (WorkspaceRoutes).
   const leaving = live && !dirty && !unsaved;
   useUnsavedChangesGuard(dirty || unsaved || leaving, unsaved ? UNSAVED_FILE : leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
-    (next, action) => ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
+    // `beside`: a console of its own, while this one stays connected behind it.
+    (next, action) => next.state?.beside || ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
   return null;
 }
 
-export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice, onLive }) {
+/**
+ * `request` asks for a server by { id, files }: the SSH button of a VM. `login`
+ * has the details somebody just signed in with there, { id, keyId, passphrase }.
+ */
+export default function Workspace({ project, onSaved, directory: listed, minimized, onMinimize, onNotice, onLive, request, onRequestDone, login, onLoginUsed }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -75,6 +82,11 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   // Whatever is opened from there, the workspace stays connected.
   const openSearch = usePortalSearch();
   const searchPortal = (query) => openSearch?.({ query, leave: leaveTo });
+  // The page of a VM only asks for one that runs. The list can be 15 seconds behind,
+  // and must not take the console away from a VM that was started a moment ago.
+  const [running, setRunning] = useState(() => new Set());
+  const vms = useMemo(() => listed.vms.map((vm) => (vm.status === 'stopped' && running.has(vm.id) ? { ...vm, status: 'running' } : vm)), [listed.vms, running]);
+  const directory = { ...listed, vms };
   const hidden = minimized || !directory.verified;
   const { active, servers, split } = layout;
   const [wide, setWide] = useState(() => window.matchMedia(desktop).matches);
@@ -88,6 +100,9 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   const phone = usePhone();
   // A tablet counts as a phone while its keyboard takes half the screen.
   const panes = wide && split && !phone ? split : [active];
+  const [dragged, setDragged] = useState(null); // where the divider is while it moves
+  const ratio = dragged ?? layout.ratio ?? HALF;
+  const resize = (value) => update((current) => resizeSplit(current, value));
   const uncovered = useUncovered();
   // A file open in the editor of one of the servers.
   const unsaved = servers.some(({ id }) => states[id]?.unsaved);
@@ -99,12 +114,12 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     : servers.some(({ id }) => byId.has(id) && canReconnect(states[id]?.status)) ? 'Check connection'
     : servers.some(({ id }) => byId.has(id) && states[id]?.unread) ? 'New output' : '';
   useEffect(() => { onNotice(minimized ? notice : ''); }, [minimized, notice, onNotice]);
-  const backMinimizes = phone && launched.size > 0;
+  const live = launched.size > 0;
   useEffect(() => {
-    if (!backMinimizes) return undefined;
+    if (!live) return undefined;
     onLive({ id: project.id, name: project.name });
     return () => onLive(null);
-  }, [backMinimizes, project.id, project.name, onLive]);
+  }, [live, project.id, project.name, onLive]);
 
   useEffect(() => {
     const media = window.matchMedia(desktop);
@@ -120,12 +135,19 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   }, [hidden, wide, split]);
 
   const open = (id, tab, beside = false) => {
-    if (servers.length >= 24 && !servers.some((s) => s.id === id)) return toast.error('At most 24 servers per workspace.');
+    if (servers.length >= MAX_SERVERS && !servers.some((s) => s.id === id)) return toast.error(`At most ${MAX_SERVERS} servers per workspace.`);
     update((current) => showServer(current, id, beside));
     setLaunched((ids) => ids.has(id) ? ids : new Set(ids).add(id));
     setTabRequest(tab ? { id, tab } : null);
     setBrowsing(false);
   };
+  const onServerRequest = useEffectEvent(({ id, files }) => {
+    setRunning((ids) => new Set(ids).add(id));
+    open(id);
+    if (files) setTabRequest({ id, files });
+    onRequestDone();
+  });
+  useEffect(() => { if (request && !hidden) onServerRequest(request); }, [request, hidden]);
 
   const reorder = useWorkspaceReorder((id, index) => update((current) => {
     const next = moveItem(current.servers, id, index);
@@ -142,15 +164,23 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     setBrowsing(!servers.some((s) => s.id !== id && launched.has(s.id)));
   };
 
+  const canSplit = wide && !phone && !browsing && !!active && (!!split || byId.has(active));
+  const toggleSplit = () => (split ? update((current) => ({ active: current.active, servers: current.servers })) : setDialog({ switcher: true, beside: active }));
+  const swap = () => update(swapSides);
+
   const onShortcut = useEffectEvent((event) => {
     const quick = isSearchKey(event);
-    if ((!quick && !event.ctrlKey) || event.altKey || (!quick && event.metaKey) || event.isComposing || dialog || document.querySelector('[role="dialog"]')) return;
-    const field = event.target;
-    if (field.isContentEditable || (field.matches?.('input, textarea, select') && !field.matches('.xterm-helper-textarea'))) return;
+    const action = consoleShortcut(event);
+    if (event.isComposing || (!quick && !action && (!event.ctrlKey || event.altKey || event.metaKey))) return;
+    if (dialog || document.querySelector('[role="dialog"]') || inField(event.target)) return;
     const key = event.key.toLowerCase();
     const ids = servers.filter((s) => byId.has(s.id)).map((s) => s.id);
     const server = servers.find((s) => s.id === active);
-    if (quick || (!event.shiftKey && key === 'k')) setDialog({ switcher: true });
+    if (action) {
+      if (action === 'split') { if (canSplit) toggleSplit(); }
+      else if (action === 'swap') { if (canSplit && split) swap(); }
+      else if (!browsing && server && byId.has(active)) setTabRequest({ id: active, action });
+    } else if (quick || (!event.shiftKey && key === 'k')) setDialog({ switcher: true });
     else if (event.shiftKey && ids.length && ['arrowup', 'arrowdown'].includes(key)) {
       const next = cycle(ids, active, key === 'arrowup' ? -1 : 1);
       open(next);
@@ -231,7 +261,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   );
   return (
     <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} style={uncovered} inert={minimized}>
-      {!minimized && <SaveGuard dirty={dirty} unsaved={unsaved} keepAlive={keepAlive} live={backMinimizes} />}
+      {!minimized && <SaveGuard dirty={dirty} unsaved={unsaved} keepAlive={keepAlive} live={live} />}
       {!phone && <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
         <button type="button" className={control} disabled={saving} onClick={leave} aria-label="Close workspace" title="Close workspace">
           <span aria-hidden="true" className="text-base">←</span> Workspaces
@@ -241,14 +271,18 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           <svg aria-hidden="true" className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
           Quick switch <kbd className="hidden text-[11px] text-gray-400 sm:inline">Ctrl K</kbd>
         </button>
-        {!hidden && wide && !browsing && active && (
-          <button type="button" className={control} disabled={!split && !byId.has(active)} onClick={() => split
-            ? update((current) => ({ active: current.active, servers: current.servers }))
-            : setDialog({ switcher: true, beside: active })}>
+        {!hidden && wide && !browsing && active && <>
+          {split && (
+            <button type="button" className={control} onClick={swap} title={`Swap the two sides (${KEYS_FOR.swap})`}>
+              <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7h13m-3-3 3 3-3 3M17 13H4m3-3-3 3 3 3" /></svg>
+              Swap sides
+            </button>
+          )}
+          <button type="button" className={control} disabled={!canSplit} onClick={toggleSplit} title={`${split ? 'Show one server' : 'Show two servers'} (${KEYS_FOR.split})`}>
             <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="2" y="3" width="16" height="14" /><path d="M10 3v14" /></svg>
             {split ? 'Single view' : 'Split view'}
           </button>
-        )}
+        </>}
         <button type="button" className={control} aria-label="Workspace shortcuts" title="Keyboard shortcuts" onClick={() => setDialog({ help: true })}>?</button>
         <span role="status" className="text-xs text-gray-400">{failure ? 'Not saved' : saving ? 'Saving…' : '✓ Autosaved'}</span>
         <button type="button" disabled={hidden || saving || !!failure || !servers.length} onClick={preset} className={control + ' border border-gray-700'}>{project.preset ? 'Update preset' : 'Save preset'}</button>
@@ -317,7 +351,8 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
               <ServerDirectory {...directory} servers={servers} open={open} />
             </div>
           )}
-          <div className={browsing ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 gap-px bg-gray-700'}>
+          <div className={browsing ? 'hidden' : 'flex min-h-0 min-w-0 flex-1'}>
+            {!hidden && !browsing && panes.length === 2 && <SplitDivider ratio={ratio} onDrag={setDragged} onResize={resize} />}
             {servers.map((server) => {
               const { id, label, color } = server;
               const vm = byId.get(id);
@@ -326,7 +361,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
               const focus = () => { if (visible && !focused) open(id); };
               if (!visible && !launched.has(id)) return null;
               return (
-                <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: panes.indexOf(id) }}
+                <section key={id} data-workspace-pane={id} aria-label={vm?.name || 'Unavailable server'} style={{ order: 2 * panes.indexOf(id), ...(panes.length === 2 && { flexGrow: panes[0] === id ? ratio : 100 - ratio }) }}
                   onPointerDownCapture={focus} onFocusCapture={focus}
                   className={visible ? 'flex min-h-0 min-w-0 flex-1 flex-col bg-gray-950' : 'hidden'}>
                   {!phone && <div className={'flex min-h-11 shrink-0 items-center gap-2 border-b px-3 ' + (focused ? 'border-orange-500 bg-gray-900' : 'border-gray-700 bg-gray-900/80')}>
@@ -352,7 +387,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
                     <div className="min-h-0 flex-1">
                       <LiveServer key={vm.nodeRef} vm={vm} server={server} workspaceId={project.id} update={update} report={report}
                         visible={visible} focused={focused} tabRequest={tabRequest?.id === id ? tabRequest : null}
-                        leading={chip} menu={phoneMenu} />
+                        leading={chip} menu={phoneMenu} login={login?.id === id ? login : undefined} onSignedIn={login?.id === id ? onLoginUsed : undefined} />
                     </div>
                   )}
                 </section>

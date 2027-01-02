@@ -11,11 +11,12 @@ import { getAllVMs, getHosts, getVMConfig, hostGet } from './proxmox.ts';
 import { computeLeaseView, getLeaseSettings } from './utils/leases.ts';
 import { portalBackupsOn } from './utils/portalBackups.ts';
 import { storageVisibilityMap } from './utils/storageVisibility.ts';
-import { diskLevel, type Level } from './utils/vmAlarms.ts';
 import { assignedVmNodes } from './utils/vmAccess.ts';
-import { BACKUP_MAX_AGE_MS, byUrgency, createdAt, newestGoodBackup, problemsOf, type Problem } from './utils/vmHealth.ts';
+import { BACKUP_MAX_AGE_MS, byUrgency, createdAt, fullDisk, newestGoodBackup, problemsOf, type Filesystem, type Problem } from './utils/vmHealth.ts';
 
 const EVERY_MS = 15 * 60_000;
+// Somebody who makes room wants to see that it worked.
+const FULL_DISKS_EVERY_MS = 2 * 60_000;
 // Hosts need a moment after a restart of the portal, and so does the portal.
 const FIRST_LOOK_MS = 20_000;
 const PARALLEL = 4;
@@ -23,7 +24,9 @@ const DAY_MS = 86_400_000;
 
 interface Look {
   vm: any;
-  disk: Level | null;
+  disks: Filesystem[] | null;
+  /** When the disks were read. */
+  disksAt: number;
   backup: { at: number | null } | null;
   /** Backup storages the VM's node can use. */
   storages: string[];
@@ -37,6 +40,8 @@ let checkedAt: number | null = null;
 const created = new Map<string, number | null>();
 
 let timer: ReturnType<typeof setTimeout> | null = null;
+let diskTimer: ReturnType<typeof setTimeout> | null = null;
+let rechecking: Promise<void> | null = null;
 let running: Promise<void> | null = null;
 let stopping = false;
 
@@ -97,6 +102,34 @@ async function olderThanADay(vm: any, provisioned: { node: string; vmid: number;
   return !!at && now - at > DAY_MS;
 }
 
+// Off, or without a guest agent: nothing is known about the disks.
+async function readDisks(vm: any): Promise<Pick<Look, 'disks' | 'disksAt'>> {
+  let disks: Filesystem[] | null = null;
+  if (vm.status === 'running') {
+    try { disks = await filesystemsOf(vm); } catch { /* no guest agent */ }
+  }
+  return { disks, disksAt: Date.now() };
+}
+
+/** Looks again at the VMs with a full disk, and at no others. */
+export async function recheckFullDisks() {
+  const full = [...looks.values()].filter((item) => fullDisk(item.disks));
+  if (!full.length) return;
+  const live = await getAllVMs();
+  await inParallel(full, async (item) => {
+    const vm = live.find((entry) => keyOf(entry) === keyOf(item.vm));
+    const read = vm && await readDisks(vm);
+    // A host or guest that does not answer changes nothing.
+    if (read && (read.disks || vm.status !== 'running')) Object.assign(item, read);
+  });
+}
+
+/** Takes over what was just read for the page of a VM, so that the two never disagree. */
+export function noteDisks(node: string, vmid: number, disks: Filesystem[]) {
+  const item = [...looks.values()].find(({ vm }) => isAbout(vm, { node, vmid }));
+  if (item) Object.assign(item, { disks, disksAt: Date.now() });
+}
+
 async function look() {
   const now = Date.now();
   const vms = (await getAllVMs()).filter((vm) => !vm.template);
@@ -118,13 +151,14 @@ async function look() {
     const at = newestGoodBackup(found?.archives.get(Number(vm.vmid)) ?? [], tasks.filter((task) => isAbout(vm, task)));
     const recent = at !== null && now - at <= BACKUP_MAX_AGE_MS;
     const known = recent || (storages.length > 0 && !!found?.complete && await olderThanADay(vm, provisioned, now));
-    let disk: Level | null = null;
-    if (vm.status === 'running') {
-      try { disk = diskLevel(await filesystemsOf(vm), ''); } catch { /* no guest agent */ }
-    }
-    next.set(keyOf(vm), { vm, disk, storages, backup: known ? { at } : null, runningAt: vm.status === 'running' ? now : looks.get(keyOf(vm))?.runningAt ?? 0 });
+    next.set(keyOf(vm), { vm, ...await readDisks(vm), storages, backup: known ? { at } : null, runningAt: vm.status === 'running' ? now : looks.get(keyOf(vm))?.runningAt ?? 0 });
   });
   if (stopping) return;
+  // One slow guest holds this up. What was read of the others meanwhile is newer.
+  for (const [key, item] of next) {
+    const old = looks.get(key);
+    if (old && old.disksAt > item.disksAt) Object.assign(item, { disks: old.disks, disksAt: old.disksAt });
+  }
   looks = next;
   checkedAt = now;
   for (const key of created.keys()) if (!next.has(key)) created.delete(key);
@@ -180,7 +214,7 @@ async function judge(chosen: Look[], isAdmin: boolean): Promise<Map<Look, Proble
     const canBackUp = isAdmin || item.storages.some((storage) => hidden.get(vm.hostId)?.get(storage) ?? true);
     const reminder = remind && canBackUp && !waivers.some(isThis) && !done.some(isThis);
     result.set(item, problemsOf({
-      disk: item.disk,
+      disks: item.disks,
       backup: reminder ? item.backup : null,
       lease: lease ? await computeLeaseView(lease, graceDays) : null,
       failedStart: off ? { after: failed.after, at: failed.at } : null,
@@ -207,7 +241,7 @@ export async function attentionFor(userId: number, isAdmin: boolean) {
 /** The problems of one VM, whoever asks. The caller has checked that they may. */
 export async function attentionOfVm(node: string, vmid: number, isAdmin: boolean) {
   const item = [...looks.values()].find(({ vm }) => isAbout(vm, { node, vmid }));
-  return { checkedAt, problems: item ? (await judge([item], isAdmin)).get(item)! : [] };
+  return { checkedAt: checkedAt && Math.max(checkedAt, item?.disksAt ?? 0), problems: item ? (await judge([item], isAdmin)).get(item)! : [] };
 }
 
 /** Adds the problems to a list of VMs, for those the user is responsible for. */
@@ -226,11 +260,18 @@ export function startHealthMonitor() {
     if (!stopping) timer = setTimeout(round, EVERY_MS).unref();
   };
   timer = setTimeout(round, FIRST_LOOK_MS).unref();
+  const again = async () => {
+    rechecking = recheckFullDisks().catch((err) => { console.error(`[health] check of full disks failed: ${err.message}`); });
+    await rechecking;
+    if (!stopping) diskTimer = setTimeout(again, FULL_DISKS_EVERY_MS).unref();
+  };
+  diskTimer = setTimeout(again, FULL_DISKS_EVERY_MS).unref();
 }
 
 export async function stopHealthMonitor() {
   stopping = true;
   if (timer) clearTimeout(timer);
-  timer = null;
-  await running;
+  if (diskTimer) clearTimeout(diskTimer);
+  timer = diskTimer = null;
+  await Promise.all([running, rechecking]);
 }

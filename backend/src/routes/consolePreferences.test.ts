@@ -18,6 +18,7 @@ let node: string;
 let me: number;
 let other: number;
 let session: number;
+let token = false;
 
 before(async () => {
   testDb = await createTestDatabase();
@@ -37,7 +38,7 @@ before(async () => {
   session = me;
   app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.session = { userId: session, username: 'x', isAdmin: session === me } as any; next(); });
+  app.use((req, _res, next) => { Object.assign(req, { session: { userId: session, username: 'x', isAdmin: session === me }, apiToken: token || undefined }); next(); });
   app.use('/ssh', ssh);
   app.use('/preferences', preferences);
 });
@@ -215,4 +216,30 @@ test('the SSH directory matches full node references and only unambiguous legacy
   assert.equal(serverDirectory([vms[1]], legacy, assigned)[0].id, 10);
   assert.deepEqual(serverDirectory(vms, configs, [{ node: 'node', vmid: 100 }]), []);
   assert.equal(serverDirectory([vms[1]], configs, [{ node: 'node', vmid: 100 }])[0].id, 11);
+});
+
+test('saved commands are personal, have one name each, and are out of reach for API tokens', async () => {
+  session = me;
+  const { body: update } = await request(app).post('/preferences/commands').send({ name: 'Update', command: 'sudo apt update', run: true }).expect(201);
+  assert.deepEqual(Object.keys(update), ['id', 'name', 'command', 'run']);
+  await request(app).post('/preferences/commands').send({ name: 'Update', command: 'ls' }).expect(409);
+  const { body: logs } = await request(app).post('/preferences/commands').send({ name: 'Logs', command: 'journalctl -fu app' }).expect(201);
+  await request(app).put(`/preferences/commands/${logs.id}`).send({ name: 'Update', command: 'ls' }).expect(409);
+  await request(app).put(`/preferences/commands/${logs.id}`).send({ name: 'Logs', command: 'journalctl -fu web' }).expect(200);
+
+  session = other;
+  await request(app).post('/preferences/commands').send({ name: 'Update', command: 'ls' }).expect(201);
+  await request(app).put(`/preferences/commands/${logs.id}`).send({ name: 'Logs', command: 'rm -rf /' }).expect(404);
+  await request(app).delete(`/preferences/commands/${logs.id}`).expect(404);
+  await request(app).delete('/preferences/commands/all').expect(404);
+
+  session = me;
+  await request(app).delete(`/preferences/commands/${update.id}`).expect(200);
+  assert.deepEqual((await request(app).get('/preferences/commands')).body, [{ id: logs.id, name: 'Logs', command: 'journalctl -fu web', run: false }]);
+
+  token = true;
+  await request(app).get('/preferences/commands').expect(403);
+  await request(app).post('/preferences/commands').send({ name: 'x', command: 'ls' }).expect(403);
+  await request(app).get('/preferences/console').expect(200);
+  token = false;
 });

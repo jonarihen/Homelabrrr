@@ -97,6 +97,16 @@ export const sshWorkspaces = pgTable('ssh_workspaces', {
   updated_at: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 }, (t) => [uniqueIndex('ssh_workspaces_user_name').on(t.user_id, t.name)]);
 
+// Commands somebody keeps for the SSH console. Plain text, so not for secrets.
+export const savedCommands = pgTable('saved_commands', {
+  id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+  user_id: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  command: text('command').notNull(),
+  // Press Enter after it, or only put it at the prompt.
+  run: boolean('run').notNull().default(false),
+}, (t) => [uniqueIndex('saved_commands_user_name').on(t.user_id, t.name)]);
+
 // ─── Sessions (express-session store; not in db.ts — created at runtime) ─────
 
 export const sessions = pgTable(

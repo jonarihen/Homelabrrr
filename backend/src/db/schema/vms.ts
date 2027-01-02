@@ -43,6 +43,8 @@ export const sshKeys = pgTable(
     // Encrypted at rest by app code (enc:v1: prefix) — stays plain text here.
     private_key: text('private_key').notNull(),
     public_key: text('public_key').default(''),
+    // Made by the portal. Only these can be downloaded: nobody else has a copy.
+    created_here: boolean('created_here').notNull().default(false),
     created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).defaultNow(),
   },
   (t) => [index('idx_ssh_keys_user').on(t.user_id)]

@@ -4,6 +4,8 @@ import { useConfirm } from '../contexts/FeedbackContext.jsx';
 
 /** The question about a file in the editor of the file browser. */
 export const UNSAVED_FILE = { title: 'Close without saving?', message: 'The file you are editing has changes that are not saved yet.', confirmLabel: 'Discard changes', danger: true };
+/** The question about a console with shells that would end with the page. */
+export const CLOSE_CONSOLE = { title: 'Close this console?', message: 'Its shells will close. tmux sessions keep running on the server.', confirmLabel: 'Close console' };
 
 // Guards a dirty draft against being silently discarded: in-app navigation
 // (links, the browser Back button) asks for confirmation through the router,

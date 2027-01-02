@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { useConsoleSettings } from '../../contexts/ConsoleSettingsContext.jsx';
+import useCreateSshKey from '../../hooks/useCreateSshKey.js';
 import { routeNode } from '../../utils/nodeRef.js';
 import Field from '../Field.jsx';
-import PrereqCallout from '../PrereqCallout.jsx';
+import PutKeyOnVm from './PutKeyOnVm.jsx';
 
 const IP_SOURCES = { dhcp_reservation: 'DHCP reservation', guest_agent: 'guest agent', cloud_init: 'cloud-init', dhcp_lease: 'DHCP lease' };
 
@@ -22,9 +24,14 @@ function retarget(form, changes) {
  * fresh token with the same details, so a dropped console can reconnect. The
  * passphrase never leaves this closure except to the portal.
  *
- * `review` shows the form even when it could connect by itself.
+ * `review` shows the form even when it could connect by itself. `putKey` starts
+ * with getting the key onto the VM, after the VM has turned it down.
+ *
+ * With `onSaved` it stops once the details are stored, before connecting, and
+ * hands over { keyId, passphrase, notice }. Given to another sign-in as `login`,
+ * those connect without asking again.
  */
-export default function SshSignIn({ vm, onConnect, review = false, problem = '', workspaceServer, onStatus, focused = true }) {
+export default function SshSignIn({ vm, onConnect, onSaved, login, review = false, putKey = false, problem = '', workspaceServer, onStatus, focused = true }) {
   const { settings, loaded: settingsLoaded } = useConsoleSettings();
   const vmNode = routeNode(vm);
   const base = `${vmNode}/${vm.vmid}`;
@@ -36,14 +43,16 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
   const [advanced, setAdvanced] = useState(/host key|fingerprint/i.test(problem));
   const [connecting, setConnecting] = useState(false);
   const [auto, setAuto] = useState(false);
-  const [error, setError] = useState(problem);
+  const [error, setError] = useState(putKey ? '' : problem);
+  const [placing, setPlacing] = useState(putKey);
+  const { creating, create } = useCreateSshKey((key) => { setKeys([key]); setForm((current) => ({ ...current, keyId: key.id })); setPlacing(true); });
   const generation = useRef(0);
   const passphraseRef = useRef(null);
   useEffect(() => {
     onStatus?.(error ? 'Error' : connecting || !keys ? 'Connecting...' : 'Sign in');
   }, [connecting, error, keys, onStatus]);
 
-  const connect = useCallback(async (details, { saved = false } = {}) => {
+  const connect = useCallback(async (details, { saved = false, notice = '' } = {}) => {
     const mine = ++generation.current;
     setError('');
     setConnecting(true);
@@ -51,8 +60,10 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
       if (!saved) {
         const { host, port, username, hostFingerprint } = details;
         await api.put(`/ssh/config/${base}`, { host, port, username, hostFingerprint });
+        if (mine !== generation.current) return;
       }
       const { keyId, passphrase } = details;
+      if (onSaved) { await onSaved({ keyId, passphrase, notice }); return; }
       const request = async (resume) => (await api.post('/ssh/connect', { node: vmNode, vmid: vm.vmid, keyId, passphrase, workspaceServer, resume })).data;
       const { token, identity } = await request();
       // `resume` is a console that lost its connection, to go on with its shells.
@@ -62,14 +73,14 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
         return fresh.token;
       };
       if (mine !== generation.current) return;
-      onConnect(token, { mintToken, keyId, passphrase, identity, target: `${details.username}@${details.host}` });
+      onConnect(token, { mintToken, keyId, passphrase, identity, notice, target: `${details.username}@${details.host}` });
     } catch (err) {
       if (mine !== generation.current) return;
       setError(err.response?.data?.error || 'Could not connect');
       setConnecting(false);
       setAuto(false);
     }
-  }, [base, vmNode, vm.vmid, onConnect, workspaceServer]);
+  }, [base, vmNode, vm.vmid, onConnect, onSaved, workspaceServer]);
 
   // Read the server's key, so its identity can be checked on every later visit.
   const readServerKey = useCallback(async (host, port, isCurrent) => {
@@ -97,16 +108,16 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
         if (!current) return;
         const list = Array.isArray(keysReply.data) ? keysReply.data : [];
         const config = configReply.data || {};
-        const key = [config.keyId, settings.defaultKeyId, list[0]?.id].map((id) => list.find((item) => item.id === id)).find(Boolean);
+        const key = [login?.keyId, config.keyId, settings.defaultKeyId, list[0]?.id].map((id) => list.find((item) => item.id === id)).find(Boolean);
         const details = {
           host: config.host || '', port: config.port || 22, username: config.username || 'root',
-          hostFingerprint: config.hostFingerprint || '', newFingerprint: false, keyId: key?.id ?? null, passphrase: '',
+          hostFingerprint: config.hostFingerprint || '', newFingerprint: false, keyId: key?.id ?? null, passphrase: login?.passphrase || '',
         };
         setForm(details);
         setKeys(list);
-        if (config.complete && key && !key.encrypted && settings.autoConnect && !review) {
+        if (config.complete && key && !review && (login || (!key.encrypted && settings.autoConnect))) {
           setAuto(true);
-          connect(details, { saved: true });
+          connect(details, { saved: true, notice: login?.notice });
           return;
         }
         if (details.host) {
@@ -157,7 +168,24 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
   if (keys.length === 0) {
     return (
       <Card vm={vm}>
-        <PrereqCallout card={false} title="Add an SSH key first" detail="The console signs in with one of your own keys. Upload one, then come back." to="/ssh-keys" actionLabel="Add an SSH key" />
+        <p className="text-sm text-gray-300">SSH signs in with a key instead of a password, and you have none yet. The portal can make one and keep it for you.</p>
+        {error && <p role="alert" className="mt-3 border border-red-800/40 bg-red-900/20 p-2 text-xs text-red-300">{error}</p>}
+        <button type="button" onClick={create} disabled={creating} className="btn-primary mt-4 min-h-10 w-full px-3 py-2 text-sm font-medium">{creating ? 'Creating…' : 'Create a key for me'}</button>
+        <Link to="/ssh-keys" className="mt-3 inline-block text-xs text-gray-400 hover:text-white pointer-coarse:py-2">Add a key you already have</Link>
+      </Card>
+    );
+  }
+  if (placing && key && !connecting) {
+    return (
+      <Card vm={vm}>
+        <PutKeyOnVm vm={vm} sshKey={key} username={form.username} host={form.host} port={form.port} onBack={() => setPlacing(false)}
+          onDone={({ notice, problem: trouble = '', ...changes }) => {
+            const details = { ...form, ...changes, newFingerprint: false };
+            setPlacing(false);
+            setForm(details);
+            setError(trouble);
+            if (details.hostFingerprint && !key.encrypted) connect(details, { notice });
+          }} />
       </Card>
     );
   }
@@ -168,8 +196,9 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
     let details = form;
     if (!details.host) { setError('Enter the address of the VM'); return; }
     if (!details.hostFingerprint) {
+      const mine = generation.current; // moves on when the form is left
       const hostFingerprint = await readServerKey(details.host, details.port, () => true);
-      if (!hostFingerprint) return;
+      if (!hostFingerprint || mine !== generation.current) return;
       details = { ...details, hostFingerprint };
     }
     connect(details);
@@ -202,6 +231,7 @@ export default function SshSignIn({ vm, onConnect, review = false, problem = '',
             {keys.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </Field>
+        <button type="button" onClick={() => setPlacing(true)} className="block text-xs text-gray-400 hover:text-white pointer-coarse:min-h-10">Is this key not on the VM yet?</button>
         {needsPassphrase && (
           <Field label="Key passphrase">
             <input ref={passphraseRef} type="password" value={form.passphrase} onChange={(event) => change({ passphrase: event.target.value })} autoComplete="off" required className="input" />
@@ -237,7 +267,7 @@ function Card({ vm, children }) {
   return (
     <div className="flex h-full items-start justify-center overflow-y-auto p-4 sm:items-center">
       <div className="w-full max-w-sm border border-gray-800 bg-gray-900 p-5">
-        <h2 className="aaris-display mb-4 truncate text-sm text-gray-100">SSH to {vm.name || `VM ${vm.vmid}`}</h2>
+        <h2 className="mb-4 truncate text-base font-semibold text-gray-100">SSH to {vm.name || `VM ${vm.vmid}`}</h2>
         {children}
       </div>
     </div>

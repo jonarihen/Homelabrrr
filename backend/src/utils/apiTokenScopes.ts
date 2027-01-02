@@ -1,13 +1,24 @@
 export const API_TOKEN_SCOPES = new Set(['read', 'vm:operate', 'infrastructure:write', 'admin']);
 
-const INFRASTRUCTURE_PREFIXES = [
-  '/api/cloud-images',
-  '/api/isos',
-  '/api/notifications',
-  '/api/portal',
-  '/api/public-ips',
-  '/api/websites',
-  '/api/workflows',
+// What a request that changes something needs, by the start of its path. The first
+// match counts; anything else is an ordinary VM operation. null is for the
+// browser only. utils/apiTokenCalls.ts tells token owners the same from this list.
+export const WRITE_RULES: readonly { prefix: string; scope: string | null }[] = [
+  { prefix: '/api/admin', scope: 'admin' },
+  // Cross-cluster migration is admin-only and the template catalog decides what
+  // every user can clone: neither is an ordinary VM operation.
+  { prefix: '/api/migrate', scope: 'admin' },
+  { prefix: '/api/provision/admin', scope: 'infrastructure:write' },
+  { prefix: '/api/auth', scope: null },
+  ...[
+    '/api/cloud-images',
+    '/api/isos',
+    '/api/notifications',
+    '/api/portal',
+    '/api/public-ips',
+    '/api/websites',
+    '/api/workflows',
+  ].map((prefix) => ({ prefix, scope: 'infrastructure:write' })),
 ];
 
 // Express matches mount paths and routes case-insensitively, while req.path
@@ -17,12 +28,6 @@ const INFRASTRUCTURE_PREFIXES = [
 export function requiredScopeForRequest({ method, path }) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return 'read';
   const normalized = String(path || '').toLowerCase();
-  if (normalized.startsWith('/api/admin')) return 'admin';
-  // Cross-cluster migration is admin-only and the template catalog decides what
-  // every user can clone: neither is an ordinary VM operation.
-  if (normalized.startsWith('/api/migrate')) return 'admin';
-  if (normalized.startsWith('/api/provision/admin')) return 'infrastructure:write';
-  if (normalized.startsWith('/api/auth')) return null;
-  if (INFRASTRUCTURE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return 'infrastructure:write';
-  return 'vm:operate';
+  const rule = WRITE_RULES.find(({ prefix }) => normalized.startsWith(prefix));
+  return rule ? rule.scope : 'vm:operate';
 }

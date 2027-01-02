@@ -1,5 +1,28 @@
 # Changelog
 
+## 2027-01-02 — Full disks: the alert goes when there is room again
+
+- The alert on the page of a VM follows what the VM reports right now, also after **Refresh**. On the overview and in My VMs it goes within a few minutes. Before, it could stay for up to 15 minutes.
+- A very large disk no longer counts as full while there is plenty of room: with more than 100 GB free, the alert comes at 95% instead of 85%. Alarms you have set up yourself work as before.
+
+## 2027-01-02 — SSH without detours
+
+- **Create a key** makes an SSH key in one click: on the SSH keys page, in the New VM form and in the console. The console can put it on a VM that does not have it yet, which restarts the VM, or shows a line to paste through VNC.
+- **SSH** and **Files** on your VM's page open in your workspace. Minimize, or Back, leads back with the shells connected.
+- **Saved commands** go to the prompt, or run, with one tap. On a phone you choose the keys of the key bar.
+- The line in a split workspace can be dragged and the sides swapped. **?** lists the new shortcuts.
+- The tokens page shows the address of the API, a line to try and what a token may call.
+
+![Putting a new key on a VM](docs/screenshots/changelog/2027-01-02-ssh-key-on-vm.png)
+![SSH keys](docs/screenshots/changelog/2027-01-02-ssh-keys.png)
+![The key in the New VM form](docs/screenshots/changelog/2027-01-02-new-vm-key.png)
+![A VM in the workspace](docs/screenshots/changelog/2027-01-02-ssh-from-vm.png)
+![Saved commands](docs/screenshots/changelog/2027-01-02-saved-commands.png)
+![Choosing keys](docs/screenshots/changelog/2027-01-02-key-bar.png)
+![A moved divider](docs/screenshots/changelog/2027-01-02-split-divider.png)
+![Shortcuts](docs/screenshots/changelog/2027-01-02-shortcuts.png)
+![API guide](docs/screenshots/changelog/2027-01-02-api-guide.png)
+
 ## 2027-01-02 — Ask for what you need, and grow your disks
 
 - New page Requests: ask for a higher limit, a port forward, access to a VM or network, a permission or something else. Places that said "Ask an admin" now have a button with the details filled in.

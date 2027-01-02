@@ -61,5 +61,9 @@ export function workspaceLayout(value: any) {
       || !split.includes(active) || !split.every((id) => ids.has(id))) {
     throw httpError(400, 'Split view requires two different servers and a focused pane');
   }
-  return { active, servers, split };
+  // The width of the left side in percent, left out for two halves as in every
+  // layout from before it could be moved.
+  const { ratio } = value;
+  if (ratio !== undefined && (!Number.isInteger(ratio) || ratio < 20 || ratio > 80)) throw httpError(400, 'Invalid split position');
+  return { active, servers, split, ...(ratio && ratio !== 50 && { ratio }) };
 }

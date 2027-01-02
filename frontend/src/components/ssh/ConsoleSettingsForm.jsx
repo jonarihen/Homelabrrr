@@ -4,6 +4,7 @@ import api from '../../api.js';
 import { useConsoleSettings } from '../../contexts/ConsoleSettingsContext.jsx';
 import { CONSOLE_DEFAULTS, FONTS, FONT_SIZE, THEMES, TOUCH_FONT_SIZE, fontStack } from '../../utils/consoleSettings.js';
 import { useTouch } from '../../utils/touchDevice.js';
+import KeyBarSettings from './KeyBarSettings.jsx';
 
 function Row({ label, help, children }) {
   const id = useId();
@@ -86,6 +87,8 @@ export default function ConsoleSettingsForm() {
         <Row label="Cursor">{select('cursorStyle', [['block', 'Block'], ['bar', 'Bar'], ['underline', 'Underline']])}</Row>
         <Row label="Blinking cursor">{flag('cursorBlink')}</Row>
       </Group>
+
+      {touch && <Group title="Key bar"><KeyBarSettings /></Group>}
 
       <Group title="Mouse and scrolling">
         <Row label="Scroll speed" help="Lines per notch of the mouse wheel.">{slider('scrollSpeed', { min: 1, max: 10, step: 1 })}</Row>

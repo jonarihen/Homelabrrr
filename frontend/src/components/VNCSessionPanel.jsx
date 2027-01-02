@@ -28,7 +28,7 @@ function forceFullRefresh(rfb) {
   }
 }
 
-export default function VNCSessionPanel({ vm, visible = true }) {
+export default function VNCSessionPanel({ vm, visible = true, onStatus }) {
   const confirm = useConfirm();
   const vmNode = routeNode(vm);
   const containerRef = useRef(null);
@@ -36,6 +36,7 @@ export default function VNCSessionPanel({ vm, visible = true }) {
   const resizeObserverRef = useRef(null);
   const refreshTimerRef = useRef(null);
   const [status, setStatus] = useState(CONNECTING);
+  useEffect(() => { onStatus?.(status); }, [status, onStatus]);
   const [error, setError] = useState('');
   const [pasting, setPasting] = useState(false);
   const pasteStopRef = useRef(false);
