@@ -45,6 +45,8 @@ const TABS = [
 // The page used to be one long scroll; its section links still find their way.
 const OLD_SECTIONS = { '#vm-performance': 'graphs', '#vm-snapshots': 'backups', '#vm-backups': 'backups', '#vm-ip': 'networking', '#vm-ssh': 'networking' };
 
+const PENDING = { start: 'Starting…', reboot: 'Rebooting…', shutdown: 'Shutting down…', stop: 'Stopping…' };
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VMPage() {
@@ -286,6 +288,7 @@ export default function VMPage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="aaris-display min-w-0 break-words text-xl text-gray-100">{vm.name || `VM ${vm.vmid}`}</h1>
                   <StatusBadge status={vm.status} />
+                  <span role="status" className="sr-only">{pendingAction ? PENDING[pendingAction] : `The VM is ${vm.status}`}</span>
                   {schedule?.enabled && (
                     <span title={`${sleepLabel(schedule)}, ${describeDays(schedule.days)}, ${schedule.timezone}`} className="font-mono text-[10px] uppercase tracking-wide text-gray-400">{sleepLabel(schedule)}{schedule.skipActive ? ', skipping next' : ''}</span>
                   )}
@@ -309,7 +312,7 @@ export default function VMPage() {
               {isRunning ? <>
                 <ConsoleButton label="SSH" onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
                 <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
-                {pendingAction ? <Button disabled>{{ reboot: 'Rebooting…', shutdown: 'Shutting down…', stop: 'Stopping…' }[pendingAction] || 'Working…'}</Button>
+                {pendingAction ? <Button disabled>{PENDING[pendingAction] || 'Working…'}</Button>
                   : <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />}
               </> : <Button kind="primary" onClick={() => action('start')} disabled={busy}>{pendingAction === 'start' ? 'Starting…' : 'Start'}</Button>}
             </div>

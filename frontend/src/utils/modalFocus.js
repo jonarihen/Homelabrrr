@@ -67,10 +67,10 @@ export function lockBackgroundScroll(doc, dialog) {
   };
 }
 
-function focusInitial(entry) {
+function focusInitial(entry, moveOn = false) {
   const { dialog, content } = entry;
   const activeElement = dialog.ownerDocument.activeElement;
-  if (dialog.contains(activeElement) && activeElement.closest('[role="dialog"]') === dialog && canFocus(activeElement)) return;
+  if (!moveOn && dialog.contains(activeElement) && activeElement.closest('[role="dialog"]') === dialog && canFocus(activeElement)) return;
   const elements = getFocusableElements(dialog);
   const target = elements.find((element) => element.hasAttribute('autofocus'))
     || elements.find((element) => content.contains(element))
@@ -88,9 +88,33 @@ export function isTopModal(dialog) {
   return modalStates.get(dialog?.ownerDocument)?.entries.at(-1)?.dialog === dialog;
 }
 
+// A button is often disabled while it works, and a disabled control cannot keep
+// the focus. Wait on the dialog until it is back: the first field would be a
+// jump, and with an error below the button, away from it.
+function waitForControl(entry) {
+  const { dialog, waiting, lastFocused } = entry;
+  const { activeElement } = dialog.ownerDocument;
+  entry.waiting = null;
+  if (activeElement !== dialog && dialog.contains(activeElement) && canFocus(activeElement)) return false;
+  const control = waiting || lastFocused;
+  if (!control || control === dialog || !dialog.contains(control)) return false;
+  if (canFocus(control)) {
+    if (!waiting) return false;
+    control.focus({ preventScroll: true });
+    return true;
+  }
+  if (!control.matches(':disabled')) return false;
+  if (activeElement !== dialog) dialog.focus({ preventScroll: true });
+  entry.waiting = control;
+  return true;
+}
+
 export function refreshModalFocus(dialog) {
   const entry = modalStates.get(dialog?.ownerDocument)?.entries.at(-1);
-  if (entry && entry.dialog === dialog) focusInitial(entry);
+  if (!entry || entry.dialog !== dialog) return;
+  const { waiting } = entry;
+  // What it waited for is gone: on to what took its place.
+  if (!waitForControl(entry)) focusInitial(entry, !!waiting && dialog.ownerDocument.activeElement === dialog);
 }
 
 export function activateModal({ dialog, content, trigger, onClose }) {
@@ -123,7 +147,7 @@ export function activateModal({ dialog, content, trigger, onClose }) {
     doc.addEventListener('keydown', state.keydown, true);
     doc.addEventListener('focusin', state.focusin, true);
   }
-  const entry = { dialog, content, trigger, onClose, lastFocused: null };
+  const entry = { dialog, content, trigger, onClose, lastFocused: null, waiting: null };
   const childIndex = state.entries.findIndex((other) => dialog.contains(other.dialog));
   state.entries.splice(childIndex === -1 ? state.entries.length : childIndex, 0, entry);
   const unlock = lockBackgroundScroll(doc, dialog);

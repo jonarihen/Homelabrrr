@@ -325,7 +325,7 @@ export default function Dashboard() {
         )}
 
         {error && (
-          <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">
+          <div role="alert" className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">
             {error}
           </div>
         )}
@@ -474,7 +474,7 @@ export default function Dashboard() {
         )}
 
         {bulkError && (
-          <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">
+          <div role="alert" className="bg-red-900/20 border border-red-800/50 rounded-xl p-4 text-red-400 text-sm mb-5">
             {bulkError}
           </div>
         )}

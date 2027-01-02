@@ -120,13 +120,13 @@ function UsernameSection({ user, setUser }) {
       </div>
       <form onSubmit={submit} className="flex items-end gap-3">
         <div className="flex-1">
-          <input type="text" required value={username} onChange={e => { setUsername(e.target.value); setMsg(''); }} className={inputCls} />
+          <input aria-label="Username" type="text" required value={username} onChange={e => { setUsername(e.target.value); setMsg(''); }} className={inputCls} />
         </div>
         <button type="submit" disabled={saving || username === user?.username} className="px-5 py-2.5 btn-primary disabled:opacity-40 text-sm font-medium rounded-xl shrink-0">
           {saving ? 'Saving...' : 'Update'}
         </button>
       </form>
-      {msg && <p className={`text-xs mt-2 ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? msg.slice(6) : msg}</p>}
+      <div role="status">{msg && <p className={`text-xs mt-2 ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? msg.slice(6) : msg}</p>}</div>
     </div>
   );
 }
@@ -168,23 +168,25 @@ function PasswordSection() {
       </div>
       <form onSubmit={submit} className="space-y-3">
         <div>
-          <label className="block text-xs text-gray-500 mb-1.5 font-medium">Current Password</label>
-          <input type="password" required value={form.currentPassword} onChange={e => setForm(f => ({ ...f, currentPassword: e.target.value }))} className={inputCls} autoComplete="current-password" />
+          <label htmlFor="current-password" className="block text-xs text-gray-500 mb-1.5 font-medium">Current Password</label>
+          <input id="current-password" type="password" required value={form.currentPassword} onChange={e => setForm(f => ({ ...f, currentPassword: e.target.value }))} className={inputCls} autoComplete="current-password" />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-gray-500 mb-1.5 font-medium">New Password</label>
-            <input type="password" required minLength={12} value={form.newPassword} onChange={e => setForm(f => ({ ...f, newPassword: e.target.value }))} className={inputCls} autoComplete="new-password" />
+            <label htmlFor="new-password" className="block text-xs text-gray-500 mb-1.5 font-medium">New Password</label>
+            <input id="new-password" type="password" required minLength={12} value={form.newPassword} onChange={e => setForm(f => ({ ...f, newPassword: e.target.value }))} className={inputCls} autoComplete="new-password" />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 mb-1.5 font-medium">Confirm Password</label>
-            <input type="password" required minLength={12} value={form.confirmPassword} onChange={e => setForm(f => ({ ...f, confirmPassword: e.target.value }))} className={inputCls} autoComplete="new-password" />
+            <label htmlFor="confirm-password" className="block text-xs text-gray-500 mb-1.5 font-medium">Confirm Password</label>
+            <input id="confirm-password" type="password" required minLength={12} value={form.confirmPassword} onChange={e => setForm(f => ({ ...f, confirmPassword: e.target.value }))} className={inputCls} autoComplete="new-password" />
           </div>
         </div>
-        {msg && <p className={`text-xs ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? msg.slice(6) : msg}</p>}
-        <button type="submit" disabled={saving} className="px-5 py-2.5 btn-primary disabled:opacity-40 text-sm font-medium rounded-xl">
-          {saving ? 'Updating...' : 'Change Password'}
-        </button>
+        <div>
+          <div role="status">{msg && <p className={`mb-3 text-xs ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? msg.slice(6) : msg}</p>}</div>
+          <button type="submit" disabled={saving} className="px-5 py-2.5 btn-primary disabled:opacity-40 text-sm font-medium rounded-xl">
+            {saving ? 'Updating...' : 'Change Password'}
+          </button>
+        </div>
       </form>
     </div>
   );
@@ -351,7 +353,7 @@ function TwoFactorSection({ user, setUser }) {
       </div>
 
       {success && (
-        <p className="text-xs text-green-400 bg-green-900/20 border border-green-800/30 rounded-xl p-3 flex items-center gap-2">
+        <p role="status" className="text-xs text-green-400 bg-green-900/20 border border-green-800/30 rounded-xl p-3 flex items-center gap-2">
           <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
           {success}
         </p>
@@ -405,13 +407,13 @@ function TwoFactorSection({ user, setUser }) {
           <div>
             <p className="text-xs text-gray-400 mb-2">2. Enter the 6-digit code from your app to confirm</p>
             <input
-              type="text" inputMode="numeric" autoComplete="one-time-code"
+              aria-label="6-digit code" type="text" inputMode="numeric" autoComplete="one-time-code"
               value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               className={`${inputCls} text-center tracking-[0.3em] font-mono text-lg`}
               placeholder="000000" maxLength={6} autoFocus
             />
           </div>
-          {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
           <div className="flex gap-3">
             <button type="submit" disabled={saving || code.length !== 6} className="flex-1 btn-primary rounded-xl py-2.5 text-sm font-semibold">
               {saving ? 'Activating...' : 'Activate 2FA'}
@@ -427,12 +429,12 @@ function TwoFactorSection({ user, setUser }) {
         <form onSubmit={disable} className="space-y-3 border-t border-gray-700/50 pt-4">
           <p className="text-xs text-gray-400">Enter your current authenticator code to disable 2FA</p>
           <input
-            type="text" inputMode="numeric" autoComplete="one-time-code"
+            aria-label="6-digit code" type="text" inputMode="numeric" autoComplete="one-time-code"
             value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
             className={`${inputCls} text-center tracking-[0.3em] font-mono text-lg`}
             placeholder="000000" maxLength={6} autoFocus
           />
-          {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
           <div className="flex gap-3">
             <button type="submit" disabled={saving || code.length !== 6} className="flex-1 bg-red-700 hover:bg-red-600 disabled:opacity-50 text-white rounded-xl py-2.5 text-sm font-semibold transition-colors">
               {saving ? 'Disabling...' : 'Confirm Disable'}

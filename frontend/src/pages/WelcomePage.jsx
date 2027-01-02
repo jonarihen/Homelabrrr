@@ -375,7 +375,7 @@ export default function WelcomePage() {
                   </PanelButton>
                 )}
               >
-                {noticeError && <p className="text-sm text-red-400 px-4 pt-3">{noticeError}</p>}
+                {noticeError && <p role="alert" className="text-sm text-red-400 px-4 pt-3">{noticeError}</p>}
 
                 {isAdmin && noticeForm && (
                   <NoticeEditor
@@ -474,7 +474,7 @@ export default function WelcomePage() {
                   </PanelButton>
                 )}
               >
-                {linkError && <p className="text-sm text-red-400 px-4 pt-3">{linkError}</p>}
+                {linkError && <p role="alert" className="text-sm text-red-400 px-4 pt-3">{linkError}</p>}
 
                 {isAdmin && linkForm && (
                   <div className="px-4 py-3 border-b border-gray-800 space-y-2.5">

@@ -153,6 +153,8 @@ export function WorkspaceHelp({ onClose }) {
     ['Previous or next tab', 'Ctrl + Shift + ← / →'],
     ['Move a focused server', 'Alt + Shift + ↑ / ↓'],
     ['Move a focused tab', 'Alt + Shift + ← / →'],
+    ['Leave the terminal, for its search field', 'Ctrl + Shift + F'],
+    ['From the search field back to the terminal', 'Esc'],
   ];
   return (
     <Modal title="Workspace shortcuts" onClose={onClose}>

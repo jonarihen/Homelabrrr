@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { terminalOptions, THEMES, TOUCH_FONT_SIZE } from '../../utils/consoleSettings.js';
 import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, isPastedText, paneAt, paneText, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
@@ -23,6 +23,13 @@ const ATTACH_MS = 1500; // tmux draws its screen first, which is no new output
 // Undo what a program that lost its connection left switched on: the second
 // screen, mouse reporting, bracketed paste, a hidden cursor, colours.
 const LEAVE_PROGRAM = '\x1b[?1049l\x1b[?1000;1002;1003;1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m';
+
+// Tab and Esc belong to the server, so whoever got here by keyboard is told how to
+// get out. Typing in a terminal does not count: the browser window coming back to
+// the front focuses it as well.
+let byKeyboard = false;
+window.addEventListener('pointerdown', () => { byKeyboard = false; }, true);
+window.addEventListener('keydown', (event) => { byKeyboard = !event.target.closest?.('.xterm'); }, true);
 
 // The text of one buffer row, with the cell each character sits in.
 function readRow(buffer, y) {
@@ -88,6 +95,8 @@ export default function TerminalView({ ref, connection, channel, session, settin
   // word, so the terminal says so and offers the way back.
   const [scrolled, setScrolled] = useState(false);
   const scrollTimer = useRef(null);
+  const [wayOut, setWayOut] = useState(false);
+  const wayOutId = useId();
 
   // The terminal is created once, so its handlers read the current values here.
   const live = useRef({});
@@ -265,6 +274,11 @@ export default function TerminalView({ ref, connection, channel, session, settin
       termRef.current = term;
       fitRef.current = fit;
       searchRef.current = search;
+
+      term.textarea.setAttribute('aria-describedby', wayOutId);
+      on(term.textarea, 'focus', () => setWayOut(byKeyboard && !live.current.touch));
+      on(term.textarea, 'blur', () => setWayOut(false));
+      on(term.textarea, 'keydown', () => setWayOut(false), true);
 
       term.registerLinkProvider({
         provideLinks(y, callback) {
@@ -571,7 +585,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
       for (const undo of cleanups.reverse()) undo();
       termRef.current = null;
     };
-  }, []);
+  }, [wayOutId]);
 
   // Output of the current connection; on a new one, first tidy up after the old.
   const seen = useRef(null);
@@ -681,6 +695,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
           {settings.linkClick === 'ctrl' ? `${IS_MAC ? 'Cmd' : 'Ctrl'}+click: ` : ''}{hovered}
         </p>
       )}
+      <p id={wayOutId} className={wayOut && !chip ? 'pointer-events-none absolute bottom-2 right-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-300' : 'sr-only'}>Ctrl+Shift+F leaves the terminal, Esc comes back</p>
       {chip && (
         <div role="status" className="absolute bottom-2 right-3 flex items-center gap-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-200">
           {chip.text}
