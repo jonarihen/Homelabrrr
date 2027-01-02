@@ -8,9 +8,10 @@ import { isInternalNic } from '../../utils/guestAgentView.js';
 import { Button, Panel, Rows, Row, Section } from '../../components/sections.jsx';
 import { InputField } from './widgets.jsx';
 
-const NOTHING = { portForwards: [], websites: [], publicIps: [] };
+const NOTHING = { addresses: [], portForwards: [], websites: [], publicIps: [], complete: false };
 
-function Reachable({ node, vmid, canForward }) {
+// Asks again when an address of the VM becomes known or is saved.
+function Reachable({ node, vmid, canForward, ip, saved }) {
   const [state, setState] = useState({ data: null, failed: false });
   useEffect(() => {
     let current = true;
@@ -18,23 +19,27 @@ function Reachable({ node, vmid, canForward }) {
       .then((r) => { if (current) setState({ data: { ...NOTHING, ...r.data }, failed: false }); })
       .catch(() => { if (current) setState({ data: NOTHING, failed: true }); });
     return () => { current = false; };
-  }, [node, vmid]);
+  }, [node, vmid, ip, saved]);
   const { data, failed } = state;
-  const { portForwards = [], websites = [], publicIps = [] } = data || {};
+  const { addresses, portForwards, websites, publicIps, complete } = data || NOTHING;
   const empty = data && !portForwards.length && !websites.length && !publicIps.length;
+  const nothing = failed ? 'Could not load this. Reload the page to try again.'
+    : complete ? 'Nothing in the portal leads to this VM from outside.'
+      : !addresses.length ? 'The portal does not know the address of this VM yet, so it cannot tell. Enter it under SSH connection below.'
+        : 'Nothing that you can see. Other port forwards or websites may still lead here; ask an administrator if you need to be sure.';
 
   return (
     <Section
       title="Reachable from outside"
-      about="Port forwards, websites and public addresses of yours that lead to this VM."
+      about="Port forwards, websites and public addresses that lead to this VM."
       actions={<>
         {canForward && <Link to="/admin/port-forwarding" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Port forwarding</Link>}
         <Link to="/websites" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Websites</Link>
       </>}
     >
       {!data ? <div className="h-16 animate-pulse bg-gray-800/50" /> : empty ? (
-        <Panel><p className="text-sm text-gray-400">{failed ? 'Could not load this. Reload the page to try again.' : 'Nothing. The VM can only be reached from its own network.'}</p></Panel>
-      ) : (
+        <Panel><p className="text-sm text-gray-400">{nothing}</p></Panel>
+      ) : <>
         <Rows>
           {publicIps.map((item) => <Row key={`ip-${item.id}`} title={<span className="font-mono">{item.address}</span>} about={`Public address, leads to ${item.privateIp}`}><StatusBadge status={item.status === 'active' ? 'running' : item.status} /></Row>)}
           {portForwards.map((item) => (
@@ -44,12 +49,13 @@ function Reachable({ node, vmid, canForward }) {
             <Row key={`site-${item.id}`} title={<a href={`https://${item.domain}`} target="_blank" rel="noreferrer" className="hover:text-orange-400">{item.domain}</a>} about={`Website, ${item.status}`}><span className="font-mono text-xs text-gray-200">→ {item.targetIp}:{item.targetPort}</span></Row>
           ))}
         </Rows>
-      )}
+        {!complete && <p className="text-xs text-gray-400">There may be more that you cannot see. Ask an administrator if you need to be sure.</p>}
+      </>}
     </Section>
   );
 }
 
-export default function NetworkingTab({ node, vmid, agent, canForward, onChangeVlan, reloadKey }) {
+export default function NetworkingTab({ node, vmid, ip, agent, canForward, onChangeVlan, reloadKey }) {
   const { sshCfg, setSshCfg, sshSaved, sshSavingError, scanningFingerprint, saveSshConfig, scanSshFingerprint } = useSSHConfig(node, vmid);
   const reported = (agent?.guest?.interfaces || []).filter((nic) => !isInternalNic(nic.name));
   const set = (key) => (value) => setSshCfg((current) => ({ ...current, [key]: value }));
@@ -77,7 +83,7 @@ export default function NetworkingTab({ node, vmid, agent, canForward, onChangeV
         </Section>
       )}
 
-      <Reachable node={node} vmid={vmid} canForward={canForward} />
+      <Reachable node={node} vmid={vmid} canForward={canForward} ip={ip} saved={sshSaved} />
 
       <Section title="SSH connection" about="Where the console connects. Port forwarding and website publishing use the same address.">
         <Panel>

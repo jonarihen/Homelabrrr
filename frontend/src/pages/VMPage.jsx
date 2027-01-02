@@ -342,7 +342,7 @@ export default function VMPage() {
             onWindow={openConsole} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
-          {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
+          {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
           {tab === 'backups' && <div className="space-y-8"><SnapshotsSection node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
           {tab === 'power' && (
             <PowerTab
