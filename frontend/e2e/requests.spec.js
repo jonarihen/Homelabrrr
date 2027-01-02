@@ -15,7 +15,7 @@ async function portal(page, path, { admin = false, routes = {}, ...data } = {}) 
     if (at === '/auth/me') return json({ id: 7, username: admin ? 'boss' : 'maja', isAdmin: admin, twoFactorEnabled: true, permissions: {} });
     if (at === '/requests/summary') return json({ waiting: state.toDecide.map(({ id, username, title }) => ({ id, username, title })), news: state.news });
     if (key === 'GET /requests') return json({ mine: state.mine, toDecide: state.toDecide });
-    if (request.method() === 'DELETE' && at.startsWith('/requests/news/')) { state.news = []; return json({ ok: true }); }
+    if (key === 'POST /requests/news/seen') { const { ids } = request.postDataJSON(); state.news = state.news.filter((item) => !ids.includes(item.id)); return json({ ok: true }); }
     if (request.method() === 'POST' && at.startsWith('/requests')) {
       state.sent.push([key, request.postDataJSON()]);
       if (at.endsWith('/withdraw')) state.mine[0].state = 'withdrawn';
@@ -125,7 +125,7 @@ test('an administrator sees who waits, gives less than asked for, and needs a re
   await expect(page.getByText('Could not be approved: It did not work')).toBeVisible();
   await page.getByRole('button', { name: /^Answer maja/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Request from maja' });
-  await expect(dialog.getByText('The limit is 100 now, and 32 is in use.')).toBeVisible();
+  await expect(dialog.getByText('Asked for 500. The limit is 100 now, and 32 is in use.')).toBeVisible();
   await dialog.getByLabel('Storage in GB').fill('200');
   await dialog.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByText('Approved. maja is told.')).toBeVisible();
@@ -144,6 +144,33 @@ test('an administrator sees who waits, gives less than asked for, and needs a re
     ['POST /requests/1/approve', { values: { storageGb: 200 }, answer: '' }],
     ['POST /requests/2/decline', { answer: 'We have one already' }],
   ]);
+});
+
+test('of several limits some can be given, and one that is gone or high enough by now stays out', async ({ page }) => {
+  const state = await portal(page, '/requests', { admin: true, toDecide: [open({ title: 'Higher limits', wanted: { cores: 16, memoryGb: 32, storageGb: 500 } })], routes: {
+    'GET /requests/1/choices': () => [200, { limits: [{ key: 'cores', now: 4, used: 2 }, { key: 'memoryGb', now: null, used: 2 }, { key: 'storageGb', now: 600, used: 32 }] }],
+  } });
+  await page.getByRole('button', { name: /^Answer maja/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Processor cores')).toHaveValue('16');
+  await expect(dialog.getByLabel('Memory in GB')).toBeDisabled();
+  await expect(dialog.getByLabel('Storage in GB')).toHaveValue('');
+  await dialog.getByLabel('Processor cores').fill('');
+  await expect(dialog.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  await dialog.getByLabel('Storage in GB').fill('700');
+  await dialog.getByRole('button', { name: 'Approve' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.sent.at(-1)).toEqual(['POST /requests/1/approve', { values: { storageGb: 700 }, answer: '' }]);
+});
+
+test('a VM that has an owner is not replaced by one with a similar name', async ({ page }) => {
+  await portal(page, '/requests', { admin: true, toDecide: [open({ kind: 'access', title: 'Access to a VM: web (100)', wanted: { what: 'vm', name: 'web (100)' }, node: '1~pve', vmid: 100 })], routes: {
+    'GET /requests/1/choices': () => [200, { vms: [{ node: '2~pve', vmid: 205, name: 'web' }, { node: '2~pve', vmid: 100, name: 'other' }] }],
+  } });
+  await page.getByRole('button', { name: /^Answer maja/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('web (100) is not in the list: it has an owner, or its host does not answer.')).toBeVisible();
+  await expect(dialog.getByLabel('VM')).toHaveValue('');
 });
 
 test('a port forward is approved on the firewall that can do it, with a free port', async ({ page }) => {

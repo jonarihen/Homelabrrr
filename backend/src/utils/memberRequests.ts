@@ -79,7 +79,7 @@ export const limitsText = (limits: Record<string, any>) => LIMITS.filter(({ key 
 export function requestTitle({ kind, wanted }: { kind: string; wanted: Record<string, any> }): string {
   switch (kind) {
     case 'quota': return `Higher limit: ${limitsText(wanted)}`;
-    case 'port_forward': return `Port forward: ${wanted.port}/${wanted.protocol} to ${wanted.vm}${wanted.externalPort ? `, outside port ${wanted.externalPort}` : ''}`;
+    case 'port_forward': return `Port forward: ${wanted.port}/${wanted.protocol} to ${wanted.vm}${wanted.vmid ? ` (${wanted.vmid})` : ''}${wanted.externalPort ? `, outside port ${wanted.externalPort}` : ''}`;
     case 'access': return `Access to a ${wanted.what === 'vm' ? 'VM' : 'network'}${wanted.name ? `: ${wanted.name}` : ''}`;
     case 'right': return `Permission: ${REQUESTABLE_RIGHTS[wanted.right as RequestableRight] || wanted.right}`;
     default: return String(wanted.subject || 'Something else');

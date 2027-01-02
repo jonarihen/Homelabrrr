@@ -31,7 +31,7 @@ test('what cannot be meant is refused', () => {
 test('a request and its answer read as one line', () => {
   const title = (kind: RequestKind, wanted: Record<string, unknown>) => requestTitle({ kind, wanted });
   assert.equal(title('quota', { cores: 1, storageGb: 200 }), 'Higher limit: 1 core, 200 GB storage');
-  assert.equal(title('port_forward', { port: 25565, protocol: 'tcp', externalPort: null, vm: 'web-01' }), 'Port forward: 25565/tcp to web-01');
+  assert.equal(title('port_forward', { port: 25565, protocol: 'tcp', externalPort: null, vm: 'web-01', vmid: 100 }), 'Port forward: 25565/tcp to web-01 (100)');
   assert.equal(title('access', { what: 'vm', name: '' }), 'Access to a VM');
   assert.equal(title('right', { right: 'can_provision' }), 'Permission: create VMs from images and templates');
   assert.equal(grantedText({ kind: 'quota', granted: { storageGb: 120 } }), 'Your limit is now 120 GB storage.');

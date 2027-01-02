@@ -14,14 +14,18 @@ const linkCls = 'text-orange-400 hover:underline';
 
 // What to grant at first: what was asked for, as far as it can be had.
 function suggested({ kind, wanted, node, vmid }, choices) {
-  if (kind === 'quota') return { ...wanted };
+  // What somebody else raised or removed meanwhile stays out.
+  if (kind === 'quota') return Object.fromEntries((choices.limits || []).map(({ key, now }) => [key, now !== null && wanted[key] > now ? wanted[key] : '']));
   if (kind === 'port_forward') {
     const ready = choices.firewalls?.find((fw) => fw.ready) || choices.firewalls?.[0];
     return { firewallId: ready?.id, port: wanted.port, protocol: wanted.protocol, externalPort: ready?.port ?? '' };
   }
   if (kind === 'access' && wanted.what === 'network') return { vlanId: bestMatch(choices.networks || [], wanted.name)?.id ?? '' };
   if (kind === 'access') {
-    const vm = (choices.vms || []).find((entry) => entry.node === node && entry.vmid === vmid) || bestMatch(choices.vms || [], wanted.name);
+    // A VM becomes theirs for good, so only one that cannot be mistaken is filled in.
+    const vms = choices.vms || [];
+    const named = vms.filter((entry) => entry.name.toLowerCase() === wanted.name.toLowerCase() || String(entry.vmid) === wanted.name);
+    const vm = vmid ? vms.find((entry) => entry.node === node && entry.vmid === vmid) : named.length === 1 ? named[0] : null;
     return { vm: vm ? `${vm.node}/${vm.vmid}` : '' };
   }
   return {};
@@ -29,7 +33,7 @@ function suggested({ kind, wanted, node, vmid }, choices) {
 
 // The form holds a VM as "<node>/<vmid>" and numbers as text.
 function valuesOf({ kind, wanted }, form) {
-  if (kind === 'quota') return Object.fromEntries(Object.entries(form).map(([key, value]) => [key, Number(value)]));
+  if (kind === 'quota') return Object.fromEntries(Object.entries(form).filter(([, value]) => value !== '').map(([key, value]) => [key, Number(value)]));
   if (kind === 'port_forward') return { ...form, port: Number(form.port), externalPort: Number(form.externalPort) };
   if (kind === 'access' && wanted.what === 'network') return { vlanId: Number(form.vlanId) };
   if (kind === 'access') {
@@ -58,7 +62,7 @@ export default function AnswerModal({ request, onClose, onAnswered }) {
   }, [id]);
 
   const firewall = choices?.firewalls?.find((fw) => fw.id === Number(form.firewallId));
-  const possible = choices && (kind !== 'port_forward' || firewall?.ready) && !(kind === 'access' && !(choices.networks || choices.vms)?.length);
+  const possible = choices && (kind !== 'quota' || Object.values(form).some((value) => value !== '')) && (kind !== 'port_forward' || firewall?.ready) && !(kind === 'access' && !(choices.networks || choices.vms)?.length);
 
   const reply = async (what) => {
     if (what === 'decline' && !answer.trim()) { setError('To decline, write a short reason first.'); return; }
@@ -91,8 +95,8 @@ export default function AnswerModal({ request, onClose, onAnswered }) {
           const now = choices.limits?.find((entry) => entry.key === key);
           return (
             <Field key={key} label={label}>
-              <input className="input" type="number" min="1" step="1" required inputMode="numeric" value={form[key] ?? ''} onChange={set(key)} />
-              <Hint>{now?.now == null ? 'There is no such limit any more.' : `The limit is ${now.now} now, and ${now.used} is in use.`}</Hint>
+              <input className="input" type="number" min="1" step="1" inputMode="numeric" disabled={now?.now == null} value={form[key] ?? ''} onChange={set(key)} />
+              <Hint>{now?.now == null ? 'There is no such limit any more.' : `Asked for ${wanted[key]}. The limit is ${now.now} now, and ${now.used} is in use. Leave this empty to keep it.`}</Hint>
             </Field>
           );
         })}
@@ -118,11 +122,9 @@ export default function AnswerModal({ request, onClose, onAnswered }) {
               {wanted.externalPort && Number(wanted.externalPort) !== firewall.port ? ` Port ${wanted.externalPort} was asked for, but it is taken or reserved.` : ''}
             </p>
           </> : (
-            <p className="text-xs text-amber-400">
-              {firewall ? firewall.problem : 'There is no firewall in the portal.'}{' '}
-              {firewall && <Link to={`/admin/port-forwarding?vm=${encodeURIComponent(`${request.node}/${request.vmid}`)}`} className={linkCls}>Make it by hand</Link>}
-            </p>
+            <p className="text-xs text-amber-400">{firewall ? firewall.problem : 'There is no firewall in the portal.'}</p>
           )}
+          {firewall && <Link to={`/admin/port-forwarding?vm=${encodeURIComponent(`${request.node}/${request.vmid}`)}`} className={`text-xs ${linkCls}`}>Make it by hand</Link>}
         </>}
 
         {choices?.networks && (choices.networks.length ? (
@@ -140,6 +142,9 @@ export default function AnswerModal({ request, onClose, onAnswered }) {
               <option value="" disabled>Choose a VM</option>
               {choices.vms.map((vm) => <option key={`${vm.node}/${vm.vmid}`} value={`${vm.node}/${vm.vmid}`}>{vm.name} ({vm.vmid})</option>)}
             </select>
+            {request.vmid && !choices.vms.some((vm) => vm.node === request.node && vm.vmid === request.vmid) && (
+              <p className="mt-1.5 text-xs text-amber-400">{wanted.name} is not in the list: it has an owner, or its host does not answer.</p>
+            )}
             <Hint>Only VMs that nobody has yet. {username} becomes the owner and may also delete it.</Hint>
           </Field>
         ) : <p className="text-xs text-amber-400">Every VM already has an owner.</p>)}

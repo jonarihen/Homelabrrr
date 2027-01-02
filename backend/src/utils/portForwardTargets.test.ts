@@ -279,6 +279,8 @@ test('what the firewall gave out wins over what somebody saved, then what an adm
 test('a saved address that is known for another VM is not this VM\'s', () => {
   const own = { ip: '10.10.1.20', node: 'pve', vmid: 105 };
   assert.equal(only({ claims: [own] }).eligible, true, 'the VM itself, under the old spelling of its node');
+  assert.equal(only({ claims: [{ ...own, node: '1~pve2' }] }).eligible, true, 'the VM itself, before it moved within its cluster');
+  assert.equal(only({ claims: [{ ...own, node: '2~pve' }] }).blocked.code, 'contested_ip', 'the same number on another host');
   assert.equal(only({ claims: [own, { ip: '10.10.1.20', node: '1~pve', vmid: 106 }] }).blocked.code, 'contested_ip');
 
   const holders = dhcpHolders([{ interface: 'vlan1001', 'reserved-address': [{ ip: '10.10.1.20', mac: 'BC-24-11-00-00-99' }] }], []);

@@ -13,7 +13,7 @@ export default function OverviewNews({ noVms }) {
   const { user } = useAuth();
   const { waiting, news } = useRequestSummary();
   const seen = async () => {
-    await api.delete(`/requests/news/${news[0].id}`).catch(() => {}); // shown again next time
+    await api.post('/requests/news/seen', { ids: news.map((item) => item.id) }).catch(() => {}); // shown again next time
     refreshRequests();
   };
   const askForVm = noVms && user && !user.isAdmin && !user.canProvision && !user.canCreateVms;

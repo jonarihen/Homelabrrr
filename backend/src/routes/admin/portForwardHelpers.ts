@@ -1,15 +1,14 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, count, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { publicIpAssignments, users, vmAssignments, vmDetectedIps, vmSshConfigs, vlans, userVlans, firewallVlanSync } from '../../db/schema/index.ts';
+import { publicIpAssignments, pveHosts, users, vmAssignments, vmDetectedIps, vmSshConfigs, vlans, userVlans, firewallVlanSync } from '../../db/schema/index.ts';
 import { getAllVMs, getLXCConfig, getVMConfig } from '../../proxmox.ts';
 import { createClient } from '../../fortigate.ts';
 import { userCanAccessVm } from '../../utils/vmAccess.ts';
 import { userHasPermission } from '../../utils/permissions.ts';
-import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
 import { buildPortForwardTargets, dhcpAddressFor, dhcpHolders } from '../../utils/portForwardTargets.ts';
 import { parseVmNetworkInterfaces } from '../../utils/detectedIps.ts';
 import { userVlanCidrs } from '../../utils/vlanSubnets.ts';
-import { explicitlyAssignedAddresses } from '../../services/sshTargetPolicy.ts';
+import { explicitlyAssignedAddresses, standsFor } from '../../services/sshTargetPolicy.ts';
 import { canManageAllPortForwards } from './shared.ts';
 
 export async function getScopedFirewallSyncs(userId, firewallId, unrestricted = false) {
@@ -130,7 +129,8 @@ export async function getScopedPortForwardTargets(req, fw) {
 
   // Everything the portal knows about who has the saved addresses.
   const saved = [...new Set(sshConfigs.map(c => String(c.host || '').trim()).filter(Boolean))];
-  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, vmid: publicIpAssignments.vmid }).from(publicIpAssignments);
+  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid }).from(publicIpAssignments);
+  const [{ hosts }] = await db.select({ hosts: count() }).from(pveHosts);
   const claims = [
     ...sshConfigs.map(c => ({ ip: String(c.host || '').trim(), node: c.node, vmid: c.vmid })),
     ...(saved.length ? await db.select({ ip: vmDetectedIps.ip, node: vmDetectedIps.node, vmid: vmDetectedIps.vmid }).from(vmDetectedIps).where(inArray(vmDetectedIps.ip, saved)) : []),
@@ -145,7 +145,7 @@ export async function getScopedPortForwardTargets(req, fw) {
   await Promise.all(accessibleVms.map(async (vm) => {
     const routeNode = vm.nodeRef || vm.node;
     trustedAddresses.set(`${routeNode}/${vm.vmid}`, unrestricted
-      ? assignedIps.filter(a => a.vmid === Number(vm.vmid) && nodeLookupCandidates(routeNode).includes(a.node)).map(a => a.ip)
+      ? assignedIps.filter(a => a.vmid === Number(vm.vmid) && standsFor(a, routeNode, hosts)).map(a => a.ip)
       : await explicitlyAssignedAddresses(req.session.userId, routeNode, vm.vmid));
   }));
 

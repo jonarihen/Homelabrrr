@@ -15,7 +15,7 @@
 
 import { isIPv4 } from 'node:net';
 import { findMatchingLease, normalizeMac } from './detectedIps.ts';
-import { nodeLookupCandidates } from './nodeRef.ts';
+import { decodeNodeRef, nodeLookupCandidates } from './nodeRef.ts';
 import { sshAddressAllowed } from './sshTargetAuthorization.ts';
 
 /** Reason codes, listed in the precedence order they are reported in. */
@@ -163,6 +163,15 @@ export function dhcpAddressFor({ mac, interfaceName, servers = [], leases = [] }
   return lease?.ip && lease.status === 'leased' ? { ip: lease.ip, source: 'dhcp_lease' } : null;
 }
 
+// Within a cluster a number is one VM, whichever node it runs on now. A claim without
+// a host counts for the node of that name.
+function isSameVm(vm, claim) {
+  const ref = vm.nodeRef || vm.node;
+  const [mine, other] = [decodeNodeRef(ref).hostId, decodeNodeRef(claim.node).hostId];
+  if (Number(claim.vmid) !== Number(vm.vmid)) return false;
+  return mine !== null && other !== null ? mine === other : nodeLookupCandidates(ref).includes(claim.node);
+}
+
 /** The addresses the firewall's DHCP has given out, and the card that holds each one. */
 export function dhcpHolders(servers = [], leases = []) {
   return [
@@ -261,7 +270,7 @@ export function buildPortForwardTargets({
     const ip = dhcp?.ip || assigned || (isIPv4(sshHost) ? sshHost : '');
     const ipSource = dhcp?.source || (assigned ? 'assigned' : ip ? 'ssh_config' : null);
     const contested = ipSource === 'ssh_config' && (
-      claims.some((claim) => claim.ip === ip && !(Number(claim.vmid) === Number(vm.vmid) && nodeLookupCandidates(vm.nodeRef || vm.node).includes(claim.node)))
+      claims.some((claim) => claim.ip === ip && !isSameVm(vm, claim))
       || holders.some((holder) => holder.ip === ip && !(macs?.get(key) || []).includes(holder.mac)));
     const vlanTag = intOrNull(tagMap.get(key)) || null;
     const vlanName = vlanTag !== null ? (vlanNameByTag.get(vlanTag) || '') : '';

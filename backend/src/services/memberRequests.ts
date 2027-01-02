@@ -119,7 +119,7 @@ export async function grant(req, row: MemberRequest, values: unknown): Promise<{
       const externalPort = validatePort(input.externalPort, 'externalPort');
       const protocol = input.protocol ?? row.wanted.protocol;
       const made = await createPortForward(req, boundedInteger(input.firewallId, { field: 'firewallId', min: 1, max: 2147483647 }), {
-        name: `${row.wanted.vm} - Custom`, protocol, extPort: externalPort, mappedPort: port, node: row.node, vmid: row.vmid,
+        name: `${row.wanted.vm} ${row.vmid} - Custom`, protocol, extPort: externalPort, mappedPort: port, node: row.node, vmid: row.vmid,
       }, { onBehalfOf: user.id });
       return { granted: { address: made.externalIp, externalPort, port, protocol }, path: `/vm/${row.node}/${row.vmid}/networking` };
     }

@@ -179,7 +179,15 @@ test('a higher limit: asked, adjusted, granted, and both sides are told', async 
   assert.deepEqual(body.waiting, []);
   assert.deepEqual([body.news[0].title, body.news[0].body, body.news[0].path], ['Your request was approved: higher limit', 'Higher limit: 500 GB storage\nYour limit is now 200 GB storage.\nStart with this', '/provision']);
   assert.ok((await testDb.db.select().from(mailOutbox).where(eq(mailOutbox.user_id, ids.maja!)))[0]!.text.includes('Start with this'));
-  await request(app).delete(`/requests/news/${body.news[0].id}`);
+  // Only what was on the screen goes.
+  const [unseen] = await testDb.db.insert(userNews).values({ user_id: ids.maja!, title: 'Older' }).returning();
+  await request(app).post('/requests/news/seen').send({ ids: [body.news[0].id] });
+  assert.deepEqual((await request(app).get('/requests/summary')).body.news.map((item: any) => item.id), [unseen!.id]);
+  as('nils');
+  await request(app).post('/requests/news/seen').send({ ids: [unseen!.id] });
+  as('maja');
+  assert.equal((await news('maja')).length, 1);
+  await request(app).post('/requests/news/seen').send({ ids: [unseen!.id] });
   assert.deepEqual((await request(app).get('/requests/summary')).body.news, []);
 });
 
@@ -246,11 +254,36 @@ test('a port forward is made through the same checks as by hand, and belongs to 
   const done = await approve(id, { firewallId: ids.firewall, externalPort: 25565 });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   const [forward] = await testDb.db.select().from(managedVips);
-  assert.deepEqual([forward!.vip_name, forward!.mapped_ip, forward!.mapped_port, forward!.ext_port, forward!.created_by_user_id], ['web-01 - Custom 25565/tcp', '10.30.0.50', 25565, 25565, ids.maja]);
+  assert.deepEqual([forward!.vip_name, forward!.mapped_ip, forward!.mapped_port, forward!.ext_port, forward!.created_by_user_id], ['web-01 100 - Custom 25565/tcp', '10.30.0.50', 25565, 25565, ids.maja]);
   // Answered: it no longer holds on to the VM.
   assert.deepEqual([(await stored(id)).node, (await stored(id)).vmid, (await stored(id)).state, (await stored(id)).problem], [null, null, 'approved', '']);
   const [told] = await news('maja');
-  assert.deepEqual([told!.body, told!.path], ['Port forward: 25565/tcp to web-01, outside port 443\nReachable at 203.0.113.10:25565/tcp.', `/vm/${NODE}/100/networking`]);
+  assert.deepEqual([told!.body, told!.path], ['Port forward: 25565/tcp to web-01 (100), outside port 443\nReachable at 203.0.113.10:25565/tcp.', `/vm/${NODE}/100/networking`]);
+});
+
+test('two VMs of the same name are two requests, and both can be granted', async () => {
+  await testDb.db.insert(vmAssignments).values({ user_id: ids.maja!, node: NODE, vmid: 102 });
+  const first = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 100 });
+  const second = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 102 });
+  assert.deepEqual([first.status, second.status], [201, 201]);
+  assert.equal((await ask('port_forward', { port: 80 }, { node: NODE, vmid: 102 })).status, 409);
+  assert.notEqual((await stored(first.body.id)).vmid, (await stored(second.body.id)).vmid);
+});
+
+test('an address assigned to a VM of the same number on another host is not this one\'s', async (t) => {
+  t.mock.method(FortiGateAPI.prototype, 'getDhcpServers', async () => []);
+  const { publicIpAssignments, publicIpPools, publicIps } = await import('../db/schema/index.ts');
+  const { db } = testDb;
+  const [pool] = await db.insert(publicIpPools).values({ name: 'pool', firewall_id: ids.firewall!, cidr: '198.51.100.0/29', external_interface: 'wan1' } as any).returning({ id: publicIpPools.id });
+  const [ip] = await db.insert(publicIps).values({ pool_id: pool!.id, firewall_id: ids.firewall!, address: '198.51.100.2' } as any).returning({ id: publicIps.id });
+  await db.insert(pveHosts).values({ id: 2, name: 'attic', host: 'attic.invalid', token_id: 'root@pam!t', token_secret: 'x', verify_tls: true });
+  await db.insert(publicIpAssignments).values({ public_ip_id: ip!.id, firewall_id: ids.firewall!, user_id: ids.nils!, node: 'pve1', vmid: 100, proxmox_host_id: 2, private_ip: '10.30.0.77' } as any);
+  const { body: { id } } = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 100 });
+  as('boss');
+  const { body } = await request(app).get(`/requests/${id}/choices`);
+  assert.deepEqual([body.firewalls[0].ip, body.firewalls[0].ready], ['', false]);
+  await db.delete(publicIpAssignments); await db.delete(publicIps); await db.delete(publicIpPools);
+  await db.delete(pveHosts).where(eq(pveHosts.id, 2));
 });
 
 test('an address a member typed in is not published, not even by an administrator who approves it', async (t) => {
@@ -330,6 +363,16 @@ test('two administrators at once grant a request once', async () => {
   assert.deepEqual(both.map((res) => res.status).sort(), [200, 409]);
   assert.equal((await testDb.db.select().from(managedVips)).length, 1);
   assert.equal((await stored(id)).state, 'approved');
+});
+
+test('declining or taking back while it is being granted is refused', async () => {
+  const { body: { id } } = await ask('port_forward', { port: 25565 }, { node: NODE, vmid: 100 });
+  as('boss');
+  const granting = approve(id, { firewallId: ids.firewall, externalPort: 25565 });
+  const declining = request(app).post(`/requests/${id}/decline`).send({ answer: 'No' });
+  const [granted, declined] = await Promise.all([granting, declining]);
+  assert.deepEqual([granted.status, declined.status].sort(), [200, 409]);
+  assert.equal((await testDb.db.select().from(managedVips)).length, (await stored(id)).state === 'approved' ? 1 : 0);
 });
 
 test('an open request moves with its VM, and goes when the VM is deleted', async () => {
