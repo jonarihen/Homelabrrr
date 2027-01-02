@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, asc, count, desc, eq, gt, lte } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import { memberRequests, userNews, users } from '../db/schema/index.ts';
 import { requireAuth, requireInteractiveSession, requireRecentReauthentication } from '../middleware/auth.ts';
@@ -27,6 +27,12 @@ const DAY_MS = 24 * 60 * 60_000;
 // Requests being answered right now. The backend is a single process (README), so
 // this is enough to keep two people from granting the same thing twice.
 const answering = new Set<number>();
+
+async function alone<T>(row: MemberRequest, work: () => Promise<T>): Promise<T> {
+  if (answering.has(row.id)) throw httpError(409, 'Somebody is answering this request right now');
+  answering.add(row.id);
+  try { return await work(); } finally { answering.delete(row.id); }
+}
 
 const auditTarget = (row: MemberRequest) => `#${row.id} ${requestTitle(row)}`;
 const ref = (row: MemberRequest) => `request:${row.id}`;
@@ -86,11 +92,12 @@ router.get('/summary', async (req: any, res) => {
   } catch (err) { sendError(res, err); }
 });
 
-// Seen: everything up to the newest entry that was on the screen.
-router.delete('/news/:upTo', async (req: any, res) => {
+// Seen: exactly what was on the screen. Older ones may not have fitted in.
+router.post('/news/seen', async (req: any, res) => {
   try {
-    if (!/^\d{1,9}$/.test(req.params.upTo)) throw httpError(400, 'Invalid id');
-    await db.delete(userNews).where(and(eq(userNews.user_id, req.session.userId), lte(userNews.id, Number(req.params.upTo))));
+    const seen = req.body?.ids;
+    if (!Array.isArray(seen) || !seen.length || seen.length > 100 || !seen.every((id) => Number.isInteger(id) && id > 0 && id < 2 ** 31)) throw httpError(400, 'Invalid ids');
+    await db.delete(userNews).where(and(eq(userNews.user_id, req.session.userId), inArray(userNews.id, seen)));
     res.json({ ok: true });
   } catch (err) { sendError(res, err); }
 });
@@ -133,13 +140,13 @@ router.post('/', async (req: any, res) => {
     const op = kind === 'port_forward' ? 'vm.request.portForward' : 'vm.status';
     if (aboutVm && !await userCanPerformVmOp(userId, String(body.node), body.vmid, req.session.isAdmin, op)) throw httpError(403, 'You can only ask for this for a VM of your own');
     const vm = aboutVm ? await findVm(body.node, body.vmid) : null;
-    if (vm) wanted = kind === 'port_forward' ? { ...wanted, vm: vm.name } : { ...wanted, name: `${vm.name} (${vm.vmid})` };
+    if (vm) wanted = kind === 'port_forward' ? { ...wanted, vm: vm.name, vmid: vm.vmid } : { ...wanted, name: `${vm.name} (${vm.vmid})` };
 
     const store = async (tx: DbOrTx, node: string | null) => {
       // One at a time per person, so that the numbers below hold.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
       const open = await tx.select().from(memberRequests).where(and(eq(memberRequests.user_id, userId), eq(memberRequests.state, 'open')));
-      if (open.some((row) => row.kind === kind && requestTitle(row) === requestTitle({ kind, wanted }))) throw httpError(409, 'You have already asked for this. The answer is still to come.');
+      if (open.some((row) => row.kind === kind && row.node === node && row.vmid === (vm?.vmid ?? null) && requestTitle(row) === requestTitle({ kind, wanted }))) throw httpError(409, 'You have already asked for this. The answer is still to come.');
       if (open.length >= MAX_OPEN) throw httpError(409, `You have ${open.length} open requests. Wait for an answer, or withdraw one on the Requests page.`);
       const [{ n }] = await tx.select({ n: count() }).from(memberRequests)
         .where(and(eq(memberRequests.user_id, userId), gt(memberRequests.created_at, new Date(Date.now() - DAY_MS))));
@@ -171,8 +178,9 @@ router.post('/:id/withdraw', async (req: any, res) => {
   try {
     const row = await load(req);
     if (row.user_id !== req.session.userId) throw httpError(404, 'This request no longer exists');
-    if (answering.has(row.id)) throw httpError(409, 'Somebody is answering this request right now');
-    if (!(await close(row, { state: 'withdrawn' })).rowCount) throw httpError(409, 'This request has already been answered');
+    await alone(row, async () => {
+      if (!(await close(row, { state: 'withdrawn' })).rowCount) throw httpError(409, 'This request has already been answered');
+    });
     await logAudit(req, 'request_withdraw', auditTarget(row), '', 'success', ref(row));
     res.json({ ok: true });
   } catch (err) { sendError(res, err); }
@@ -192,8 +200,9 @@ router.post('/:id/decline', requireInteractiveSession, async (req: any, res) => 
     const row = await loadToDecide(req);
     const answer = answerText(req.body?.answer);
     if (!answer) throw httpError(400, 'Say in a few words why');
-    if (answering.has(row.id)) throw httpError(409, 'Somebody is answering this request right now');
-    if (!(await close(row, { state: 'declined', answer, decided_by_user_id: req.session.userId })).rowCount) throw httpError(409, 'This request has already been answered');
+    await alone(row, async () => {
+      if (!(await close(row, { state: 'declined', answer, decided_by_user_id: req.session.userId })).rowCount) throw httpError(409, 'This request has already been answered');
+    });
     await logAudit(req, 'request_decline', auditTarget(row), answer, 'success', ref(row));
     await tellMember(row.user_id, { title: `Your request was declined: ${REQUEST_KINDS[row.kind]}`, body: `${requestTitle(row)}\n${answer}`, path: '/requests' });
     res.json({ ok: true });

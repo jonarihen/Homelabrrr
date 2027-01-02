@@ -3,7 +3,7 @@
 // the api client asks through the app-wide ReauthPrompt and replays the request.
 // Other guarded pages park their work and show RecentReauthDialog themselves;
 // they must stay out of this list or the user would be prompted twice.
-const PROMPTED_PATHS = /^\/?(admin\/(users|roles|invites|tokens|power-control)|auth\/change-username|ssh\/keys\/\d+\/private-key)(\/|\?|$)/;
+const PROMPTED_PATHS = /^\/?(admin\/(users|roles|invites|tokens|power-control)|auth\/change-username|requests|ssh\/keys\/\d+\/private-key)(\/|\?|$)/;
 
 let handler = null;
 let pending = null;
