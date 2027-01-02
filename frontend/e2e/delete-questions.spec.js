@@ -39,9 +39,23 @@ const cases = [
     button: (page) => page.getByRole('row', { name: /wiki\.example\.com/ }).getByRole('button', { name: 'Delete' }),
     title: 'Delete wiki.example.com?', request: '/websites/admin/sites/7',
   },
+  {
+    path: '/admin/vlans', mocks: {
+      '/admin/vlans': [{ id: 4, name: 'lab', tag: 1020, mode: 'managed', userCount: 0, firewallSync: [{ firewallId: 3, firewallName: 'edge-fw', interfaceName: 'vlan1020' }] }],
+      '/admin/firewalls': [{ id: 3, name: 'edge-fw', vlan_range_start: 1001, vlan_range_end: 1999 }],
+    },
+    open: (page) => page.getByRole('row', { name: /lab/ }).getByRole('button', { name: /^Sync/ }).click({ timeout: 15_000 }),
+    button: (page) => page.getByRole('dialog', { name: /Firewall Sync/ }).getByRole('button', { name: 'Remove' }),
+    title: 'Remove lab from edge-fw?', text: 'VLAN 1020', request: '/admin/vlans/4/sync/3',
+  },
+  {
+    path: '/account', mocks: { '/auth/passkeys': [{ id: 'k1', name: 'Phone', createdAt: '2026-05-04T00:00:00Z' }], '/auth/recovery-codes': { remaining: 3 } },
+    button: (page) => page.getByRole('listitem').filter({ hasText: 'Phone' }).getByRole('button', { name: 'Remove' }),
+    title: 'Remove the passkey Phone?', request: '/auth/passkeys/k1',
+  },
 ];
 
-for (const { path, mocks, button, title, text, request } of cases) {
+for (const { path, mocks, open, button, title, text, request } of cases) {
   test(`${title} (${path})`, async ({ page }) => {
     const deleted = [];
     await page.route('**/api/**', (route) => {
@@ -51,6 +65,7 @@ for (const { path, mocks, button, title, text, request } of cases) {
     });
     await page.route('**/api/auth/me', (route) => route.fulfill({ json: admin }));
     await page.goto(path);
+    if (open) await open(page);
     await button(page).click({ timeout: 15_000 });
     const question = page.getByRole('dialog', { name: title });
     await expect(question).toBeVisible();
@@ -60,7 +75,7 @@ for (const { path, mocks, button, title, text, request } of cases) {
     expect(deleted).toEqual([]);
 
     await button(page).click();
-    await question.getByRole('button', { name: /^(Delete|Unassign)/ }).click();
+    await question.getByRole('button', { name: /^(Delete|Unassign|Remove)/ }).click();
     await expect.poll(() => deleted).toEqual([request]);
   });
 }
