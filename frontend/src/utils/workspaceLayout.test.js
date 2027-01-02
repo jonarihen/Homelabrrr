@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycle, moveItem, removeServer, resizeSplit, showServer, swapSides } from './workspaceLayout.js';
+import { MAX_SERVERS, cycle, moveItem, removeServer, resizeSplit, showServer, swapSides, takeOver } from './workspaceLayout.js';
 import { restoreTabs, terminalLayout } from './workspaceTerminals.js';
 
 const one = { id: 1, selected: 0, tabs: [{ kind: 'shell' }], identity: null, color: '#818cf8', label: 'Test' };
@@ -44,6 +44,20 @@ test('swapping the sides takes the widths along', () => {
   assert.deepEqual([swapped.split, swapped.ratio, swapped.active], [[2, 1], 30, 2]);
   assert.deepEqual(swapSides(swapped), pair);
   assert.equal(swapSides(initial), initial);
+});
+
+test('servers added in another tab join, and nothing else of that layout does', () => {
+  const two = showServer(initial, 2);
+  const three = { ...showServer(two, 3), servers: [{ ...one, label: 'Theirs' }, ...showServer(two, 3).servers.slice(1)] };
+  const mine = showServer({ ...two, servers: [{ ...one, label: 'Mine' }, two.servers[1]] }, 1);
+  const joined = takeOver(mine, two, three);
+  assert.deepEqual(joined.servers.map((s) => [s.id, s.label]), [[1, 'Mine'], [2, undefined], [3, undefined]]);
+  assert.equal(joined.active, 1);
+  // Closed here, or closed there: what this tab shows counts.
+  assert.deepEqual(takeOver(removeServer(two, 2, new Set([1])), two, three).servers.map((s) => s.id), [1, 3]);
+  assert.equal(takeOver(two, two, initial), two);
+  const full = { active: null, servers: Array.from({ length: MAX_SERVERS }, (_, i) => ({ ...one, id: 100 + i })) };
+  assert.equal(takeOver(full, full, three), full);
 });
 
 test('server and tab navigation wraps while drag targets stay within their group', () => {

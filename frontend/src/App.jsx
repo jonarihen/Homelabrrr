@@ -136,8 +136,8 @@ function WorkspaceRoutes() {
   const [kept, setKept] = useState(null);
   const [returnTo, setReturnTo] = useState(null); // the page a workspace was opened from
   const [notice, setNotice] = useState('');
-  // On a phone, Back minimizes too: it is a swipe from the edge, and easy to do
-  // by accident. The workspace reports itself here while it has connections.
+  // Back minimizes too: on a phone it is a swipe from the edge, and easy to do by
+  // accident. The workspace reports itself here while it has connections.
   const [live, setLive] = useState(null);
   const action = useNavigationType();
   if (!match && !kept && live && action === 'POP') setKept({ id: String(live.id), name: live.name });

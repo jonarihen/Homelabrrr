@@ -6,15 +6,16 @@ const web = guest(1, 'web-01');
 const db = guest(2, 'db-01');
 const project = (id, name, servers) => ({ id, name, revision: 1, layout: { active: servers[0], servers: servers.map((server) => ({ id: server, identity: null, selected: 0, tabs: [{ kind: 'shell' }] })) } });
 
-async function setup(page, { directory = [web, db], projects = [], locked = false, unknown = [], vms = [web, db] } = {}) {
-  const seen = { projects, connects: [], opened: 0, closed: 0, sftp: 0, unknown: new Set(unknown), saved: [] };
-  await page.route('**/api/**', (route) => {
+async function setup(page, { directory = [web, db], projects = [], locked = false, unknown = [], shared = [], vms = [web, db] } = {}) {
+  const seen = { projects, connects: [], opened: 0, closed: 0, sftp: 0, unknown: new Set(unknown), saved: [], hold: null, refuse: false };
+  await page.route('**/api/**', async (route) => {
     const request = route.request();
     const method = request.method();
     const path = new URL(request.url()).pathname.replace('/api', '');
     const json = (data, status = 200) => route.fulfill({ status, json: data });
+    if (seen.hold?.on(method, path)) await seen.hold.until;
     if (path === '/auth/me') return json({ id: 7, username: 'maja', isAdmin: false, twoFactorEnabled: true, permissions: {} });
-    if (path === '/ssh/workspaces/servers') return json(directory.map((vm) => ({ ...vm, id: seen.unknown.has(vm.id) ? null : vm.id })));
+    if (path === '/ssh/workspaces/servers') return json(directory.map((vm) => ({ ...vm, id: seen.unknown.has(vm.id) || shared.includes(vm.id) ? null : vm.id })));
     if (path === '/ssh/workspaces') {
       if (method === 'GET') return json(seen.projects);
       const made = { ...request.postDataJSON(), id: 8 + seen.projects.length, revision: 1 };
@@ -22,6 +23,7 @@ async function setup(page, { directory = [web, db], projects = [], locked = fals
       return json(made, 201);
     }
     if (path.startsWith('/ssh/workspaces/')) {
+      if (seen.refuse) return json({ error: 'Something went wrong' }, 500);
       const saved = seen.projects.find((item) => item.id === Number(path.split('/').pop()));
       Object.assign(saved, { layout: request.postDataJSON().layout, revision: saved.revision + 1 });
       return json(saved);
@@ -167,6 +169,116 @@ test('a VM of somebody else keeps its window', async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
   expect(seen.projects).toHaveLength(0);
 });
+
+test('Back keeps the workspace as well, from the first time on', async ({ page }) => {
+  const seen = await setup(page);
+  await page.goto(vmPage(web));
+  await button(page, 'SSH').click();
+  await expect(button(page, 'web-01, Connected')).toBeVisible();
+  await page.evaluate(() => window.history.back());
+  await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
+  await page.getByRole('button', { name: 'Restore workspace Quick access' }).click();
+  await expect(button(page, 'web-01, Connected')).toBeVisible();
+  expect([seen.opened, seen.closed]).toEqual([1, 0]);
+});
+
+test('a console in the page of the VM goes on beside another one, and leaving it asks first', async ({ page }) => {
+  const seen = await setup(page);
+  await page.route('**/api/vms', (route) => route.fulfill({ json: [web, db] }));
+  await page.goto(`${vmPage(web)}/console/ssh`);
+  await expect.poll(() => seen.opened).toBe(1);
+  const another = page.getByRole('group', { name: /Move SSH — web-01/ });
+  const header = page.locator('header').filter({ has: page.getByRole('navigation', { name: 'VM sections' }) });
+  for (const open of [button(header, 'SSH'), button(header, 'Files'), button(page, 'Open as window')]) {
+    await open.click();
+    await expect(another).toBeVisible();
+    await expect(button(header, 'SSH')).toHaveAttribute('title', 'Open SSH in a window');
+    await button(page, 'Close').click();
+    await expect(another).toHaveCount(0);
+  }
+  await expect(page).toHaveURL(new RegExp(`${vmPage(web)}/console/ssh$`));
+  expect([seen.opened, seen.closed, seen.projects.length]).toEqual([4, 3, 0]);
+
+  // Another tab of the page is no reason to ask.
+  await page.getByRole('link', { name: 'Power', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${vmPage(web)}/power$`));
+  const question = page.getByRole('dialog', { name: 'Close this console?' });
+  await page.getByRole('link', { name: 'My VMs' }).click();
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(new RegExp(`${vmPage(web)}/power$`));
+  expect(seen.closed).toBe(3);
+  await page.getByRole('link', { name: 'My VMs' }).click();
+  await question.getByRole('button', { name: 'Close console' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect.poll(() => seen.closed).toBe(4);
+});
+
+test('deleting the VM with its console open asks nothing more', async ({ page }) => {
+  const seen = await setup(page);
+  await page.goto(`${vmPage(web)}/console/ssh`);
+  await expect(page.getByRole('button', { name: 'SSH', exact: true }).first()).toHaveAttribute('title', 'Open SSH in a window');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await button(page, 'Delete VM').click();
+  const dialog = page.getByRole('dialog', { name: 'Delete VM' });
+  await dialog.getByPlaceholder('web-01').fill('web-01');
+  await dialog.getByRole('button', { name: /Delete/ }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect.poll(() => seen.closed).toBe(1);
+});
+
+test('a VM that was started a moment ago counts as running', async ({ page }) => {
+  // What the portal hears about all VMs at once can be 15 seconds old.
+  const seen = await setup(page, { directory: [{ ...web, status: 'stopped' }, db] });
+  await page.goto(vmPage(web));
+  await button(page, 'SSH').click();
+  await expect(button(page, 'web-01, Connected')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  await button(page, 'SSH').click();
+  await expect(button(page, 'web-01, Connected')).toBeVisible();
+  expect([seen.opened, seen.closed]).toEqual([1, 0]);
+});
+
+test('a VM whose saved details also fit another one opens the plain console', async ({ page }) => {
+  // The workspace has no id for it, but the details are there.
+  const seen = await setup(page, { shared: [1] });
+  await page.goto(vmPage(web));
+  await button(page, 'Files').click();
+  await expect(page).toHaveURL(/\/ssh\/1~pve1\/101\?view=files$/);
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  expect(seen.projects).toHaveLength(0);
+});
+
+test('a server that could not be added does not join the next workspace', async ({ page }) => {
+  const seen = await setup(page, { projects: [project(9, 'Storefront', [2])] });
+  seen.refuse = true;
+  await page.goto(vmPage(web));
+  await button(page, 'SSH').click();
+  await expect(page.getByText('Something went wrong')).toBeVisible();
+  seen.refuse = false;
+  await page.getByRole('link', { name: 'Resume' }).click();
+  await expect(button(page, 'db-01, Connected')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^web-01,/ })).toHaveCount(0);
+});
+
+for (const [when, method, end] of [['the server key is read', 'POST', '/scan-fingerprint'], ['the details are saved', 'PUT', '/101']]) {
+  test(`Back while ${when} stays back`, async ({ page }) => {
+    const seen = await setup(page, { unknown: [1] });
+    await page.goto(vmPage(web));
+    await button(page, 'SSH').click();
+    await page.getByLabel('Address').fill('192.0.2.10');
+    const { promise, resolve } = Promise.withResolvers();
+    let held = false;
+    seen.hold = { until: promise, on: (by, path) => { const hit = by === method && path.startsWith('/ssh/config/') && path.endsWith(end); held ||= hit; return hit; } };
+    await button(page, 'Connect').click();
+    await expect.poll(() => held).toBe(true);
+    await button(page, 'Back').click();
+    await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
+    resolve();
+    await page.waitForTimeout(500); // long enough to be pulled back
+    await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
+    expect(seen.projects).toHaveLength(0);
+  });
+}
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });

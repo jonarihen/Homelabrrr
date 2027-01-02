@@ -38,7 +38,7 @@ async function open(page, path) {
     const at = new URL(route.request().url()).pathname;
     const json = (value) => route.fulfill({ json: value });
     if (at === '/api/auth/me') return json({ id: 7, username: 'maja', isAdmin: false, twoFactorEnabled: true, permissions: {} });
-    if (at.endsWith('/status')) return json({ node: 'pve', nodeRef: '2~pve', vmid: 101, name: 'web-01', type: 'qemu', status: 'running', uptime: 86400 });
+    if (at.endsWith('/status')) return json({ node: 'pve', nodeRef: '2~pve', vmid: 101, name: 'web-01', type: 'qemu', status: 'running', uptime: 86400, assigned: true });
     if (at.endsWith('/vnc-ticket')) return json({ ticket: 'ticket', token: 'token' });
     if (at.endsWith('/config')) return json({});
     return json([]);
@@ -76,6 +76,15 @@ for (const [where, path] of [['its own page', '/vnc/2~pve/101?name=web-01'], ['t
     await expect.poll(() => keys(page, -2)).toEqual(typed('x'));
   });
 }
+
+test('SSH opens beside a screen that is connected in the page', async ({ page }) => {
+  await open(page, '/vm/2~pve/101/console/vnc');
+  await expect(screen(page)).toBeFocused();
+  await page.locator('header').getByRole('button', { name: 'SSH', exact: true }).click();
+  await expect(page.getByRole('group', { name: /Move SSH — web-01/ })).toBeVisible();
+  await expect(screen(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/vm\/2~pve\/101\/console\/vnc$/);
+});
 
 test('a console that connects does not take the keyboard from an open menu', async ({ page }) => {
   let connect;

@@ -38,6 +38,13 @@ export function removeServer(layout, id, launched) {
   return { active, servers };
 }
 
+/** With the servers somebody else has added to `base`, the last layout both knew. */
+export function takeOver(layout, base, theirs) {
+  const known = new Set([...base.servers, ...layout.servers].map((s) => s.id));
+  const added = theirs.servers.filter((s) => !known.has(s.id)).slice(0, MAX_SERVERS - layout.servers.length);
+  return added.length ? { ...layout, servers: [...layout.servers, ...added] } : layout;
+}
+
 export function moveItem(items, id, index) {
   const at = items.findIndex((item) => item.id === id);
   if (at < 0 || index < 0 || index >= items.length || index === at) return items;
