@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { MinimizedWorkspace } from '../contexts/MinimizedWorkspace.js';
 import useSupportStatus from '../hooks/useSupportStatus.js';
@@ -38,6 +38,9 @@ function storeOpenSection(id) {
   } catch { /* storage blocked: the menu still works, it just isn't remembered */ }
 }
 
+// Until the first page is up. Most pages mount the shell anew, so it cannot tell.
+let arriving = true;
+
 export default function Layout({ children }) {
   const { user, logout } = useAuth();
   const workspace = useContext(MinimizedWorkspace);
@@ -51,6 +54,10 @@ export default function Layout({ children }) {
   const drawerRef = useRef(null);
   const navRef = useRef(null);
   const menuButtonRef = useRef(null);
+  const shellRef = useRef(null);
+  const mainRef = useRef(null);
+  const shownRef = useRef(null);
+  const navigationType = useNavigationType();
   const [openSection, setOpenSection] = useState(() => sectionIdForPath(pathname) ?? readOpenSection());
 
   // The section holding the current page opens itself, however it was reached.
@@ -86,6 +93,22 @@ export default function Layout({ children }) {
     return () => { desktop.removeEventListener('change', close); release(); };
   }, [drawerOpen]);
 
+  // A new page takes the focus: a link in the menu would keep it, or nothing
+  // would have it. Left alone when the page has put it somewhere itself, or when
+  // it is outside the shell, as in a console window.
+  useEffect(() => {
+    if (shownRef.current === pathname) return;
+    shownRef.current = pathname;
+    const loaded = arriving && navigationType === 'POP'; // the browser puts the focus at the top
+    arriving = false;
+    const { activeElement, body } = document;
+    const main = mainRef.current;
+    if (loaded || main.contains(activeElement) || (activeElement !== body && !shellRef.current.contains(activeElement))) return;
+    const target = main.querySelector('h1') || main;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }, [pathname, navigationType]);
+
   const sections = visibleSections(makeCan(user));
   const mainLinks = [
     { to: '/welcome', label: 'Overview', icon: ICONS.home },
@@ -107,7 +130,11 @@ export default function Layout({ children }) {
   return (
     // No bg on the shell — body paints the page color and the AARIS grid sits
     // behind it; an opaque wrapper here would blank the grid on every page.
-    <div className="flex flex-col lg:flex-row h-dvh overflow-hidden">
+    <div ref={shellRef} className="flex flex-col lg:flex-row h-dvh overflow-hidden">
+      <a href="#main" onClick={(event) => { event.preventDefault(); mainRef.current.focus(); }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:bg-gray-950 focus:px-4 focus:py-2 focus:text-sm focus:text-gray-100">
+        Skip to content
+      </a>
       {/* Top bar — below lg only; opens the sidebar as an off-canvas drawer */}
       <header className="lg:hidden shrink-0 flex items-center gap-3 px-4 py-2.5 pointer-coarse:py-1.5 bg-gray-900 border-b border-gray-800">
         <button
@@ -209,7 +236,7 @@ export default function Layout({ children }) {
       </aside>
 
       {/* Main */}
-      <main className={`flex-1 min-h-0 min-w-0 overflow-y-auto ${drawerOpen ? 'max-lg:overflow-hidden' : ''}`}>
+      <main ref={mainRef} id="main" tabIndex={-1} className={`flex-1 min-h-0 min-w-0 overflow-y-auto outline-none ${drawerOpen ? 'max-lg:overflow-hidden' : ''}`}>
         {children}
       </main>
     </div>

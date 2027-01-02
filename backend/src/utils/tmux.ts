@@ -32,6 +32,11 @@ export const layoutCommand = (id: string) => inShell(
   `tmux display-message -p -t ${quote(id)} ${quote('#{status}|#{status-position}')} && tmux list-panes -t ${quote(id)} -F ${quote('#{pane_left}|#{pane_top}|#{pane_right}|#{pane_bottom}')}`,
 );
 
+// The wheel puts a pane in copy mode, where keys are tmux commands. The console
+// says so, and leaves it on request. "Not in a mode" is as good as having left.
+export const scrolledCommand = (id: string) => inShell(`tmux display-message -p -t ${quote(id)} ${quote('#{pane_in_mode}|#{pane_mode}')}`);
+export const leaveScrollCommand = (id: string) => inShell(`tmux send-keys -X -t ${quote(id)} cancel 2>/dev/null || tmux has-session -t ${quote(id)}`);
+
 // The history of the active pane. -J joins lines that were only wrapped.
 export const HISTORY_LINES = 10_000;
 export const captureCommand = (id: string) => inShell(
@@ -50,6 +55,9 @@ export function parseLayout(output: string): TmuxPane[] {
     .filter((cells) => cells.length === 4 && cells.every((cell) => Number.isInteger(cell) && cell >= 0 && cell <= 1000))
     .map(([left, top, right, bottom]) => ({ left: left!, top: top! + above, right: right!, bottom: bottom! + above }));
 }
+
+// Older versions do not know pane_mode. Other modes, such as a list of sessions, are not scrolling.
+export const parseScrolled = (output: string) => /^[1-9]\d*\|(copy-mode|view-mode)?$/.test(output.trim());
 
 /** `fullScreen`: a program such as an editor covers the history. */
 export function parseCapture(output: string) {

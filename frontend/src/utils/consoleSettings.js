@@ -6,7 +6,7 @@ export const CONSOLE_DEFAULTS = {
   theme: 'homelabrrr', fontFamily: 'plex', fontSize: 14, lineHeight: 1.15, cursorStyle: 'block', cursorBlink: true,
   scrollback: 5000, scrollSpeed: 3, wheelInApps: 'lines', linkClick: 'click',
   copyOnSelect: false, rightClick: 'menu', shortcutCopyPaste: true, remoteClipboard: true, bell: 'off',
-  autoConnect: true, defaultUsername: '', defaultKeyId: null, tmuxMouse: true, workspaceTmux: false,
+  autoConnect: true, defaultUsername: '', defaultKeyId: null, tmuxMouse: true, workspaceTmux: false, screenReader: false,
 };
 
 export const FONT_SIZE = { min: 9, max: 28 };
@@ -77,5 +77,6 @@ export function terminalOptions(settings) {
     cursorStyle: settings.cursorStyle,
     cursorBlink: settings.cursorBlink,
     scrollback: settings.scrollback,
+    screenReaderMode: settings.screenReader,
   };
 }

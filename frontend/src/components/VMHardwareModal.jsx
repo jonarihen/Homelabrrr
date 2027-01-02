@@ -266,7 +266,7 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
             </>
           )}
 
-          {error && <p className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded-lg p-2.5">{error}</p>}
           {success && <p className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{success}</p>}
         </div>
     </Modal>

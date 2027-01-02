@@ -103,7 +103,7 @@ export default function UsersPage() {
         </div>
       </div>
 
-      {error && <p className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
 
       {loading ? (
         <div className="space-y-3">
@@ -303,7 +303,7 @@ function CreateUserModal({ canCreateAdmin, onClose, onCreated }) {
             <span className="text-sm text-gray-300">Admin account</span>
           </label>
         )}
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button type="submit" disabled={saving} className={btnCls}>
           {saving ? 'Creating...' : 'Create User'}
         </button>
@@ -506,7 +506,7 @@ function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usag
       </div>
 
       <div className="p-5">
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2 mb-4">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2 mb-4">{error}</p>}
 
         {canGrantPrivileges && tab === 'permissions' && (
           <div className="space-y-4">
@@ -922,7 +922,7 @@ function ReviewUserChangesModal({ user, state, draft, changes, allVMs, onBack, o
             />
           </div>
         )}
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <div className="flex gap-2">
           <button onClick={onBack} className="flex-1 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg py-2.5 text-sm transition-colors">
             Back
@@ -1047,7 +1047,7 @@ function InvitesPanel({ invites, onChanged }) {
         <h2 className="aaris-display text-sm text-gray-200">Invites</h2>
         <span className="text-xs text-gray-500">{invites.length} total</span>
       </div>
-      {error && <p className="text-red-400 text-sm mb-3 bg-red-900/20 rounded p-2">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-3 bg-red-900/20 rounded p-2">{error}</p>}
       {invites.length === 0 ? (
         <p className="text-xs text-gray-400 italic border border-gray-800 bg-gray-900 rounded-xl px-4 py-6 text-center">
           No invites yet. Generate one to onboard a user without setting a password by hand.
@@ -1354,7 +1354,7 @@ function GenerateInviteModal({ canCreateAdmin, roles, allVLANs, onClose, onCreat
           </label>
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button type="submit" disabled={saving} className={btnCls}>
           {saving ? 'Generating…' : 'Generate invite link'}
         </button>

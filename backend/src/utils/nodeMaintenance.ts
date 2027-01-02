@@ -81,6 +81,7 @@ export function serializeMaintenance(row: MaintenanceRow | null | undefined) {
     untilLabel: formatUntil(row.until),
     createdBy: row.created_by || '',
     createdAt: row.created_at || '',
+    noticeId: row.notice_id ?? null,
   };
 }
 

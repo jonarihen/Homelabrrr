@@ -48,6 +48,25 @@ export const paneAt = (panes, col, row) => panes.find((pane) => col >= pane.left
 // Without asking tmux, one pane above that line is the best guess.
 export const guessPanes = (lastRow, cols, rows) => (/^\[[^\]]+\]\s*\d+:/.test(lastRow || '') ? [{ left: 0, top: 0, right: cols - 1, bottom: rows - 2 }] : []);
 
+/** The rows tmux keeps for its status line, from where its panes are: { above, below }. */
+export const statusRows = (panes, rows) => (panes.length
+  ? { above: Math.min(...panes.map((pane) => pane.top)), below: Math.max(0, rows - 1 - Math.max(...panes.map((pane) => pane.bottom))) } : null);
+
+/**
+ * What a tmux screen shows, without its status line: a clock there is no output.
+ * `status` comes from statusRows(); without it, the usual line in the last row
+ * gives tmux away. Null for a screen that is not tmux.
+ */
+export function paneText(rows, status) {
+  const { above, below } = status || { above: 0, below: guessPanes(rows.at(-1), 1, rows.length).length };
+  if (!status && !below) return null;
+  return rows.slice(above, rows.length - below).map((row) => row.trimEnd()).join('\n');
+}
+
+// Pasted or composed text, as opposed to single keys, which are commands while
+// tmux is scrolled back.
+export const isPastedText = (data) => data.startsWith('\x1b[200~') || (data.length > 1 && !data.startsWith('\x1b'));
+
 /**
  * 'copy', 'paste' or null for a key press. Ctrl+C only copies while text is
  * selected, so it still interrupts a program otherwise.

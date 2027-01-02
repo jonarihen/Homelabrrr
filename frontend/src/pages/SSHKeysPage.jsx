@@ -199,12 +199,12 @@ function AddKeyModal({ onClose, onAdded }) {
             className={`input font-mono text-xs h-32 resize-none`}
             placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;&#10;PuTTY PPK files are also supported."
           />
-          <label className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors">
+          <label className={uploadCls}>
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
             </svg>
             Upload file
-            <input type="file" className="hidden" accept=".pem,.key,.ppk,*" onChange={handleFileUpload('privateKey')} />
+            <input type="file" aria-label="Upload a private key file" className="sr-only" accept=".pem,.key,.ppk,*" onChange={handleFileUpload('privateKey')} />
           </label>
         </Field>
 
@@ -231,16 +231,16 @@ function AddKeyModal({ onClose, onAdded }) {
             className={`input font-mono text-xs h-16 resize-none`}
             placeholder="ssh-ed25519 AAAA... (auto-derived from your private key if left blank)"
           />
-          <label className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors">
+          <label className={uploadCls}>
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
             </svg>
             Upload file
-            <input type="file" className="hidden" onChange={handleFileUpload('publicKey')} />
+            <input type="file" aria-label="Upload a public key file" className="sr-only" onChange={handleFileUpload('publicKey')} />
           </label>
         </Field>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button type="submit" disabled={saving} className={btnCls}>
           {saving ? 'Adding...' : 'Add Key'}
         </button>
@@ -249,4 +249,6 @@ function AddKeyModal({ onClose, onAdded }) {
   );
 }
 
+// The field itself is hidden from view only, so Tab finds it; the label shows the focus.
+const uploadCls = 'relative mt-1.5 inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 cursor-pointer transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-orange-600';
 const btnCls = 'w-full btn-primary rounded-lg py-2.5 text-sm font-medium';

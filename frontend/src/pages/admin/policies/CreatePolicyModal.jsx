@@ -129,7 +129,7 @@ export default function CreatePolicyModal({
             </div>
           </label>
 
-          {error && <p className="rounded-xl border border-red-800/30 bg-red-900/20 p-3 text-xs text-red-400">{error}</p>}
+          {error && <p role="alert" className="rounded-xl border border-red-800/30 bg-red-900/20 p-3 text-xs text-red-400">{error}</p>}
 
           <div className="sticky bottom-0 -mx-5 -mb-5 flex gap-3 border-t border-slate-800 bg-gray-900 px-5 py-4">
             <button onClick={onCancel} className="flex-1 rounded-xl bg-slate-700 py-2.5 text-sm text-white transition-colors hover:bg-slate-600">

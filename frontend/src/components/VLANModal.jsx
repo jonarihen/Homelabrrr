@@ -129,7 +129,7 @@ export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved 
               )}
             </div>
 
-            {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
 
             <button
               onClick={() => setStep('confirm')}
@@ -167,7 +167,7 @@ export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved 
               </span>
             </label>
 
-            {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
 
             <div className="flex gap-3">
               <button

@@ -454,7 +454,7 @@ export default function AssignmentsPage() {
 
       <TagSyncCard />
 
-      {error && <p className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
 
       {visibleMigrations.length > 0 && (
         <div className="mb-4 bg-gray-900 border border-gray-800 rounded-xl divide-y divide-gray-800">

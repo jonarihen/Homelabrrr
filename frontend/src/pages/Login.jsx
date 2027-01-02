@@ -81,8 +81,9 @@ export default function Login() {
         {step === 'credentials' ? (
           <form onSubmit={submitCredentials} className="border border-gray-800 bg-gray-900 p-6 space-y-4">
             <div>
-              <label className={labelCls}>Username</label>
+              <label htmlFor="login-username" className={labelCls}>Username</label>
               <input
+                id="login-username"
                 type="text"
                 autoComplete="username"
                 value={form.username}
@@ -94,8 +95,9 @@ export default function Login() {
               />
             </div>
             <div>
-              <label className={labelCls}>Password</label>
+              <label htmlFor="login-password" className={labelCls}>Password</label>
               <input
+                id="login-password"
                 type="password"
                 autoComplete="current-password"
                 value={form.password}
@@ -106,7 +108,7 @@ export default function Login() {
               />
             </div>
             {error && (
-              <p className="flex items-start gap-2 text-xs text-red-400 bg-red-900/20 border border-red-800/40 px-3 py-2.5 font-mono">
+              <p role="alert" className="flex items-start gap-2 text-xs text-red-400 bg-red-900/20 border border-red-800/40 px-3 py-2.5 font-mono">
                 <span className="aaris-led aaris-led--error mt-1" /> {error}
               </p>
             )}
@@ -140,7 +142,7 @@ export default function Login() {
               />
             </div>
             {error && (
-              <p className="flex items-start gap-2 text-xs text-red-400 bg-red-900/20 border border-red-800/40 px-3 py-2.5 font-mono">
+              <p role="alert" className="flex items-start gap-2 text-xs text-red-400 bg-red-900/20 border border-red-800/40 px-3 py-2.5 font-mono">
                 <span className="aaris-led aaris-led--error mt-1" /> {error}
               </p>
             )}
@@ -164,8 +166,8 @@ export default function Login() {
         ) : (
           <form onSubmit={submitRecovery} className="border border-gray-800 bg-gray-900 p-6 space-y-4">
             <p className="text-xs text-gray-500 font-mono leading-relaxed">Enter one unused recovery code. It will be permanently consumed.</p>
-            <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase().slice(0, 19))} className={inputCls} autoComplete="one-time-code" placeholder="ABCD-EF12-3456-7890" required autoFocus />
-            {error && <p className="text-xs text-red-400">{error}</p>}
+            <input aria-label="Recovery code" value={code} onChange={(event) => setCode(event.target.value.toUpperCase().slice(0, 19))} className={inputCls} autoComplete="one-time-code" placeholder="ABCD-EF12-3456-7890" required autoFocus />
+            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
             <button type="submit" disabled={loading || code.length < 16} className={btnCls}>{loading ? 'Verifying…' : 'Use Recovery Code →'}</button>
             <button type="button" onClick={() => { setStep('totp'); setCode(''); setError(''); }} className="w-full font-mono text-[11px] uppercase tracking-[0.14em] text-gray-500 hover:text-gray-300">← Back</button>
           </form>
