@@ -1,3 +1,5 @@
+import { isTouch } from './touchDevice.js';
+
 const focusableSelector = 'a[href], area[href], button, input, select, textarea, iframe, audio[controls], video[controls], summary, [contenteditable]:not([contenteditable="false"]), [tabindex]';
 const scrollLocks = new WeakMap();
 const modalStates = new WeakMap();
@@ -75,7 +77,10 @@ function focusInitial(entry, moveOn = false) {
   const target = elements.find((element) => element.hasAttribute('autofocus'))
     || elements.find((element) => content.contains(element))
     || dialog;
-  target.focus({ preventScroll: true });
+  // What had the focus was replaced. A finger did not ask for the keyboard that
+  // comes up with a text field, so that waits for a tap.
+  const typing = target.matches('input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="file"]), textarea');
+  (entry.lastFocused && typing && isTouch() ? dialog : target).focus({ preventScroll: true });
 }
 
 function restoreWithin(entry, target) {

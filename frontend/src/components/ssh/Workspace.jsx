@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { matchPath, useNavigate } from 'react-router-dom';
 import { workspacePath } from '../../contexts/MinimizedWorkspace.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
@@ -51,8 +51,8 @@ function StatusDot({ value }) {
 // React Router supports a single blocker. Leave it to the foreground page
 // while the workspace is minimized, even if a save is still running.
 function SaveGuard({ dirty, unsaved, keepAlive, live }) {
-  // A phone's Back is too easy to hit to let it end a session without a word.
-  // To another page it minimizes the workspace instead (WorkspaceRoutes).
+  // Back is too easy to hit to let it end a session without a word. To another
+  // page it minimizes the workspace instead (WorkspaceRoutes).
   const leaving = live && !dirty && !unsaved;
   useUnsavedChangesGuard(dirty || unsaved || leaving, unsaved ? UNSAVED_FILE : leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
     (next, action) => ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
@@ -63,7 +63,7 @@ function SaveGuard({ dirty, unsaved, keepAlive, live }) {
  * `request` asks for a server by { id, files }: the SSH button of a VM. `login`
  * has the details somebody just signed in with there, { id, keyId, passphrase }.
  */
-export default function Workspace({ project, onSaved, directory, minimized, onMinimize, onNotice, onLive, request, onRequestDone, login, onLoginUsed }) {
+export default function Workspace({ project, onSaved, directory: listed, minimized, onMinimize, onNotice, onLive, request, onRequestDone, login, onLoginUsed }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -81,6 +81,11 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   // Whatever is opened from there, the workspace stays connected.
   const openSearch = usePortalSearch();
   const searchPortal = (query) => openSearch?.({ query, leave: leaveTo });
+  // The page of a VM only asks for one that runs. The list can be 15 seconds behind,
+  // and must not take the console away from a VM that was started a moment ago.
+  const [running, setRunning] = useState(() => new Set());
+  const vms = useMemo(() => listed.vms.map((vm) => (vm.status === 'stopped' && running.has(vm.id) ? { ...vm, status: 'running' } : vm)), [listed.vms, running]);
+  const directory = { ...listed, vms };
   const hidden = minimized || !directory.verified;
   const { active, servers, split } = layout;
   const [wide, setWide] = useState(() => window.matchMedia(desktop).matches);
@@ -108,12 +113,12 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     : servers.some(({ id }) => byId.has(id) && canReconnect(states[id]?.status)) ? 'Check connection'
     : servers.some(({ id }) => byId.has(id) && states[id]?.unread) ? 'New output' : '';
   useEffect(() => { onNotice(minimized ? notice : ''); }, [minimized, notice, onNotice]);
-  const backMinimizes = phone && launched.size > 0;
+  const live = launched.size > 0;
   useEffect(() => {
-    if (!backMinimizes) return undefined;
+    if (!live) return undefined;
     onLive({ id: project.id, name: project.name });
     return () => onLive(null);
-  }, [backMinimizes, project.id, project.name, onLive]);
+  }, [live, project.id, project.name, onLive]);
 
   useEffect(() => {
     const media = window.matchMedia(desktop);
@@ -136,6 +141,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
     setBrowsing(false);
   };
   const onServerRequest = useEffectEvent(({ id, files }) => {
+    setRunning((ids) => new Set(ids).add(id));
     open(id);
     if (files) setTabRequest({ id, files });
     onRequestDone();
@@ -254,7 +260,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   );
   return (
     <div className={minimized ? 'hidden' : 'flex h-dvh flex-col bg-gray-950 text-gray-100'} style={uncovered} inert={minimized}>
-      {!minimized && <SaveGuard dirty={dirty} unsaved={unsaved} keepAlive={keepAlive} live={backMinimizes} />}
+      {!minimized && <SaveGuard dirty={dirty} unsaved={unsaved} keepAlive={keepAlive} live={live} />}
       {!phone && <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-800 bg-gray-900 px-3 py-2">
         <button type="button" className={control} disabled={saving} onClick={leave} aria-label="Close workspace" title="Close workspace">
           <span aria-hidden="true" className="text-base">←</span> Workspaces

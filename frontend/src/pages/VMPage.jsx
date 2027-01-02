@@ -74,6 +74,7 @@ export default function VMPage() {
   const { openSshSession, openVncSession } = useConsoleSessions();
   const openInWorkspace = useContext(OpenInWorkspace);
   const phone = usePhone();
+  const [consoleLive, setConsoleLive] = useState(false); // in the Console tab
 
   const [config, setConfig] = useState(null);
   const [vlanModal, setVlanModal] = useState(''); // the interface to change
@@ -246,10 +247,12 @@ export default function VMPage() {
     return `/${kind === 'files' ? 'ssh' : kind}/${routeNode(vm)}/${vm.vmid}${query.size ? `?${query}` : ''}`;
   };
 
-  // SSH to a VM of one's own goes to the workspace, which can be minimized. The
-  // rest opens in a window; a phone has no room for those, so there it is a page.
-  const openConsole = (kind) => {
-    if (kind !== 'vnc' && vm.assigned) openInWorkspace(vm, { files: kind === 'files' });
+  // SSH to a VM of one's own goes to the workspace, which can be minimized. That
+  // leaves this page, so it is not for when a console is open here. The rest opens
+  // in a window; a phone has no room for those, so there it is a page.
+  const workspace = !!vm?.assigned && !consoleLive;
+  const openConsole = (kind, asWindow = false) => {
+    if (kind !== 'vnc' && workspace && !asWindow) openInWorkspace(vm, { files: kind === 'files' });
     else if (phone) navigate(consolePage(kind));
     else if (kind === 'vnc') openVncSession(vm);
     else openSshSession(vm, { files: kind === 'files' });
@@ -341,9 +344,9 @@ export default function VMPage() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {isRunning ? <>
-                <ConsoleButton label="SSH" workspace={vm.assigned} onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
+                <ConsoleButton label="SSH" workspace={workspace} onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
                 <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
-                <ConsoleButton label="Files" workspace={vm.assigned} onWindow={() => openConsole('files')} page={consolePage('files')} />
+                <ConsoleButton label="Files" workspace={workspace} onWindow={() => openConsole('files')} page={consolePage('files')} />
                 <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />
               </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
             </div>
@@ -373,7 +376,7 @@ export default function VMPage() {
           {/* Stays mounted, so a console survives a look at another tab. */}
           <ConsoleTab
             key={`${node}/${vmid}`} vm={vm} base={base} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
-            onWindow={openConsole} page={consolePage}
+            onWindow={openConsole} onLive={setConsoleLive} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
           {tab === 'networking' && <NetworkingTab vm={vm} node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}

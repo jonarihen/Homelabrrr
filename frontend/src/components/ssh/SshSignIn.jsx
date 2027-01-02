@@ -60,6 +60,7 @@ export default function SshSignIn({ vm, onConnect, onSaved, login, review = fals
       if (!saved) {
         const { host, port, username, hostFingerprint } = details;
         await api.put(`/ssh/config/${base}`, { host, port, username, hostFingerprint });
+        if (mine !== generation.current) return;
       }
       const { keyId, passphrase } = details;
       if (onSaved) { await onSaved({ keyId, passphrase, notice }); return; }
@@ -195,8 +196,9 @@ export default function SshSignIn({ vm, onConnect, onSaved, login, review = fals
     let details = form;
     if (!details.host) { setError('Enter the address of the VM'); return; }
     if (!details.hostFingerprint) {
+      const mine = generation.current; // moves on when the form is left
       const hostFingerprint = await readServerKey(details.host, details.port, () => true);
-      if (!hostFingerprint) return;
+      if (!hostFingerprint || mine !== generation.current) return;
       details = { ...details, hostFingerprint };
     }
     connect(details);

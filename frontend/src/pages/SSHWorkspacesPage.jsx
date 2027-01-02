@@ -124,12 +124,17 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     setSetup(null);
     setAsked({ id, files });
     const last = projects.find(({ layout: { servers } }) => servers.length < MAX_SERVERS || servers.some((s) => s.id === id));
-    if (current || !await (last ? resume(last, showServer(last.layout, id), options) : quickAccess(id, options))) navigate(pathname, options);
+    if (!current) {
+      if (await (last ? resume(last, showServer(last.layout, id), options) : quickAccess(id, options))) return;
+      setAsked(null);
+    }
+    navigate(pathname, options);
   };
+  const openPlain = (nodeRef, vmid, files) => navigate(`/ssh/${nodeRef}/${vmid}${files ? '?view=files' : ''}`, { replace: true });
   const openWanted = useEffectEvent(({ nodeRef, vmid, files }) => {
     const vm = vms.find((item) => item.nodeRef === nodeRef && item.vmid === vmid);
     // Workspaces are for one's own VMs. Any other has its console on a page.
-    if (!vm) navigate(`/ssh/${nodeRef}/${vmid}${files ? '?view=files' : ''}`, { replace: true });
+    if (!vm) openPlain(nodeRef, vmid, files);
     else if (vm.id) place(vm.id, files);
     else setSetup({ vm, files });
   });
@@ -140,8 +145,13 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   }, [wanted, projects, vms, verified]);
   useEffect(() => { if (!wanted) setSetup(null); }, [wanted]);
   const signedIn = async (details) => {
-    const id = (await refresh())?.find((vm) => vm.nodeRef === setup.vm.nodeRef && vm.vmid === setup.vm.vmid)?.id;
-    if (!id) throw new Error('not configured');
+    const { nodeRef, vmid } = setup.vm;
+    const list = await refresh();
+    if (!list) throw new Error('not loaded');
+    const id = list.find((vm) => vm.nodeRef === nodeRef && vm.vmid === vmid)?.id;
+    // Details from before there were several hosts can fit two VMs. A workspace has
+    // no id for those, but the console finds them.
+    if (!id) { openPlain(nodeRef, vmid, setup.files); return; }
     setLogin({ id, ...details });
     place(id, setup.files);
   };

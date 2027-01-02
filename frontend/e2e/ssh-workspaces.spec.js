@@ -169,6 +169,37 @@ test('a new workspace server can start in tmux, and conflicts are visible', asyn
   expect(seen.messages.filter((m) => m.action === 'create')).toHaveLength(1);
 });
 
+test('a server added in another browser tab joins, and the shells here go on', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1)] });
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await saved(page);
+  const [project] = seen.projects;
+  project.layout = { active: 2, servers: [...project.layout.servers, entry(2)] };
+  project.revision += 1;
+  await button(page, 'New shell on this connection').click();
+  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await saved(page);
+  await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  expect(project.layout.servers.map((server) => [server.id, server.tabs.length])).toEqual([[1, 2], [2, 1]]);
+  expect(project.layout.active).toBe(1);
+  expect([seen.sockets.length, seen.closed]).toEqual([1, 0]);
+});
+
+test('Back to the list of workspaces asks before it closes the shells', async ({ page }) => {
+  const seen = await setup(page);
+  await button(page, 'Open api-01').click();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await saved(page);
+  await page.evaluate(() => window.history.back());
+  const question = page.getByRole('dialog', { name: 'Close workspace?' });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  expect(seen.closed).toBe(0);
+  await page.evaluate(() => window.history.back());
+  await question.getByRole('button', { name: 'Close workspace' }).click();
+  await expect(page.getByRole('heading', { name: 'SSH Workspaces' })).toBeVisible();
+});
+
 test('a passphrase is requested on demand and never saved, also at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 760 });
   const seen = await setup(page, { servers: [entry(1, 'logs')], locked: true });
@@ -681,7 +712,7 @@ test('restoring an admin workspace drops a VM unassigned while minimized', async
   expect(seen.connects).toHaveLength(1);
 });
 
-test('Back to a former minimize destination cannot discard changes in a reopened workspace', async ({ page }) => {
+test('Back to a former minimize destination keeps the changes in a reopened workspace', async ({ page }) => {
   const options = { servers: [entry(1)] };
   const seen = await setup(page, options);
   await button(page, 'Minimize workspace').click();
@@ -698,9 +729,10 @@ test('Back to a former minimize destination cannot discard changes in a reopened
   await button(page, 'New shell on this connection').click();
   await expect(page.getByText('Changed elsewhere')).toBeVisible();
   await page.evaluate(() => window.history.back());
-  await expect(button(page, 'Cancel')).toBeFocused();
-  await button(page, 'Cancel').click();
+  await button(page, 'Restore workspace Storefront').click();
   await expect(tab(page, 'Shell 2')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Changed elsewhere')).toBeVisible();
+  expect(seen.closed).toBe(1);
 });
 
 test('minimize preserves unsaved layout edits and closing still asks before discarding them', async ({ page }) => {

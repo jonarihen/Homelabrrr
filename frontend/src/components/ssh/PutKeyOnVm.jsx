@@ -17,8 +17,8 @@ const GIVE_UP_MS = 4 * 60_000;
  * Gets a key onto a VM that does not have it yet: through cloud-init, which takes
  * a restart, or with a line to paste where that is not possible.
  *
- * onDone({ username, hostFingerprint, notice, problem }) once the VM is back. A
- * restart through cloud-init gives it a new server key, so the old one is void.
+ * onDone({ username, host, port, hostFingerprint, notice, problem }) once the VM is
+ * back. A restart through cloud-init gives it a new server key, so the old one is void.
  */
 export default function PutKeyOnVm({ vm, sshKey, username, host, port, onDone, onBack }) {
   const base = `${routeNode(vm)}/${vm.vmid}`;
@@ -75,7 +75,7 @@ export default function PutKeyOnVm({ vm, sshKey, username, host, port, onDone, o
     }, LOOK_MS);
     if (!back) return;
     if (back.failed) { setStep(''); setError(back.failed); return; }
-    const done = { username: user, hostFingerprint: '' };
+    const done = { ...target.current, username: user, hostFingerprint: '' };
     if (!target.current.host) { onDone({ ...done, problem: `${name} has the key. Enter its address to connect.` }); return; }
 
     setStep(`Waiting for ${name} to answer…`);
