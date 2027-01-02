@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import api from '../api.js';
+import { forgetRecentFolders } from '../utils/recentFolders.js';
 
 const AuthContext = createContext(null);
 
@@ -31,6 +32,7 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     await api.post('/auth/logout');
+    forgetRecentFolders();
     setUser(null);
   };
 

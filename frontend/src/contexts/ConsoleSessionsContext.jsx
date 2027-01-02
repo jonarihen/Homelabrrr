@@ -4,6 +4,8 @@ import ErrorCallout from '../components/ErrorCallout.jsx';
 import SSHSessionPanel from '../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../components/VNCSessionPanel.jsx';
 import { useAuth } from './AuthContext.jsx';
+import { useConfirm } from './FeedbackContext.jsx';
+import { UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
 import { displayNode, routeNode, vmIdentityKey } from '../utils/nodeRef.js';
 import { computeTileLayout } from '../utils/tileSessions.js';
 import { consoleSessionUrl } from '../utils/consolePopOut.js';
@@ -66,7 +68,10 @@ function normalizeVm(vm) {
 
 export function ConsoleSessionsProvider({ children }) {
   const { user } = useAuth();
+  const confirm = useConfirm();
   const [sessions, setSessions] = useState([]);
+  const unsaved = useRef(new Set()); // windows with a changed file in the editor
+  const noteUnsaved = useCallback((id, value) => { unsaved.current[value ? 'add' : 'delete'](id); }, []);
   const [portalReady, setPortalReady] = useState(false);
 
   useEffect(() => {
@@ -97,7 +102,7 @@ export function ConsoleSessionsProvider({ children }) {
     });
   }, []);
 
-  const openSession = useCallback((type, vm) => {
+  const openSession = useCallback((type, vm, options) => {
     const normalizedVm = normalizeVm(vm);
 
     setSessions((current) => {
@@ -113,13 +118,14 @@ export function ConsoleSessionsProvider({ children }) {
           instance,
           vm: normalizedVm,
           minimized: false,
+          ...options,
           ...createSessionGeometry(type, current.filter((session) => !session.minimized).length),
         },
       ];
     });
   }, []);
 
-  const openSshSession = useCallback((vm) => openSession('ssh', vm), [openSession]);
+  const openSshSession = useCallback((vm, options) => openSession('ssh', vm, options), [openSession]);
   const openVncSession = useCallback((vm) => openSession('vnc', vm), [openSession]);
 
   const minimizeSession = useCallback((id) => {
@@ -138,9 +144,10 @@ export function ConsoleSessionsProvider({ children }) {
     });
   }, []);
 
-  const closeSession = useCallback((id) => {
+  const closeSession = useCallback(async (id) => {
+    if (unsaved.current.has(id) && !await confirm(UNSAVED_FILE)) return;
     setSessions((current) => current.filter((session) => session.id !== id));
-  }, []);
+  }, [confirm]);
 
   const moveSession = useCallback((id, position) => {
     setSessions((current) => current.map((session) => (
@@ -166,13 +173,16 @@ export function ConsoleSessionsProvider({ children }) {
   const popOutSession = useCallback((id) => {
     const session = sessions.find((s) => s.id === id);
     if (!session) return;
+    const stay = (popOutError) => setSessions((current) => current.map((s) => (s.id === id ? { ...s, popOutError } : s)));
+    if (unsaved.current.has(id)) {
+      stay('Save or close the file you are editing first. It does not move to the new tab.');
+      return;
+    }
 
     const url = consoleSessionUrl(session);
     const popup = window.open('about:blank', '_blank');
     if (!popup) {
-      setSessions((current) => current.map((s) => (
-        s.id === id ? { ...s, popOutError: 'Pop-up blocked. Allow pop-ups for this site, then try again. Your console is still open here.' } : s
-      )));
+      stay('Pop-up blocked. Allow pop-ups for this site, then try again. Your console is still open here.');
       return;
     }
 
@@ -204,6 +214,7 @@ export function ConsoleSessionsProvider({ children }) {
           moveSession={moveSession}
           tileSessions={tileSessions}
           popOutSession={popOutSession}
+          noteUnsaved={noteUnsaved}
         />,
         document.body,
       )}
@@ -228,6 +239,7 @@ function ConsoleSessionLayer({
   moveSession,
   tileSessions,
   popOutSession,
+  noteUnsaved,
 }) {
   const minimizedSessions = sessions.filter((session) => session.minimized);
   const liveCount = sessions.length - minimizedSessions.length;
@@ -244,6 +256,7 @@ function ConsoleSessionLayer({
           onClose={closeSession}
           onMove={moveSession}
           onPopOut={popOutSession}
+          onUnsaved={noteUnsaved}
         />
       ))}
 
@@ -271,8 +284,9 @@ function clampWindowPosition(session, x, y) {
   };
 }
 
-function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, onMove, onPopOut }) {
+function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, onMove, onPopOut, onUnsaved }) {
   const windowRef = useRef(null);
+  const noteUnsaved = useCallback((value) => onUnsaved(session.id, value), [onUnsaved, session.id]);
   const sizeRef = useRef({ width: session.width, height: session.height });
   sizeRef.current = { width: session.width, height: session.height };
 
@@ -392,7 +406,7 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
 
       <div className="min-h-0 flex-1">
         {session.type === 'ssh' ? (
-          <SSHSessionPanel vm={session.vm} visible={!session.minimized} />
+          <SSHSessionPanel vm={session.vm} visible={!session.minimized} files={session.files} onUnsaved={noteUnsaved} />
         ) : (
           <VNCSessionPanel vm={session.vm} visible={!session.minimized} />
         )}

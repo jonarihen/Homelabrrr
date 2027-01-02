@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import SSHSessionPanel from '../../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../../components/VNCSessionPanel.jsx';
 import { Button, Panel, Row, Rows } from '../../components/sections.jsx';
+import useUnsavedChangesGuard, { UNSAVED_FILE } from '../../hooks/useUnsavedChangesGuard.js';
 import { usePhone } from '../../utils/touchDevice.js';
 
 const KINDS = [
@@ -12,7 +13,7 @@ const KINDS = [
 // The console inside the page. A session stays open while you look at other
 // tabs; `visible` only says whether it is on screen. `view` is the kind the
 // address asks for, if any.
-export default function ConsoleTab({ vm, visible, running, onStart, busy, onWindow, page, view, onView }) {
+export default function ConsoleTab({ vm, base, visible, running, onStart, busy, onWindow, page, view, onView }) {
   const asked = KINDS.some((item) => item.key === view) ? view : '';
   const phone = usePhone();
   const [kind, setKind] = useState(asked || 'vnc');
@@ -21,6 +22,8 @@ export default function ConsoleTab({ vm, visible, running, onStart, busy, onWind
   const [opened, setOpened] = useState({});
   useEffect(() => { if (visible && running && !phone) setOpened((current) => (current[kind] ? current : { ...current, [kind]: true })); }, [visible, running, phone, kind]);
   useEffect(() => { if (!running) setOpened({}); }, [running]);
+  const [unsaved, setUnsaved] = useState(false);
+  useUnsavedChangesGuard(unsaved, UNSAVED_FILE, (next) => `${next.pathname}/`.startsWith(`${base}/`));
 
   if (!running) {
     return (
@@ -37,6 +40,7 @@ export default function ConsoleTab({ vm, visible, running, onStart, busy, onWind
       <div className={visible ? '' : 'hidden'}>
         <Rows>
           {[...KINDS].reverse().map((item) => <Row key={item.key} title={item.label} about={item.about}><Button kind={item.key === 'ssh' ? 'primary' : 'plain'} onClick={() => onWindow(item.key)}>Open {item.label}</Button></Row>)}
+          <Row title="Files" about="Look at, edit, upload and download files. Signs in like SSH."><Button onClick={() => onWindow('files')}>Open Files</Button></Row>
         </Rows>
       </div>
     );
@@ -57,7 +61,7 @@ export default function ConsoleTab({ vm, visible, running, onStart, busy, onWind
       <div className="relative min-h-0 flex-1">
         {KINDS.map((item) => opened[item.key] && (
           <div key={item.key} className={`absolute inset-0 ${kind === item.key ? '' : 'invisible'}`}>
-            {item.key === 'ssh' ? <SSHSessionPanel vm={vm} visible={visible && kind === 'ssh'} /> : <VNCSessionPanel vm={vm} visible={visible && kind === 'vnc'} />}
+            {item.key === 'ssh' ? <SSHSessionPanel vm={vm} visible={visible && kind === 'ssh'} onUnsaved={setUnsaved} /> : <VNCSessionPanel vm={vm} visible={visible && kind === 'vnc'} />}
           </div>
         ))}
       </div>

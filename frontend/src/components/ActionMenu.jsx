@@ -19,6 +19,8 @@ export default function ActionMenu({ label, icon, items, className, name = label
 
   useEffect(() => {
     if (!open) return undefined;
+    // In a list that scrolls, a menu near the end opens below what can be seen.
+    menuRef.current.scrollIntoView({ block: 'nearest' });
     entries()[0]?.focus();
     const outside = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false); };
     document.addEventListener('pointerdown', outside);
@@ -94,13 +96,13 @@ export default function ActionMenu({ label, icon, items, className, name = label
   );
 }
 
-/** The same behind three dots, for a phone's toolbar. */
-export function MoreMenu({ items }) {
+/** The same behind three dots, for a phone's toolbar. `small` fits a row of a list, and grows for fingers. */
+export function MoreMenu({ items, name = 'More actions', small = false }) {
   return (
     <ActionMenu
-      label={<span className="sr-only">More actions</span>} name="More actions" caret={false} items={items}
+      label={<span className="sr-only">{name}</span>} name={name} caret={false} items={items}
       icon={<svg aria-hidden="true" className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>}
-      className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-300 active:bg-gray-800"
+      className={`flex shrink-0 items-center justify-center active:bg-gray-800 ${small ? 'h-9 w-10 text-gray-400 hover:text-white pointer-coarse:h-12 pointer-coarse:w-12' : 'h-11 w-11 text-gray-300'}`}
     />
   );
 }

@@ -85,7 +85,7 @@ test('what can be done with a backup is written on the buttons, also on a phone'
   await openVm(page, '/backups');
   const backups = page.getByText('vzdump-qemu-101-2027_01_01.vma.zst');
   await expect(backups).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Files' })).toBeInViewport();
+  await expect(page.getByTitle('Look at single files and download them')).toBeInViewport();
   expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByText(/overwrite the entire VM/)).toBeVisible();

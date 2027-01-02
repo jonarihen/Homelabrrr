@@ -238,12 +238,16 @@ export default function VMPage() {
   const isRunning = vm?.status === 'running';
 
   // The console alone, as a page of its own.
-  const consolePage = (kind) => `/${kind}/${routeNode(vm)}/${vm.vmid}${vm.name ? `?name=${encodeURIComponent(vm.name)}` : ''}`;
+  const consolePage = (kind) => {
+    const query = new URLSearchParams({ ...(vm.name && { name: vm.name }), ...(kind === 'files' && { view: 'files' }) });
+    return `/${kind === 'files' ? 'ssh' : kind}/${routeNode(vm)}/${vm.vmid}${query.size ? `?${query}` : ''}`;
+  };
 
   // A phone has no room for windows, so there it is the page itself.
   const openConsole = (kind) => {
     if (phone) navigate(consolePage(kind));
-    else (kind === 'ssh' ? openSshSession : openVncSession)(vm);
+    else if (kind === 'vnc') openVncSession(vm);
+    else openSshSession(vm, { files: kind === 'files' });
   };
 
   // The running agent is still the old one, so give the guest a moment before asking again.
@@ -334,6 +338,7 @@ export default function VMPage() {
               {isRunning ? <>
                 <ConsoleButton label="SSH" onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
                 <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
+                <ConsoleButton label="Files" onWindow={() => openConsole('files')} page={consolePage('files')} />
                 <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />
               </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
             </div>
@@ -362,7 +367,7 @@ export default function VMPage() {
             : <p className="border border-gray-800 bg-gray-900 p-4 text-sm text-gray-300">The graphs are recorded while the VM runs. Start it to see them.</p>)}
           {/* Stays mounted, so a console survives a look at another tab. */}
           <ConsoleTab
-            key={`${node}/${vmid}`} vm={vm} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
+            key={`${node}/${vmid}`} vm={vm} base={base} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
             onWindow={openConsole} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
