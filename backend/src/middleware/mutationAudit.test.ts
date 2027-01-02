@@ -66,5 +66,5 @@ test('high-risk route sources declare stable mutation audit actions', async () =
   const sftp = await readFile(new URL('../routes/sftp.ts', import.meta.url), 'utf8');
   for (const action of ['pve_host_created', 'pve_host_updated', 'pve_host_deleted', 'admin_toggle_permission']) assert.match(admin, new RegExp(action));
   for (const action of ['ssh_key_added', 'ssh_key_deleted', 'ssh_config_updated']) assert.match(ssh, new RegExp(action));
-  for (const action of ['sftp_upload', 'sftp_mkdir', 'sftp_delete', 'sftp_rename']) assert.match(sftp, new RegExp(action));
+  for (const action of ['sftp_upload', 'sftp_save', 'sftp_mkdir', 'sftp_delete', 'sftp_rename']) assert.match(sftp, new RegExp(action));
 });

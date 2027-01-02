@@ -85,7 +85,7 @@ This project pulls those into one interface so users can work inside guardrails 
 | Cloud-init recovery | Owners of a cloud-init VM can self-service **reset the cloud-init password and/or SSH public key** (picked from stored keys or pasted), with an inline reboot to apply — no admin round-trip, no secret ever stored |
 | On your phone | Installs as an app from Firefox or Chrome, with an SSH client made for touch: key bar, scrolling, selecting and pinch to zoom, and shells that survive putting the phone away |
 | Console workflow | Floating multi-session SSH/VNC console dock with minimize/restore, tiling, pop-out tabs, and clipboard paste into VNC (typed into the guest as keystrokes, no agent needed) |
-| SSH & SFTP | Browser SSH terminal, uploaded encrypted keys, host-key verification, and SFTP upload/download/file management |
+| SSH & SFTP | Browser SSH terminal, uploaded encrypted keys, host-key verification, and a file browser over SFTP with a path field that completes, a text editor, image previews, sorting, filtering and multi-select |
 | Provisioning | Deploy straight from a cloud image, clone a template, or build a VM from scratch / from an available ISO — from-scratch is available to admins and to users holding the **Create VMs** permission (non-admins are pinned to the default bridge and self-assigned the VM) — all with CPU topology validation, `cpu=host`, VLAN picker, GB-based memory, pre-flight capacity checks (node free memory + storage space), per-user resource quotas (cores/memory/storage, enforced on creation and hardware upgrades), and a live step-by-step deployment progress stepper |
 | Cloud images | Managed cloud image catalog (Ubuntu/Debian/Rocky presets or custom URLs) as the provisioning source: deploy a new VM directly from an image with `import-from` (no static template needed), configuring guest user, SSH keys, and DHCP/static network via cloud-init on first boot; optional one-click conversion to a reusable template remains (requires a storage with the Import content type; PVE 9) |
 | ISO catalog | Download installer ISOs by URL — Proxmox fetches them onto a storage as `iso` content with live download-progress polling; list with size/status and remove (deletes the PVE volume and the row). Same SSRF URL guard as cloud images; ready ISOs feed the from-scratch create-VM picker |
@@ -208,7 +208,7 @@ The current UI is built around a left navigation shell with focused task pages:
 
 - VM dashboard for daily user operations
 - docked/floating VNC and SSH sessions with standalone tab routes
-- SFTP file browsing inside connected SSH sessions
+- SFTP file browsing inside connected SSH sessions, or directly with **Files** on the VM page: type or paste a path with Tab completion, edit text files up to 1 MB in place, and download or delete several files at once
 - VM detail pages with IP reservation, snapshot, backup, restore, and hardware-edit workflows
 - admin pages split into Infrastructure, Networking, and Access sections
 - a visual policy mesh for understanding VLAN relationships
@@ -578,7 +578,7 @@ Useful implementation defaults:
 - backend listens on port `3000` inside Docker
 - frontend nginx listens on port `8080` inside Docker and publishes host port `8181`
 - PostgreSQL data is stored in the `pg_data` Docker volume; the old `db_data` volume is retained for one release only, as the SQLite import source / rollback artifact, and the running server no longer writes to it
-- SFTP uploads stream directly to the guest without an application-level size cap; available space and limits on the remote host are the effective ceiling. Other API requests are capped by nginx at 105 MB
+- SFTP uploads stream directly to the guest without an application-level size cap; available space and limits on the remote host are the effective ceiling. Saving a file in the editor takes the same way. It replaces the file in one step with its owner and mode, and only if the file still is what was opened. Other API requests are capped by nginx at 105 MB
 
 ## Database Migrations, Retention, and Recovery
 
