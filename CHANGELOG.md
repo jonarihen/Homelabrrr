@@ -3,7 +3,7 @@
 ## 2027-01-02 — SSH without detours
 
 - **Create a key** makes an SSH key in one click: on the SSH keys page, in the New VM form and in the console. The console can put it on a VM that does not have it yet, which restarts the VM, or shows a line to paste through VNC.
-- **SSH** and **Files** on your VM's page open in your workspace. Minimize, or Back on a phone, leads back with the shells connected.
+- **SSH** and **Files** on your VM's page open in your workspace. Minimize, or Back, leads back with the shells connected.
 - **Saved commands** go to the prompt, or run, with one tap. On a phone you choose the keys of the key bar.
 - The line in a split workspace can be dragged and the sides swapped. **?** lists the new shortcuts.
 - The tokens page shows the address of the API, a line to try and what a token may call.
