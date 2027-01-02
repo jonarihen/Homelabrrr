@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '../../api.js';
 import { describeReboot } from '../../utils/reboots.js';
+import { WATCHING } from '../../utils/powerAction.js';
 import { describeDays, sleepLabel } from '../../utils/schedule.js';
 import RebootModal from './RebootModal.jsx';
 import { Button, Row, Rows, Section } from '../../components/sections.jsx';
@@ -72,25 +73,25 @@ function Reboots({ vm, node, vmid }) {
   );
 }
 
-export default function PowerTab({ vm, node, vmid, autostart, onAutostartChanged, running, pending, busy, onAction, schedule, onEditSchedule }) {
-  const label = (action, text, active) => (pending === action ? active : text);
+export default function PowerTab({ vm, node, vmid, autostart, onAutostartChanged, running, doing, onAction, schedule, onEditSchedule }) {
+  const label = (action, text) => (doing === action ? WATCHING[action] : text);
   return (
     <div className="space-y-8">
       <Section title="Power" about="These go through the host, so they work even when you cannot sign in to the VM.">
         <Rows>
           {running ? <>
             <Row title="Reboot" about="Asks the operating system to shut down, then starts the VM again. Also applies hardware changes that are waiting.">
-              <Button onClick={() => onAction('reboot')} disabled={busy}>{label('reboot', 'Reboot', 'Rebooting…')}</Button>
+              <Button onClick={() => onAction('reboot')} disabled={!!doing}>{label('reboot', 'Reboot')}</Button>
             </Row>
             <Row title="Shut down" about="Asks the operating system to shut down cleanly.">
-              <Button onClick={() => onAction('shutdown')} disabled={busy}>{label('shutdown', 'Shut down', 'Shutting down…')}</Button>
+              <Button onClick={() => onAction('shutdown')} disabled={!!doing}>{label('shutdown', 'Shut down')}</Button>
             </Row>
             <Row title="Stop" about="Cuts the power at once. Unsaved data in the VM is lost.">
-              <Button kind="danger" onClick={() => onAction('stop')} disabled={busy}>{label('stop', 'Stop', 'Stopping…')}</Button>
+              <Button kind="danger" onClick={() => onAction('stop')} disabled={doing === 'stop'}>{label('stop', 'Stop')}</Button>
             </Row>
           </> : (
             <Row title="Start" about="The VM is off.">
-              <Button kind="primary" onClick={() => onAction('start')} disabled={busy}>{label('start', 'Start', 'Starting…')}</Button>
+              <Button kind="primary" onClick={() => onAction('start')} disabled={!!doing}>{WATCHING[doing] || 'Start'}</Button>
             </Row>
           )}
         </Rows>

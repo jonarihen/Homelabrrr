@@ -10,13 +10,16 @@ import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import useGuestAgent from '../hooks/useGuestAgent.js';
 import { useConsoleSessions } from '../contexts/ConsoleSessionsContext.jsx';
 import { useAuth } from '../contexts/AuthContext.jsx';
-import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import api from '../api.js';
 import { displayNode, routeNode } from '../utils/nodeRef.js';
 import { usePhone } from '../utils/touchDevice.js';
 import { sleepLabel, describeDays } from '../utils/schedule.js';
-import { bootDiskKeys } from '../utils/diskLabel.js';
+import { vmDisks } from '../utils/diskLabel.js';
 import { primaryIp } from '../utils/guestAgentView.js';
+import { leaseText } from '../utils/lease.js';
+import { startPolling } from '../utils/polling.js';
+import { WATCHING, powerOutcome, powerQuestion } from '../utils/powerAction.js';
 import { POWER_ICONS } from './vm/icons.js';
 import { Button } from '../components/sections.jsx';
 import PerformanceSection from './vm/PerformanceSection.jsx';
@@ -60,9 +63,10 @@ export default function VMPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
-  const [pendingAction, setPendingAction] = useState('');
+  const [started, setStarted] = useState(null); // the last power action, until it has worked out
   const [actionError, setActionError] = useState('');
   const confirm = useConfirm();
+  const toast = useToast();
 
   const { openSshSession, openVncSession } = useConsoleSessions();
   const phone = usePhone();
@@ -94,9 +98,11 @@ export default function VMPage() {
         vmid: parseInt(vmid, 10),
       });
       setError('');
+      return r.data;
     } catch (e) {
       if (e.response?.status === 403) setError('VM not found or not assigned to you');
       else setError(e.response?.data?.error || 'Failed to load VM');
+      return null;
     } finally { setLoading(false); }
   }, [node, vmid]);
 
@@ -115,14 +121,7 @@ export default function VMPage() {
   }, [node, vmid]);
   useEffect(() => { setConfig(null); loadConfig(); }, [loadConfig]);
 
-  const disks = useMemo(() => {
-    const boot = config ? bootDiskKeys(config) : new Set();
-    return Object.entries(config || {})
-      .filter(([key, value]) => /^(scsi|virtio|sata|ide|efidisk|tpmstate|rootfs|mp)\d*$/.test(key) && typeof value === 'string' && !value.includes('media=cdrom') && value !== 'none')
-      .map(([name, value]) => ({
-        name, storage: value.match(/^([^,]+)/)?.[1] || value, size: value.match(/size=(\d+[A-Z]?)/i)?.[1] || '—', boot: boot.has(name),
-      }));
-  }, [config]);
+  const disks = useMemo(() => vmDisks(config), [config]);
   const vlans = useMemo(() => Object.entries(config || {})
     .filter(([key, value]) => /^net\d+$/.test(key) && typeof value === 'string')
     .map(([name, value]) => ({ name, tag: value.match(/(?:^|,)tag=(\d+)/)?.[1] || '' })), [config]);
@@ -184,31 +183,54 @@ export default function VMPage() {
     } catch { /* clipboard blocked (insecure context) — the IP is still selectable */ }
   };
 
-  const action = async (act) => {
-    if (act === 'stop' && !await confirm({
-      title: 'Stop VM',
-      message: `Hard power-off ${vm?.name || `VM ${vmid}`}? Unsaved data in the guest is lost. Use Shutdown for a clean stop.`,
-      confirmLabel: 'Stop',
-      danger: true,
-    })) return;
-    setActionLoading(true); setActionError(''); setPendingAction(act);
+  const vmName = vm?.name || `VM ${vmid}`;
+  // Under way on this VM; the page may be showing another one by now.
+  const power = started?.page === base ? started : null;
+
+  // True when it was asked for. `asked`: the person has just confirmed it somewhere else.
+  const action = async (act, { asked = false } = {}) => {
+    const question = !asked && powerQuestion(act, vmName);
+    if (question && !await confirm(question)) return false;
+    const asking = { page: base, action: act, since: Date.now() };
+    setActionLoading(true); setActionError(''); setStarted(asking);
     try {
       await api.post(`/vms/${node}/${vmid}/action`, { action: act });
-      // Keep the pending label until the refreshed status lands.
-      setTimeout(() => loadVm().finally(() => setPendingAction('')), 1500);
+      setStarted({ ...asking, accepted: true });
+      return true;
     } catch (e) {
-      setActionError(e.response?.data?.error || 'Action failed');
-      setPendingAction('');
+      setActionError(e.response?.data?.error || 'The server did not answer. Try again.');
+      setStarted(null);
+      return false;
     } finally { setActionLoading(false); }
   };
+
+  // Look at the VM until what was asked for has happened, and say so.
+  useEffect(() => {
+    if (!power?.accepted) return undefined;
+    let end = {};
+    return startPolling({
+      interval: 2000,
+      request: loadVm,
+      onUpdate: (now) => { end = powerOutcome(power.action, now, (Date.now() - power.since) / 1000, vmName); },
+      shouldContinue: () => !end.ok && !end.error,
+      onComplete: () => {
+        setStarted(null);
+        if (end.ok) toast.success(end.ok);
+        else toast.error(end.error);
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one run per action
+  }, [power]);
 
   const renewLease = async () => {
     setActionLoading(true); setActionError('');
     try {
-      await api.post(`/vms/${node}/${vmid}/lease/renew`);
+      const { data } = await api.post(`/vms/${node}/${vmid}/lease/renew`);
+      const until = leaseText(data?.lease);
+      toast.success(until ? `Lease renewed. ${until}.` : 'Lease renewed.');
       await loadVm();
     } catch (e) {
-      setActionError(e.response?.data?.error || 'Failed to renew lease');
+      setActionError(e.response?.data?.error || 'Could not renew the lease. Try again.');
     } finally { setActionLoading(false); }
   };
 
@@ -224,15 +246,16 @@ export default function VMPage() {
   };
 
   // The running agent is still the old one, so give the guest a moment before asking again.
-  const rebootForAgent = async () => {
-    await action('reboot');
-    setTimeout(reloadAgent, 5000);
+  const rebootForAgent = async (options) => {
+    if (await action('reboot', options)) setTimeout(reloadAgent, 5000);
   };
 
-  const busy = actionLoading || !!pendingAction;
+  // Asked for and not there yet. Only Stop can still end a reboot or shutdown that hangs.
+  const doing = power?.action || '';
+  const cannotRestart = doing ? { disabled: true, hint: WATCHING[doing] } : {};
   const powerItems = [
-    { label: 'Reboot', icon: POWER_ICONS.reboot, onSelect: () => action('reboot') },
-    { label: 'Shut down', icon: POWER_ICONS.shutdown, onSelect: () => action('shutdown') },
+    { label: 'Reboot', icon: POWER_ICONS.reboot, onSelect: () => action('reboot'), ...cannotRestart },
+    { label: 'Shut down', icon: POWER_ICONS.shutdown, onSelect: () => action('shutdown'), ...cannotRestart },
     null,
     { label: 'Stop', icon: POWER_ICONS.stop, onSelect: () => action('stop'), danger: true, hint: 'Cuts the power' },
   ];
@@ -286,6 +309,7 @@ export default function VMPage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="aaris-display min-w-0 break-words text-xl text-gray-100">{vm.name || `VM ${vm.vmid}`}</h1>
                   <StatusBadge status={vm.status} />
+                  <span role="status" className="font-mono text-[11px] text-blue-300 empty:-ml-3">{WATCHING[doing]}</span>
                   {schedule?.enabled && (
                     <span title={`${sleepLabel(schedule)}, ${describeDays(schedule.days)}, ${schedule.timezone}`} className="font-mono text-[10px] uppercase tracking-wide text-gray-400">{sleepLabel(schedule)}{schedule.skipActive ? ', skipping next' : ''}</span>
                   )}
@@ -309,9 +333,8 @@ export default function VMPage() {
               {isRunning ? <>
                 <ConsoleButton label="SSH" onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
                 <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
-                {pendingAction ? <Button disabled>{{ reboot: 'Rebooting…', shutdown: 'Shutting down…', stop: 'Stopping…' }[pendingAction] || 'Working…'}</Button>
-                  : <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />}
-              </> : <Button kind="primary" onClick={() => action('start')} disabled={busy}>{pendingAction === 'start' ? 'Starting…' : 'Start'}</Button>}
+                <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />
+              </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
             </div>
           </div>
 
@@ -330,24 +353,24 @@ export default function VMPage() {
           {tab === 'overview' && (
             <OverviewTab
               vm={vm} base={base} ip={shownIp} vlans={vlans} disks={disks} schedule={schedule}
-              agent={agent} agentError={agentError} onReloadAgent={reloadAgent} onAgentSettings={() => setAgentModal(true)} onRebootForAgent={rebootForAgent}
-              busy={busy} onRenewLease={renewLease}
+              agent={agent} agentError={agentError} onReloadAgent={reloadAgent} onAgentSettings={() => setAgentModal(true)} onRebootForAgent={() => rebootForAgent()}
+              rebooting={!!doing} busy={actionLoading} onRenewLease={renewLease}
             />
           )}
           {tab === 'graphs' && (isRunning ? <PerformanceSection node={node} vmid={vmid} vm={vm} />
             : <p className="border border-gray-800 bg-gray-900 p-4 text-sm text-gray-300">The graphs are recorded while the VM runs. Start it to see them.</p>)}
           {/* Stays mounted, so a console survives a look at another tab. */}
           <ConsoleTab
-            key={`${node}/${vmid}`} vm={vm} visible={tab === 'console'} running={isRunning} busy={busy} onStart={() => action('start')}
+            key={`${node}/${vmid}`} vm={vm} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
             onWindow={openConsole} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
           {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
-          {tab === 'backups' && <div className="space-y-8"><SnapshotsSection node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
+          {tab === 'backups' && <div key={`${node}/${vmid}`} className="space-y-8"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupsSection node={node} vmid={vmid} /></div>}
           {tab === 'power' && (
             <PowerTab
               vm={vm} node={node} vmid={vmid} autostart={config ? Number(config.onboot) === 1 : null} onAutostartChanged={loadConfig}
-              running={isRunning} pending={pendingAction} busy={busy} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
+              running={isRunning} doing={doing} onAction={action} schedule={schedule} onEditSchedule={() => setScheduleModal(true)}
             />
           )}
           {tab === 'alarms' && <AlarmsTab vm={vm} node={node} vmid={vmid} agent={agent} />}
@@ -365,7 +388,7 @@ export default function VMPage() {
       {scheduleModal && <VMScheduleModal vm={vm} node={node} vmid={vmid} onClose={() => setScheduleModal(false)} onSaved={(s) => setSchedule(s)} />}
       {deleteModal && <DeleteVMModal vm={vm} node={node} onClose={() => setDeleteModal(false)} />}
       {agentModal && agent?.settings && (
-        <GuestAgentModal vm={vm} node={node} vmid={vmid} agent={agent} onClose={() => setAgentModal(false)} onSaved={reloadAgent} onReboot={rebootForAgent} />
+        <GuestAgentModal vm={vm} node={node} vmid={vmid} agent={agent} onClose={() => setAgentModal(false)} onSaved={reloadAgent} onReboot={() => rebootForAgent({ asked: true })} />
       )}
       {credModal && (
         <CloudInitCredentialsModal

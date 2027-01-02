@@ -541,8 +541,8 @@ export default function BackupsSection({ node, vmid }) {
                       const isWriting = b.inProgress === true;
                       return (
                       <div key={b.volid} className="px-5 py-3.5 hover:bg-gray-800/30 transition-colors">
-                        <div className="flex items-center justify-between">
-                          <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1 basis-64">
                             <div className="flex items-center gap-2 flex-wrap">
                               <svg className="w-4 h-4 text-blue-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z" /></svg>
                               <span className={`text-sm font-mono truncate ${isWriting ? 'text-gray-400' : 'text-white'}`} title={b.volid}>{b.volid?.split('/').pop() || b.volid}</span>
@@ -579,42 +579,14 @@ export default function BackupsSection({ node, vmid }) {
                           {/* Nothing destructive or read-through is offered while the
                               archive is being written: it is incomplete, and on a
                               failed dump it is about to be garbage. */}
-                          <div className="flex items-center gap-1 shrink-0 ml-3">
-                            {/* Browse files */}
-                            <button
-                              onClick={() => openFileBrowser(b)}
-                              disabled={isWriting}
-                              className="text-gray-600 hover:text-cyan-400 transition-colors p-2 rounded-lg hover:bg-cyan-900/20 disabled:opacity-30 disabled:hover:text-gray-600 disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                              title={isWriting ? 'Available once the backup finishes' : 'Browse files (file-level restore)'}
-                            >
-                              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.061-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z" /></svg>
-                            </button>
-                            {/* Restore */}
-                            <button
-                              onClick={() => setRestoreConfirm(b)}
-                              disabled={restoring === b.volid || isWriting}
-                              className="text-gray-600 hover:text-yellow-400 transition-colors p-2 rounded-lg hover:bg-yellow-900/20 disabled:opacity-30 disabled:hover:text-gray-600 disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                              title={isWriting ? 'Available once the backup finishes' : 'Full VM restore'}
-                            >
-                              {restoring === b.volid ? (
-                                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                              ) : (
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182" /></svg>
-                              )}
-                            </button>
-                            {/* Delete */}
-                            <button
-                              onClick={() => deleteBackup(b.storage, b.volid)}
-                              disabled={deleting === b.volid || isWriting}
-                              className="text-gray-600 hover:text-red-400 transition-colors p-2 rounded-lg hover:bg-red-900/20 disabled:opacity-30 disabled:hover:text-gray-600 disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                              title={isWriting ? 'Cancel the backup in Proxmox first — deleting the archive under a running dump leaves the task writing to nothing' : 'Delete backup'}
-                            >
-                              {deleting === b.volid ? (
-                                <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                              ) : (
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>
-                              )}
-                            </button>
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <Button onClick={() => openFileBrowser(b)} disabled={isWriting} title={isWriting ? 'Available once the backup finishes' : 'Look at single files and download them'}>Files</Button>
+                            <Button onClick={() => setRestoreConfirm(b)} disabled={restoring === b.volid || isWriting} title={isWriting ? 'Available once the backup finishes' : 'Replace the whole VM with this backup'}>
+                              {restoring === b.volid ? 'Restoring…' : 'Restore'}
+                            </Button>
+                            <Button kind="danger" onClick={() => deleteBackup(b.storage, b.volid)} disabled={deleting === b.volid || isWriting} title={isWriting ? 'Cancel the backup in Proxmox first — deleting the archive under a running dump leaves the task writing to nothing' : undefined}>
+                              {deleting === b.volid ? 'Deleting…' : 'Delete'}
+                            </Button>
                           </div>
                         </div>
                       </div>
