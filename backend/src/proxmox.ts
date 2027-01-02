@@ -539,14 +539,15 @@ export async function getHostStatus(host) {
       makeRequest(host, 'GET', '/version'),
       makeRequest(host, 'GET', '/nodes'),
     ]);
-    const vms = await makeRequest(host, 'GET', '/cluster/resources?type=vm');
+    // VMs and containers alike, as in getAllVMs(), so the totals agree with the VM list.
+    const vms = (await makeRequest(host, 'GET', '/cluster/resources?type=vm')).filter(v => v.type === 'qemu' || v.type === 'lxc');
     return {
       online: true,
       version: version.version,
       release: version.release,
       nodes: nodes.map(n => ({ node: n.node, status: n.status, cpu: n.cpu, maxcpu: n.maxcpu, mem: n.mem, maxmem: n.maxmem, uptime: n.uptime })),
-      vmCount: vms.filter(v => v.type === 'qemu').length,
-      runningVms: vms.filter(v => v.type === 'qemu' && v.status === 'running').length,
+      vmCount: vms.length,
+      runningVms: vms.filter(v => v.status === 'running').length,
     };
   } catch (err) {
     return { online: false, error: err.message };
