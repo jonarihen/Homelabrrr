@@ -1,7 +1,7 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { terminalOptions, THEMES, TOUCH_FONT_SIZE } from '../../utils/consoleSettings.js';
-import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, paneAt, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, isPastedText, paneAt, paneText, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
 import { lastCommand } from '../../utils/terminalCommands.js';
 import { findLinks, safeUrl } from '../../utils/terminalLinks.js';
 import { isTouch, keyboardOpen } from '../../utils/touchDevice.js';
@@ -17,10 +17,19 @@ const MAX_PROMPTS = 20;
 const ROWS_PER_WHEEL = { tmux: 5, other: 3 };
 const ROWS_PER_PAGE = 12;
 const GRIP_PX = 24;
+const SCROLL_CHECK_MS = 250; // after the last turn of the wheel in tmux
+const ATTACH_MS = 1500; // tmux draws its screen first, which is no new output
 
 // Undo what a program that lost its connection left switched on: the second
 // screen, mouse reporting, bracketed paste, a hidden cursor, colours.
 const LEAVE_PROGRAM = '\x1b[?1049l\x1b[?1000;1002;1003;1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m';
+
+// Tab and Esc belong to the server, so whoever got here by keyboard is told how to
+// get out. Typing in a terminal does not count: the browser window coming back to
+// the front focuses it as well.
+let byKeyboard = false;
+window.addEventListener('pointerdown', () => { byKeyboard = false; }, true);
+window.addEventListener('keydown', (event) => { byKeyboard = !event.target.closest?.('.xterm'); }, true);
 
 // The text of one buffer row, with the cell each character sits in.
 function readRow(buffer, y) {
@@ -60,11 +69,12 @@ const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
  * connection: after a reconnect the earlier output is still there. `session` is
  * the id of the tmux session it shows, if it was opened as one. `away` means that
  * the connection broke off, but the shell is still there to come back to.
+ * `renewed` is a shell that takes the place of one from before the page opened.
  *
  * On a touch screen it takes `takeModifiers`: Ctrl, Alt and Shift from the key
  * bar, for the next key. The key bar calls `press`, `paste` and `toggleKeyboard`.
  */
-export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, away, onReconnect, onTitle, onActivity, takeModifiers, onFontSize, onWrite }) {
+export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, away, renewed, onReconnect, onTitle, onActivity, takeModifiers, onFontSize, onWrite }) {
   const boxRef = useRef(null);
   const termRef = useRef(null);
   const fitRef = useRef(null);
@@ -80,6 +90,13 @@ export default function TerminalView({ ref, connection, channel, session, settin
   const handles = useRef({});
   const typing = useRef(null);
   const gestures = useRef(null);
+  // tmux shows its history in a mode of its own, where keys are commands: `v`
+  // selects and `/` searches. Nobody can tell those from the first letter of a
+  // word, so the terminal says so and offers the way back.
+  const [scrolled, setScrolled] = useState(false);
+  const scrollTimer = useRef(null);
+  const [wayOut, setWayOut] = useState(false);
+  const wayOutId = useId();
 
   // The terminal is created once, so its handlers read the current values here.
   const live = useRef({});
@@ -172,7 +189,21 @@ export default function TerminalView({ ref, connection, channel, session, settin
     typing.current?.refill();
   };
 
-  live.current = { touch, connection, channel, session, settings, ended, away, onReconnect, onTitle, copyText, active, onActivity, takeModifiers, onFontSize, showChip, openKeyboard, press, paste };
+  const checkScrolled = () => {
+    clearTimeout(scrollTimer.current);
+    scrollTimer.current = setTimeout(() => {
+      const { session: id, connection: target } = live.current;
+      if (id) target?.tmux('scrolled', { session: id }).then((reply) => { if (live.current.session === id) setScrolled(!!reply.scrolled); }).catch(() => {});
+    }, SCROLL_CHECK_MS);
+  };
+  const leaveScroll = async () => {
+    try {
+      await connection.tmux('leave-scroll', { session });
+      setScrolled(false);
+    } catch (err) { showChip({ text: err.message }, 4000); }
+  };
+
+  live.current = { touch, connection, channel, session, settings, ended, away, onReconnect, onTitle, copyText, active, onActivity, takeModifiers, onFontSize, showChip, openKeyboard, press, paste, scrolled, checkScrolled, leaveScroll };
 
   useImperativeHandle(ref, () => ({
     focus: () => { if (live.current.active) focusTerminal(); },
@@ -243,6 +274,11 @@ export default function TerminalView({ ref, connection, channel, session, settin
       termRef.current = term;
       fitRef.current = fit;
       searchRef.current = search;
+
+      term.textarea.setAttribute('aria-describedby', wayOutId);
+      on(term.textarea, 'focus', () => setWayOut(byKeyboard && !live.current.touch));
+      on(term.textarea, 'blur', () => setWayOut(false));
+      on(term.textarea, 'keydown', () => setWayOut(false), true);
 
       term.registerLinkProvider({
         provideLinks(y, callback) {
@@ -361,6 +397,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
         });
         if (keys) target?.input(id, keys);
       };
+      on(box, 'wheel', () => { if (live.current.session && mouseReported()) live.current.checkScrolled(); }, { capture: true, passive: true });
       let carried = 0;
       term.attachCustomWheelEventHandler((event) => {
         if (term.buffer.active.type !== 'alternate' || mouseReported() || event.ctrlKey) return true;
@@ -427,11 +464,22 @@ export default function TerminalView({ ref, connection, channel, session, settin
         const prompt = left.slice(left.lastIndexOf('│') + 1); // right of a pane border
         if (prompt.trim()) prompts.current.seen = [...seen.filter((text) => text !== prompt), prompt].slice(-MAX_PROMPTS);
       };
+      let held = null; // typed while tmux leaves its history
+      let commanding = false; // somebody used keys there, so a paste may belong to them, as in a search
       term.onData((data) => {
         notePrompt(data);
         const { ended: over, away: gone, onReconnect: again, connection: target, channel: id } = live.current;
         if (over || gone) { if (data === '\r') again?.(); return; }
+        // tmux would drop a paste.
+        const pasted = isPastedText(data);
+        commanding = live.current.scrolled && (commanding || (!pasted && !data.startsWith('\x1b[<')));
+        if (live.current.scrolled && !commanding && !held && pasted) {
+          held = [];
+          live.current.leaveScroll().finally(() => { const texts = held; held = null; for (const text of texts) target?.input(id, text); });
+        }
+        if (held) { held.push(data); return; }
         target?.input(id, data);
+        if (live.current.scrolled) live.current.checkScrolled();
       });
       term.onResize(({ cols, rows }) => live.current.connection?.resize(live.current.channel, cols, rows));
 
@@ -533,33 +581,48 @@ export default function TerminalView({ ref, connection, channel, session, settin
       cancelDrag.current = null;
       gestures.current?.stop();
       clearTimeout(chipTimer.current);
+      clearTimeout(scrollTimer.current);
       for (const undo of cleanups.reverse()) undo();
       termRef.current = null;
     };
-  }, []);
+  }, [wayOutId]);
 
   // Output of the current connection; on a new one, first tidy up after the old.
   const seen = useRef(null);
   const notified = useRef(false);
+  const before = useRef(null); // what tmux showed when this terminal was hidden
   useEffect(() => {
     const term = termRef.current;
     if (!ready || !connection || !term) return undefined;
     // The same shell again needs no word about it: its output just goes on.
-    const forget = seen.current && seen.current !== connection
-      ? connection.onConnected(channel, (same) => { if (!same) term.write(`${LEAVE_PROGRAM}\r\n\x1b[2m── reconnected ──\x1b[0m\r\n`); })
-      : undefined;
+    const note = seen.current && seen.current !== connection ? `${LEAVE_PROGRAM}\r\n\x1b[2m── reconnected ──\x1b[0m\r\n`
+      : renewed ? '\x1b[2m── new shell, the one from before has ended ──\x1b[0m\r\n' : '';
+    const forget = note ? connection.onConnected(channel, (same) => { if (!same) term.write(note); }) : undefined;
     seen.current = connection;
     connection.resize(channel, term.cols, term.rows);
+    const shown = () => {
+      const buffer = term.buffer.active;
+      return paneText(Array.from({ length: term.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) || ''), live.current.session);
+    };
+    let attached = 0;
     const mute = connection.listen(channel, (bytes) => {
-      term.write(bytes);
+      attached ||= Date.now();
       // Notify once per hidden interval without putting output into React state.
-      if (!live.current.active && !notified.current && bytes.length && live.current.onActivity) {
+      const quiet = () => live.current.active || notified.current || !live.current.onActivity;
+      const drawing = live.current.session && !connection.resumed.includes(channel) && Date.now() - attached < ATTACH_MS;
+      if (quiet() || !bytes.length || drawing) { term.write(bytes); return; }
+      if (before.current === null) term.write('', () => { before.current ??= shown(); });
+      term.write(bytes, () => {
+        const now = shown();
+        if (quiet() || (now !== null && now === before.current)) return;
         notified.current = true;
         live.current.onActivity(channel);
-      }
+      });
     });
     return () => { forget?.(); mute(); };
-  }, [ready, connection, channel]);
+  }, [ready, connection, channel, renewed]);
+
+  useEffect(() => { setScrolled(false); }, [connection, session, ended, away]);
 
   useEffect(() => {
     if (!ready || !ended) return;
@@ -585,6 +648,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
   useEffect(() => {
     if (!ready || !active) return undefined;
     notified.current = false;
+    before.current = null;
     // After the layout with this terminal visible has settled.
     const frame = requestAnimationFrame(() => {
       if (boxRef.current?.clientWidth) fitRef.current?.fit();
@@ -617,12 +681,21 @@ export default function TerminalView({ ref, connection, channel, session, settin
           <button type="button" className={pickButton} onClick={endPicking} aria-label="Cancel selection">×</button>
         </div>
       )}
+      {scrolled && !picking && (
+        // It can come up under the mouse, which goes on scrolling.
+        <div role="status" onWheel={({ nativeEvent }) => termRef.current.element.dispatchEvent(new WheelEvent('wheel', nativeEvent))} className="absolute inset-x-0 bottom-10 z-10 mx-auto flex w-max items-center border border-gray-700 bg-gray-950 text-xs text-gray-300">
+          <span className="px-3">Scrolled back</span>
+          {/* Not taking the focus keeps a phone's keyboard open. */}
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { leaveScroll(); focusTerminal(); }} title="Keys are tmux commands until then" className="border-l border-gray-800 px-3 py-1.5 text-orange-400 hover:text-orange-300 pointer-coarse:min-h-11">Jump to the end</button>
+        </div>
+      )}
       {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-2 border-yellow-500" />}
       {hovered && (
         <p className="pointer-events-none absolute bottom-0 left-0 max-w-full truncate border border-gray-700 bg-gray-950 px-2 py-1 font-mono text-[11px] text-gray-300">
           {settings.linkClick === 'ctrl' ? `${IS_MAC ? 'Cmd' : 'Ctrl'}+click: ` : ''}{hovered}
         </p>
       )}
+      <p id={wayOutId} className={wayOut && !chip ? 'pointer-events-none absolute bottom-2 right-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-300' : 'sr-only'}>Ctrl+Shift+F leaves the terminal, Esc comes back</p>
       {chip && (
         <div role="status" className="absolute bottom-2 right-3 flex items-center gap-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-200">
           {chip.text}

@@ -83,7 +83,7 @@ export default function ServiceObjectsTab({ objects, selectedFw }) {
               className="rounded-lg border border-gray-700/50 bg-gray-800 px-3 py-2 text-xs text-white placeholder-gray-600 focus:border-cyan-500 focus:outline-none"
             />
           </div>
-          {objectError && <p className="mb-2 text-xs text-red-400">{objectError}</p>}
+          {objectError && <p role="alert" className="mb-2 text-xs text-red-400">{objectError}</p>}
           <div className="flex gap-2">
             <button onClick={() => setShowSvcForm(false)} className="rounded-lg px-3 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-700 hover:text-white">Cancel</button>
             <button

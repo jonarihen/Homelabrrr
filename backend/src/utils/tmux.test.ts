@@ -6,7 +6,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseCapture, parseLayout, parseSessions,
+  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseCapture, parseLayout, parseScrolled,
+  parseSessions,
 } from './tmux.ts';
 
 // A stand-in `tmux` that prints the arguments it received, one per line.
@@ -71,4 +72,9 @@ test('the layout counts the status line only when it is on top', () => {
 test('a capture says when a full-screen program is in the way', () => {
   assert.deepEqual(parseCapture('0\n$ ls   \na\n\n\n'), { fullScreen: false, text: '$ ls\na' });
   assert.equal(parseCapture('1\nGNU nano\n').fullScreen, true);
+});
+
+test('only scrolling counts as scrolled back, also for a tmux that cannot name its mode', () => {
+  for (const yes of ['1|copy-mode\n', '1|view-mode', '2|copy-mode', '1|']) assert.ok(parseScrolled(yes), yes);
+  for (const no of ['0|\n', '0|copy-mode', '1|tree-mode', '1|clock-mode', '', '|']) assert.ok(!parseScrolled(no), no);
 });

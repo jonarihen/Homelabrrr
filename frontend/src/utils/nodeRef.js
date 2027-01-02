@@ -36,6 +36,12 @@ export function routeNode(vmOrNode) {
   return vmOrNode.nodeRef || vmOrNode.node || '';
 }
 
+// As in the backend (utils/nodeMaintenance.ts): a bare name matches on any host.
+export function sameNode(a, b) {
+  const [one, other] = [decodeNodeRef(a), decodeNodeRef(b)];
+  return !!one.nodeName && one.nodeName === other.nodeName && (!one.hostId || !other.hostId || one.hostId === other.hostId);
+}
+
 export function vmIdentityKey(vm) {
   return `${routeNode(vm)}-${vm?.vmid ?? ''}`;
 }

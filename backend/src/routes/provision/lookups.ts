@@ -9,11 +9,13 @@ import { decodeNodeRef } from '../../utils/nodeRef.ts';
 import { imageDeployTargets, defaultStorageForHost } from '../../utils/cloudImageTargets.ts';
 import { assertStorageExposed, filterExposedStorages } from '../../utils/storageVisibility.ts';
 import { getUserQuota, getUserResourceUsage } from '../../utils/quota.ts';
+import { getLeaseSettings } from '../../utils/leases.ts';
 import { loadProvisioner } from './shared.ts';
 
 const router = Router();
 
 // ─── Own quota + current usage (any authenticated user) ─────────────────────
+// With the lease a new VM gets, so the form can name both before it deploys.
 
 router.get('/quota', async (req: any, res: any) => {
   try {
@@ -22,6 +24,7 @@ router.get('/quota', async (req: any, res: any) => {
     const usage = await getUserResourceUsage(req.session.userId);
     res.json({
       usage,
+      lease: await getLeaseSettings(),
       limits: quota.isAdmin
         ? { maxCores: null, maxMemoryGb: null, maxStorageGb: null }
         : { maxCores: quota.maxCores, maxMemoryGb: quota.maxMemoryGb, maxStorageGb: quota.maxStorageGb },

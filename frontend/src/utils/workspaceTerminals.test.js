@@ -13,6 +13,16 @@ test('workspace terminals round-trip in order without credentials, data or chann
   assert.equal(restored.tabs[2].title, 'Shell 2');
 });
 
+test('only shells that were open before count as renewed', () => {
+  const tabs = [{ kind: 'shell' }, { kind: 'tmux', name: 'work' }, { kind: 'shell', number: 2 }];
+  assert.deepEqual(restoreTabs({ identity: 'account', selected: 0, tabs }).renewed, ['main', 'saved2']);
+  // Added to the workspace but never signed in to.
+  assert.deepEqual(restoreTabs({ selected: 0, tabs: [{ kind: 'shell' }] }).renewed, []);
+  // The login shell had been closed: the one that opens anyway replaces nothing.
+  assert.deepEqual(restoreTabs({ identity: 'account', selected: 0, tabs: [{ kind: 'tmux', name: 'work' }] }).renewed, []);
+  assert.deepEqual(restoreTabs(undefined).renewed, []);
+});
+
 test('each server resolves names against its own current tmux list, never an old numeric ID', () => {
   const tabs = [{ id: 't3', kind: 'tmux', title: 'logs', session: '$0' }];
   const list = [{ name: 'other', id: '$0' }, { name: 'logs', id: '$7' }];

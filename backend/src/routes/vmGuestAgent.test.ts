@@ -153,6 +153,18 @@ test('an agent switched off but still active until the restart keeps reporting',
   assert.equal(res.body.restartRequired, true);
 });
 
+test('an agent that is silent shortly after the VM started is starting', async () => {
+  pending({ value: '1' });
+  answers['GET qemu/101/agent/info'] = { status: 500, body: 'QEMU guest agent is not running' };
+  for (const [uptime, state] of [[40, 'starting'], [599, 'starting'], [3600, 'not_responding']] as const) {
+    answers['GET qemu/101/status/current'] = { data: { status: 'running', uptime } };
+    assert.equal((await request(app).get(url)).body.state, state);
+  }
+  answers['GET qemu/101/status/current'] = { data: { status: 'running', uptime: 40 } };
+  answers['GET qemu/101/agent/info'] = { status: 403, body: 'Permission check failed (/vms/101, VM.GuestAgent.Audit)' };
+  assert.equal((await request(app).get(url)).body.state, 'forbidden');
+});
+
 test('a silent agent and a token without the privilege are told apart, after one query', async () => {
   pending({ value: '1' });
   answers['GET qemu/101/agent/info'] = { status: 500, body: 'QEMU guest agent is not running' };

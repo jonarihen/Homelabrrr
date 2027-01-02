@@ -289,7 +289,7 @@ function PublishForm({ servers, upstream, isAdmin, onClose, onPublished }) {
         </div>
       )}
 
-      {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
 
       <div className="flex gap-3 pt-1">
         <button type="button" onClick={onClose} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white rounded-xl py-2.5 text-sm transition-colors">Cancel</button>
@@ -468,7 +468,7 @@ function SiteCard({ hidden, site: initial, servers, upstream, isAdmin, onChanged
         {(isWarning || isError || isHeld) && site.statusDetail && (
           <p className={`text-xs mt-4 rounded-xl p-3 border ${isError ? 'text-red-400 bg-red-900/20 border-red-800/30' : isHeld ? 'text-orange-300 bg-orange-900/20 border-orange-800/30' : 'text-amber-400 bg-amber-900/20 border-amber-800/30'}`}>{site.statusDetail}</p>
         )}
-        {error && <p className="text-xs text-red-400 mt-3">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 mt-3">{error}</p>}
       </div>
     </div>
   );
@@ -545,7 +545,7 @@ function EditUpstreamForm({ site, upstream, isAdmin, serverHasInspection, onCanc
       )}
 
       <p className="text-xs text-gray-400">Saving re-pushes the route to Caddy — the site goes back through the publish steps for a moment.</p>
-      {error && <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded-xl p-3">{error}</p>}
 
       <div className="flex gap-3">
         <button type="button" onClick={onCancel} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white rounded-xl py-2 text-sm transition-colors">Cancel</button>

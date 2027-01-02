@@ -109,7 +109,7 @@ export default function RolesPage() {
         </div>
       </div>
 
-      {error && <p className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
+      {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
 
       {!loading && roles.length > 0 && (
         <input
@@ -398,7 +398,7 @@ function RoleModal({ role, prefill, onClose, onSaved }) {
             </p>
           )}
           <ChangeList changes={changes} />
-          {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+          {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
           <div className="flex gap-2">
             <button
               type="button"
@@ -535,7 +535,7 @@ function RoleModal({ role, prefill, onClose, onSaved }) {
           </div>
         </div>
 
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button
           type="submit"
           disabled={saving || checkingHolders || badQuotas.length > 0 || (editing && changes.length === 0)}
@@ -588,7 +588,7 @@ function CloneRoleModal({ source, onClose, onSaved }) {
           />
           <p className="text-[11px] text-gray-500 mt-1">Leave empty to use the next free “(copy)” name.</p>
         </div>
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button
           type="submit"
           disabled={saving}
@@ -649,7 +649,7 @@ function HoldersModal({ role, isAdmin, onClose, onChanged }) {
   return (
     <Modal title={`Holders — ${role.name}`} onClose={onClose} size="md">
       <div className="p-5 space-y-5">
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <div>
           <p className="text-xs text-gray-500 uppercase tracking-wider mb-2">Current holders</p>
           {holders === null ? (
@@ -771,7 +771,7 @@ function DeleteRoleModal({ role, roles, onClose, onDeleted }) {
             : 'Holders fall back to their per-user permissions and quotas.'}
           {' '}If the holder count changes before you confirm, deletion is cancelled so you can review it again.
         </p>
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <div className="flex gap-2">
           <button onClick={onClose} className="flex-1 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg py-2 text-sm transition-colors">Cancel</button>
           <button
@@ -894,7 +894,7 @@ function ImportRoleModal({ permissionKeys, onClose, onImported }) {
           spellCheck={false}
           className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-blue-500"
         />
-        {error && <p className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
         <button
           onClick={parse}
           disabled={!text.trim()}

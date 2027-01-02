@@ -84,7 +84,7 @@ export default function OperationsPage() {
         <h1 className="aaris-display text-xl text-gray-100">Operations & Recovery</h1>
         <p className="text-sm text-gray-500 mt-1">Reconcile interrupted Proxmox jobs, restore-test backups, and monitor PostgreSQL health.</p>
       </div>
-      {error && <div className="border border-red-800 bg-red-950/30 text-red-300 rounded-xl px-4 py-3 text-sm">{error}</div>}
+      {error && <div role="alert" className="border border-red-800 bg-red-950/30 text-red-300 rounded-xl px-4 py-3 text-sm">{error}</div>}
 
       <div className="grid md:grid-cols-3 gap-4">
         <section className={card}>
