@@ -1,15 +1,53 @@
 import { and, eq, or, isNull } from 'drizzle-orm';
-import { db } from '../../db/client.ts';
-import { firewalls, firewallVlanSync, managedVips } from '../../db/schema/index.ts';
+import { db, type DbOrTx } from '../../db/client.ts';
+import { firewalls, firewallVlanSync, managedVips, userVlans, vlans } from '../../db/schema/index.ts';
 import { isForeignKeyViolation } from '../../db/errors.ts';
 import { createClient, vlanTagToSubnet } from '../../fortigate.ts';
 import { ipv4InCidr } from '../../utils/ipPolicy.ts';
+import type { Viewer } from '../../utils/vmDirectory.ts';
+import { vlanRowCidrList } from '../../utils/vlanSubnets.ts';
 import { buildManagedVipAddressName } from '../../utils/vipName.ts';
 import { getWorkflowBundle, workflowSettings } from '../../workflows/store.ts';
 import { previewBundle, buildFirewallContext, teardownArtifacts, teardownForGoneTarget } from '../../workflows/runner.ts';
 import { isArtifactGone } from '../../workflows/engine.ts';
 import { deriveSubnet, interfaceCidr, syncedSubnet } from '../../workflows/subnet.ts';
 import { canManageAllPortForwards } from './shared.ts';
+
+/** The first tag no network has yet, out of the ranges of the firewalls. Null when they are full. */
+export async function findNextAvailableVlanTag(executor: DbOrTx = db): Promise<number | null> {
+  const used = new Set((await executor.select({ tag: vlans.tag }).from(vlans)).map((row) => row.tag));
+  const ranges = (await executor.select({ start: firewalls.vlan_range_start, end: firewalls.vlan_range_end })
+    .from(firewalls).orderBy(firewalls.vlan_range_start, firewalls.vlan_range_end))
+    .map((row) => ({ start: row.start || 1001, end: row.end || 1999 }));
+  for (const range of ranges.length ? ranges : [{ start: 1001, end: 1999 }]) {
+    for (let tag = range.start; tag <= range.end; tag += 1) if (!used.has(tag)) return tag;
+  }
+  return null;
+}
+
+/** A new network in the portal. Whoever is not an administrator is on it at once, so they can see and manage it. */
+export async function insertNetwork(tx: DbOrTx, { userId, isAdmin }: Viewer, values: typeof vlans.$inferInsert) {
+  const [network] = await tx.insert(vlans).values(values).returning({ id: vlans.id, name: vlans.name, tag: vlans.tag });
+  if (!isAdmin) await tx.insert(userVlans).values({ user_id: userId, vlan_id: network!.id });
+  return network!;
+}
+
+// The networks this person manages (an administrator all, others those they are on)
+// with every subnet each one covers.
+export async function managedNetworks({ userId, isAdmin }: Viewer) {
+  const cols = { id: vlans.id, name: vlans.name, tag: vlans.tag, mode: vlans.mode, subnet_cidr: vlans.subnet_cidr };
+  const rows = isAdmin
+    ? await db.select(cols).from(vlans).orderBy(vlans.tag)
+    : await db.select(cols).from(vlans).innerJoin(userVlans, and(eq(userVlans.vlan_id, vlans.id), eq(userVlans.user_id, userId))).orderBy(vlans.tag);
+  const syncs = Map.groupBy(
+    await db.select({ vlanId: firewallVlanSync.vlan_id, subnet: firewallVlanSync.subnet_cidr }).from(firewallVlanSync).orderBy(firewallVlanSync.firewall_id),
+    (sync) => sync.vlanId,
+  );
+  return rows.map((row) => ({
+    id: row.id, name: row.name, tag: row.tag,
+    subnets: vlanRowCidrList({ ...row, synced: syncs.get(row.id)?.map((sync) => sync.subnet) }),
+  }));
+}
 
 // Template context for a firewall's vlan_provision workflow (real sync and preview).
 export function vlanProvisionContext(vlan, fw, subnet, { allowInternet = true, enableDhcp = true } = {}) {

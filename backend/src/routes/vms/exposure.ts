@@ -75,7 +75,7 @@ router.get('/:node/:vmid/exposure', async (req, res) => {
       inArray(target, addresses), all ? undefined : or(eq(maker, userId), confirmed.length ? inArray(target, confirmed) : undefined),
     );
     const forwards = addresses.length ? await db.select({
-      name: managedVips.vip_name, protocol: managedVips.protocol, externalPort: managedVips.ext_port,
+      firewallId: managedVips.firewall_id, name: managedVips.vip_name, protocol: managedVips.protocol, externalPort: managedVips.ext_port,
       targetIp: managedVips.mapped_ip, targetPort: managedVips.mapped_port, maker: managedVips.created_by_user_id,
       firewallIp: firewalls.external_ip, publicIp: publicIps.address,
     }).from(managedVips)

@@ -14,7 +14,10 @@ import { canonicalVmid, validateObject, validatePassword, validateUsername } fro
 import { usernameCollidesWithVmTag } from '../../utils/usernameTags.ts';
 import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
 import { changeCredentials } from '../../utils/accountSecurity.ts';
-import { assignedUnderAnyAlias, pAssignments, pUsers, refusedSelfGrant } from './shared.ts';
+import { pAssignments, pUsers, refusedSelfGrant } from './shared.ts';
+import { assignedUnderAnyAlias } from '../../utils/vmAccess.ts';
+import { normalizeInvitePreset, summarizeInvitePreset } from '../../utils/invites.ts';
+import { createMember, createMemberNetwork, MemberError, readMemberVms, readNewNetwork, tagMemberVms } from '../../services/members.ts';
 import { revokeUserSftpSessions } from '../../utils/sftpSessions.ts';
 import { closeUserConsoles } from '../../utils/consoleSockets.ts';
 import { LOCKOUT_MAX, LOCKOUT_WINDOW_MS, ensureCanManageTargetUser, parseQuotaValue, parseRoleId, roleRef } from './userHelpers.ts';
@@ -62,33 +65,59 @@ router.get('/users', pUsers, async (req, res) => {
   res.json(rows.map(u => ({ ...u, locked: u.max_ip_failures >= LOCKOUT_MAX, twoFactorEnabled: !!u.totp_enabled, require2fa: !!u.require_2fa, canProvision: !!u.can_provision, canCreateVms: !!u.can_create_vms })));
 });
 
+// Adds a member with everything they get: role or permissions, limits, networks (one
+// of them new), VMs and the 2FA rule. All of it or nothing.
+const MEMBER_FIELDS = ['username', 'password', 'isAdmin', 'roleId', 'permissions', 'maxCores', 'maxMemoryGb', 'maxStorageGb', 'vlanIds', 'vms', 'newNetwork', 'require2fa'];
+
 router.post('/users', pUsers, async (req, res) => {
+  const viewer = { userId: req.session.userId, isAdmin: !!req.session.isAdmin };
   let username;
   let password;
-  let isAdmin;
   try {
-    validateObject(req.body, { fields: ['username', 'password', 'isAdmin'], required: ['username', 'password'] });
-    ({ isAdmin } = req.body);
-    username = validateUsername(req.body?.username);
-    password = validatePassword(req.body?.password);
+    validateObject(req.body, { fields: MEMBER_FIELDS, required: ['username', 'password'] });
+    username = validateUsername(req.body.username);
+    password = validatePassword(req.body.password);
   } catch (err) {
     return res.status(400).json({ error: err.message, code: err.code, field: err.field });
   }
-  if (isAdmin && !req.session.isAdmin) {
+  if (req.body.isAdmin && !viewer.isAdmin) {
     return res.status(403).json({ error: 'Only admins can create admin accounts' });
   }
-  if (!req.session.isAdmin && await usernameCollidesWithVmTag(username)) {
+  // A delegate can put any account on networks and hand it VMs (PATCH below), so
+  // also a new one. Roles, permissions and limits stay with administrators.
+  const result = await normalizeInvitePreset(req.body, { allowAdmin: viewer.isAdmin, allowPrivileges: viewer.isAdmin, allowNetworks: true });
+  if ('error' in result) return res.status(viewer.isAdmin ? 400 : 403).json({ error: result.error });
+  if (!viewer.isAdmin && await usernameCollidesWithVmTag(username)) {
     return res.status(400).json({ error: 'That name is already used as a VM tag' });
   }
-  const hash = bcrypt.hashSync(password, 10);
+  const { preset } = result;
+  const require2fa = !!req.body.require2fa;
+  const passwordHash = await bcrypt.hash(password, 10);
   try {
-    const [r] = await db.insert(users).values({ username, password: hash, is_admin: !!isAdmin }).returning({ id: users.id });
-    await logAudit(req, 'admin_create_user', username, '');
-    res.json({ id: r.id, username, isAdmin: !!isAdmin });
+    preset.vms = await readMemberVms(req.body.vms);
+    const wanted = await readNewNetwork(req.body.newNetwork, viewer);
+    const { user, network } = await db.transaction(async (tx) => {
+      const network = wanted ? await createMemberNetwork(tx, viewer, wanted) : null;
+      if (network) preset.vlanIds.push(network.id);
+      const { user } = await createMember(tx, { username, passwordHash, require2fa, preset });
+      const given = [
+        preset.isAdmin ? 'administrator' : '', preset.roleId ? `role=${preset.roleId}` : '',
+        ...Object.keys(preset.permissions).filter((key) => preset.permissions[key]), require2fa ? 'require_2fa' : '',
+      ].filter(Boolean).join(' ');
+      await logAuditTx(tx, req, [
+        { action: 'admin_create_user', target: username, detail: given, targetRef: preset.roleId ? roleRef(preset.roleId) : null },
+        ...(network ? [{ action: 'admin_create_vlan', target: `VLAN ${network.tag}`, detail: network.name }] : []),
+        ...preset.vlanIds.map((id) => ({ action: 'admin_assign_vlan', target: username, detail: String(id) })),
+        ...preset.vms.map((vm) => ({ action: 'admin_assign_vm', target: username, detail: `${vm.node}/${vm.vmid}` })),
+      ]);
+      return { user, network };
+    });
+    res.json({ id: user.id, username, isAdmin: preset.isAdmin, requires2fa: require2fa, preset: await summarizeInvitePreset(preset), newNetwork: network });
+    void tagMemberVms(preset.vms);
   } catch (err) {
-    if (isUniqueViolation(err)) {
-      return res.status(400).json({ error: 'Username already exists' });
-    }
+    if (err instanceof MemberError) return res.status(err.status).json({ error: err.message, field: err.field });
+    if (isUniqueViolation(err)) return res.status(400).json({ error: 'Username already exists' });
+    if (isForeignKeyViolation(err)) return res.status(409).json({ error: 'The role or a network was removed meanwhile. Nothing was created. Reload the page and choose again' });
     throw err;
   }
 });

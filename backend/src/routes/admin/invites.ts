@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts';
 import { users, invites, vmAssignments } from '../../db/schema/index.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { sendError } from '../../utils/httpError.ts';
-import { logAudit } from '../../utils/audit.ts';
+import { logAudit, logAuditTx } from '../../utils/audit.ts';
 import { syncVmTagsSafe } from '../../utils/vmTags.ts';
 import { generateInviteToken, hashInviteToken, normalizeInvitePreset, summarizeInvitePreset, inviteStatus } from '../../utils/invites.ts';
 import { revokeUserSftpSessions } from '../../utils/sftpSessions.ts';
@@ -12,6 +12,8 @@ import { closeUserConsoles } from '../../utils/consoleSockets.ts';
 import { assertUserCanBeDeleted } from '../../services/provisionOwnership.ts';
 import { cancelSubscriptionsBeforeUserDeletion } from '../../services/paypal.ts';
 import { PayPalError } from '../../services/paypalClient.ts';
+import { assertVmsFree, createMemberNetwork, MemberError, readMemberVms, readNewNetwork } from '../../services/members.ts';
+import { usernameCollidesWithVmTag } from '../../utils/usernameTags.ts';
 import { pUsers } from './shared.ts';
 import { ensureCanManageTargetUser } from './userHelpers.ts';
 
@@ -48,6 +50,17 @@ router.post('/invites', pUsers, async (req, res) => {
   });
   if ('error' in result) return res.status(400).json({ error: result.error });
   const { preset } = result;
+  const viewer = { userId: req.session.userId, isAdmin: !!req.session.isAdmin };
+  // A link is used by whoever holds it, its maker included, so like its other grants
+  // VMs and networks in it are for administrators to give.
+  if (!viewer.isAdmin && (req.body.vms?.length || req.body.newNetwork)) {
+    return res.status(403).json({ error: 'Only admins can give VMs or networks with a link' });
+  }
+  if (preset.username) {
+    const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.username, preset.username)).limit(1);
+    if (exists) return res.status(400).json({ error: 'Username already exists' });
+    if (!viewer.isAdmin && await usernameCollidesWithVmTag(preset.username)) return res.status(400).json({ error: 'That name is already used as a VM tag' });
+  }
 
   // Expiry: positive number of days, or empty/omitted for "never expires".
   let expiresAt: Date | null = null;
@@ -64,22 +77,33 @@ router.post('/invites', pUsers, async (req, res) => {
   const token = generateInviteToken();
   const tokenHash = hashInviteToken(token);
 
-  // preset is a jsonb column — pass the object directly.
-  const [r] = await db.insert(invites).values({
-    token_hash: tokenHash, created_by: req.session.userId, created_by_username: req.session.username,
-    preset, require_2fa: !!require2fa, expires_at: expiresAt,
-  }).returning({ id: invites.id });
-
-  await logAudit(req, 'admin_create_invite', `invite #${r.id}`, `role=${(preset as any).roleId ?? 'none'} require2fa=${require2fa}`);
-
-  // Raw token returned ONCE — never persisted, never retrievable again.
-  res.json({
-    id: r.id,
-    token,
-    expiresAt,
-    requires2fa: !!require2fa,
-    preset: await summarizeInvitePreset(preset),
-  });
+  try {
+    preset.vms = await readMemberVms(req.body.vms);
+    const wanted = await readNewNetwork(req.body.newNetwork, viewer);
+    const { invite, network } = await db.transaction(async (tx) => {
+      await assertVmsFree(tx, preset.vms);
+      const network = wanted ? await createMemberNetwork(tx, viewer, wanted) : null;
+      if (network) preset.vlanIds.push(network.id);
+      // preset is a jsonb column — pass the object directly.
+      const [invite] = await tx.insert(invites).values({
+        token_hash: tokenHash, created_by: viewer.userId, created_by_username: req.session.username,
+        preset, require_2fa: !!require2fa, expires_at: expiresAt,
+      }).returning({ id: invites.id });
+      await logAuditTx(tx, req, [
+        ...(network ? [{ action: 'admin_create_vlan', target: `VLAN ${network.tag}`, detail: network.name }] : []),
+        { action: 'admin_create_invite', target: `invite #${invite.id}`, detail: [
+          preset.username && `for ${preset.username}`, `role=${preset.roleId ?? 'none'} require2fa=${require2fa}`,
+          preset.vlanIds.length && `networks: ${preset.vlanIds.join(', ')}`, preset.vms.length && `VMs: ${preset.vms.map((vm) => `${vm.node}/${vm.vmid}`).join(', ')}`,
+        ].filter(Boolean).join('; ') },
+      ]);
+      return { invite, network };
+    });
+    // Raw token returned ONCE — never persisted, never retrievable again.
+    res.json({ id: invite.id, token, expiresAt, requires2fa: !!require2fa, preset: await summarizeInvitePreset(preset), newNetwork: network });
+  } catch (err) {
+    if (err instanceof MemberError) return res.status(err.status).json({ error: err.message, field: err.field });
+    throw err;
+  }
 });
 
 router.delete('/invites/:id', pUsers, async (req, res) => {

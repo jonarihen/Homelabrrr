@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { db, type DbOrTx } from '../../db/client.ts';
-import { userVlans, vmAssignments } from '../../db/schema/index.ts';
+import { db } from '../../db/client.ts';
+import { userVlans } from '../../db/schema/index.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { decodeNodeRef } from '../../utils/nodeRef.ts';
 import { userHasPermission } from '../../utils/permissions.ts';
@@ -34,18 +34,6 @@ export async function refusedSharedVlan(req, res, vlanId) {
   if (!holders.some((h) => h.userId !== Number(req.session.userId))) return false;
   res.status(403).json({ error: 'This VLAN is shared with other users — ask an administrator to change it' });
   return true;
-}
-
-// True when an existing row already stands for the same guest, under this node
-// ref or the other spelling of it (bare legacy name vs "<hostId>~<node>").
-export async function assignedUnderAnyAlias(executor: DbOrTx, nodeRef: string, vmid: number) {
-  const requested = decodeNodeRef(nodeRef);
-  const rows = await executor.select({ node: vmAssignments.node }).from(vmAssignments).where(eq(vmAssignments.vmid, vmid));
-  return rows.some((row) => {
-    const existing = decodeNodeRef(row.node);
-    if (row.node === nodeRef) return true;
-    return existing.nodeName === requested.nodeName && (existing.hostId === null || requested.hostId === null);
-  });
 }
 
 // Check if a non-admin user has access to a VLAN via user_vlans

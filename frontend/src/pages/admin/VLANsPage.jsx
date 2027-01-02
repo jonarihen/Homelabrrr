@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import api from '../../api.js';
 import Modal from '../../components/Modal.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import useLinkedRow from '../../hooks/useLinkedRow.js';
+import VmOwners from '../../components/VmOwners.jsx';
+import { TextLink } from '../../components/sections.jsx';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 
@@ -88,6 +91,8 @@ export default function VLANsPage() {
   const { user } = useAuth();
   const [vlans, setVlans]       = useState([]);
   const [firewalls, setFirewalls] = useState([]);
+  const [usage, setUsage]       = useState({});
+  const linked = useLinkedRow('network');
   const [loading, setLoading]   = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editVlan, setEditVlan] = useState(null);
@@ -98,6 +103,8 @@ export default function VLANsPage() {
     try {
       const vlanRes = await api.get('/admin/vlans');
       setVlans(vlanRes.data);
+      // Asks Proxmox, so the table does not wait for it.
+      api.get('/admin/vlans/usage').then((r) => setUsage(r.data || {})).catch(() => {});
       // Extract firewall ranges from VLAN data (always available)
       // Full firewall list only loads for users with can_manage_firewalls
       try {
@@ -173,13 +180,14 @@ export default function VLANsPage() {
                 <th className="text-left px-4 py-3">Tag</th>
                 <th className="text-left px-4 py-3">Name</th>
                 <th className="text-left px-4 py-3">Subnet</th>
+                <th className="text-left px-4 py-3">Used by</th>
                 <th className="text-left px-4 py-3">Firewall</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
             <tbody>
               {vlans.map(v => (
-                <tr key={v.id} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors">
+                <tr key={v.id} {...linked(v.id)} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-blue-400 bg-blue-900/20 px-2 py-0.5 rounded text-xs">{v.tag}</span>
@@ -211,6 +219,7 @@ export default function VLANsPage() {
                       <span className="text-xs text-gray-400">N/A</span>
                     )}
                   </td>
+                  <td className="min-w-48 px-4 py-3"><UsedBy use={usage[v.id]} /></td>
                   <td className="px-4 py-3">
                     {v.firewallSync.length > 0 ? (
                       <div className="flex items-center gap-1.5">
@@ -281,6 +290,23 @@ export default function VLANsPage() {
           onClose={() => setSyncModalVlan(null)}
           onSaved={load}
         />
+      )}
+    </div>
+  );
+}
+
+const SHOWN_VMS = 4;
+// The members who may use a network and the VMs on it, each a link.
+function UsedBy({ use }) {
+  const { members = [], vms = [] } = use || {};
+  if (!members.length && !vms.length) return use ? <span className="text-xs text-gray-400">Nobody yet</span> : null;
+  return (
+    <div className="space-y-1 text-xs text-gray-400">
+      {members.length > 0 && <p><VmOwners vm={{ owners: members }} /></p>}
+      {vms.length > 0 && (
+        <p>{vms.length === 1 ? 'VM ' : 'VMs '}{vms.slice(0, SHOWN_VMS).map((vm, i) => (
+          <span key={`${vm.node}/${vm.vmid}`}>{i > 0 && ', '}<TextLink to={`/vm/${vm.node}/${vm.vmid}`}>{vm.name}</TextLink></span>
+        ))}{vms.length > SHOWN_VMS && ` and ${vms.length - SHOWN_VMS} more`}</p>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
-import { db } from '../db/client.ts';
+import { db, type DbOrTx } from '../db/client.ts';
 import { provisionedVms, publicIpAssignments, users, vmAssignments } from '../db/schema/index.ts';
 import { decodeNodeRef, encodeNodeRef, isValidNodeName, nodeLookupCandidates } from './nodeRef.ts';
 import { getHosts, getProvisionVMConfig, hostGet } from '../proxmox.ts';
@@ -237,6 +237,18 @@ export async function vmAssignees(node: string, vmid: number): Promise<{ userId:
       return existing.nodeName === nodeName && (existing.hostId === null || hostId === null || existing.hostId === hostId);
     })
     .map((row) => ({ userId: row.userId, username: row.username, isAdmin: row.isAdmin === true }));
+}
+
+// True when an existing row already stands for the same guest, under this node
+// ref or the other spelling of it (bare legacy name vs "<hostId>~<node>").
+export async function assignedUnderAnyAlias(executor: DbOrTx, nodeRef: string, vmid: number) {
+  const requested = decodeNodeRef(nodeRef);
+  const rows = await executor.select({ node: vmAssignments.node }).from(vmAssignments).where(eq(vmAssignments.vmid, vmid));
+  return rows.some((row) => {
+    const existing = decodeNodeRef(row.node);
+    if (row.node === nodeRef) return true;
+    return existing.nodeName === requested.nodeName && (existing.hostId === null || requested.hostId === null);
+  });
 }
 
 // Resolve the facts canPerformVmOp needs, with one user lookup rather than one

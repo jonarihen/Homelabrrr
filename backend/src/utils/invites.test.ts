@@ -65,15 +65,15 @@ test('invite lifecycle status is derived from Date columns', () => {
 
 test('non-privileged creators are constrained to a bare account preset', async () => {
   assert.deepEqual(await invites.normalizeInvitePreset({ isAdmin: true }),
-    { error: 'Only admins can create invites for admin accounts' });
+    { error: 'Only admins can create admin accounts' });
   assert.deepEqual(await invites.normalizeInvitePreset({ roleId: 101 }),
-    { error: 'Only admins can attach a role to an invite' });
+    { error: 'Only admins can give a role' });
   assert.deepEqual(await invites.normalizeInvitePreset({ permissions: { can_provision: true } }),
-    { error: 'Only admins can grant permissions through an invite' });
+    { error: 'Only admins can give permissions' });
   assert.deepEqual(await invites.normalizeInvitePreset({ maxCores: 4 }),
-    { error: 'Only admins can set quotas on an invite' });
+    { error: 'Only admins can set limits' });
   assert.deepEqual(await invites.normalizeInvitePreset({ vlanIds: [11] }),
-    { error: 'Only admins can grant VLAN access through an invite' });
+    { error: 'Only admins can give access to a network with a link' });
   const preset = unwrap(await invites.normalizeInvitePreset({}));
   assert.equal(preset.isAdmin, false);
   assert.equal(preset.roleId, null);
@@ -85,7 +85,7 @@ test('privileged presets validate role and VLAN ids against the database', async
   const opts = { allowAdmin: true, allowPrivileges: true };
   assert.deepEqual(await invites.normalizeInvitePreset({ roleId: 'abc' }, opts), { error: 'Invalid role' });
   assert.deepEqual(await invites.normalizeInvitePreset({ roleId: 999 }, opts), { error: 'Role not found' });
-  assert.deepEqual(await invites.normalizeInvitePreset({ vlanIds: [11, 999] }, opts), { error: 'VLAN 999 not found' });
+  assert.deepEqual(await invites.normalizeInvitePreset({ vlanIds: [11, 999] }, opts), { error: 'A chosen network no longer exists. Reload the page and choose again' });
   assert.deepEqual(await invites.normalizeInvitePreset({ maxCores: 'nope' }, opts),
     { error: 'Quota values must be non-negative integers (empty = unlimited)' });
 
@@ -125,13 +125,17 @@ test('summary resolves role and VLAN labels, tolerating pre-migration 1/0 flags'
       { id: 12, name: 'dmz', tag: 112 },
       { id: 11, name: 'lab', tag: 111 },
     ],
+    username: '', vms: [], notGiven: [],
   });
+  // Node names are of no use to the invited person.
+  assert.deepEqual((await invites.summarizeInvitePreset({ username: 'maja', vms: [{ node: '1~pve', vmid: 101, name: 'web-01' }] })).vms, [{ vmid: 101, name: 'web-01' }]);
   assert.deepEqual(await invites.summarizeInvitePreset(null), {
     isAdmin: false,
     role: null,
     grantedPermissions: [],
     quotas: { maxCores: null, maxMemoryGb: null, maxStorageGb: null },
     vlans: [],
+    username: '', vms: [], notGiven: [],
   });
   const missingRole = await invites.summarizeInvitePreset({ roleId: 999 });
   assert.equal(missingRole.role, null);

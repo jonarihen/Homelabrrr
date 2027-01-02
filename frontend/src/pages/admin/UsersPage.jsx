@@ -1,13 +1,20 @@
 import { useCallback, useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import Modal from '../../components/Modal.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import useUnsavedChangesGuard from '../../hooks/useUnsavedChangesGuard.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
-import { displayNode, vmIdentityKey } from '../../utils/nodeRef.js';
+import { displayNode, routeNode, vmIdentityKey } from '../../utils/nodeRef.js';
 import { draftFromState, buildUserPatch, describeUserChanges, invalidQuotaKeys, oversizedAssignmentSections } from '../../utils/userDraft.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import Field from '../../components/Field.jsx';
+import { Button, TextLink } from '../../components/sections.jsx';
+import AddMember from '../../components/members/AddMember.jsx';
+import { PERM_DEFS } from '../../utils/permissionDefs.js';
+
+// Links to other people's VMs are for those who can open them.
+const seesEveryVm = (user) => !!(user?.isAdmin || user?.permissions?.seeAllVms || user?.permissions?.canOperateAllVms);
 
 export default function UsersPage() {
   const confirm = useConfirm();
@@ -15,6 +22,7 @@ export default function UsersPage() {
   useDocumentTitle('Users');
   const { user: currentUser } = useAuth();
   const canGrantPrivileges = !!currentUser?.isAdmin;
+  const canSeeVms = seesEveryVm(currentUser);
   const [users, setUsers]           = useState([]);
   const [allVMs, setAllVMs]         = useState([]);
   const [allVLANs, setAllVLANs]     = useState([]);
@@ -22,17 +30,27 @@ export default function UsersPage() {
   const [invites, setInvites]       = useState([]);
   const [usage, setUsage]           = useState({});
   const [loading, setLoading]       = useState(true);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const [adding, setAdding]         = useState(false);
   const [manageUser, setManageUser] = useState(null);
   const [error, setError]           = useState('');
+
+  // A name elsewhere in the portal leads here: /admin/users?user=12
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('user');
+  useEffect(() => {
+    const user = users.find((u) => String(u.id) === asked);
+    if (user && (canGrantPrivileges || !user.is_admin)) setManageUser(user);
+  }, [asked, users, canGrantPrivileges]);
+  const askedToAdd = params.has('add');
+  useEffect(() => { if (askedToAdd && !loading) setAdding(true); }, [askedToAdd, loading]);
 
   const load = async () => {
     try {
       const [u, v, vl, r, inv] = await Promise.all([
         api.get('/admin/users'),
         api.get('/admin/vms'),
-        api.get('/admin/vlans'),
+        // Somebody who manages users but not networks may not read these.
+        api.get('/admin/vlans').catch(() => ({ data: [] })),
         api.get('/admin/roles'),
         api.get('/admin/invites'),
       ]);
@@ -87,20 +105,7 @@ export default function UsersPage() {
           <h1 className="aaris-display text-lg text-gray-100">Users</h1>
           <p className="text-sm text-gray-500 mt-0.5">{users.length} accounts</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setInviteOpen(true)}
-            className="flex items-center gap-2 border border-gray-700 hover:border-gray-500 text-gray-200 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-          >
-            Generate invite
-          </button>
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="flex items-center gap-2 btn-primary px-4 py-2 rounded-lg text-sm font-medium"
-          >
-            + New User
-          </button>
-        </div>
+        <Button kind="primary" onClick={() => setAdding(true)} disabled={loading} className="!text-sm">Add member</Button>
       </div>
 
       {error && <p role="alert" className="text-red-400 text-sm mb-4 bg-red-900/20 rounded p-3">{error}</p>}
@@ -162,7 +167,9 @@ export default function UsersPage() {
                       ? <span className="text-xs text-amber-400" title="Operate all VMs — console, SSH and power control on every VM">All (operate)</span>
                       : u.see_all_vms
                         ? <span className="text-xs text-blue-400" title="View all VMs — read-only">All (view)</span>
-                        : u.vm_count}
+                        : u.vm_count > 0 && canSeeVms
+                          ? <TextLink to={`/dashboard?search=${encodeURIComponent(u.username)}`} aria-label={`${u.vm_count} VM${u.vm_count === 1 ? '' : 's'} of ${u.username}`}>{u.vm_count}</TextLink>
+                          : u.vm_count}
                   </td>
                   <td className="px-4 py-3">
                     <UsageCell usage={usage[u.id]} user={u} role={u.role_id ? roles.find(r => r.id === u.role_id) : null} />
@@ -214,21 +221,15 @@ export default function UsersPage() {
         />
       )}
 
-      {createOpen && (
-        <CreateUserModal
-          canCreateAdmin={canGrantPrivileges}
-          onClose={() => setCreateOpen(false)}
-          onCreated={load}
-        />
-      )}
-
-      {inviteOpen && (
-        <GenerateInviteModal
-          canCreateAdmin={canGrantPrivileges}
+      {adding && (
+        <AddMember
+          currentUser={currentUser}
           roles={roles}
-          allVLANs={allVLANs}
-          onClose={() => setInviteOpen(false)}
-          onCreated={loadInvites}
+          networks={allVLANs}
+          vms={allVMs}
+          invites={invites}
+          onChanged={load}
+          onClose={() => { setAdding(false); setParams({}, { replace: true }); }}
         />
       )}
 
@@ -240,94 +241,14 @@ export default function UsersPage() {
           allVLANs={allVLANs}
           roles={roles}
           usage={usage[manageUser.id]}
-          onClose={() => { setManageUser(null); load(); }}
+          onClose={() => { setManageUser(null); setParams({}, { replace: true }); load(); }}
         />
       )}
     </div>
   );
 }
 
-// ─── Create User Modal ────────────────────────────────────────────────────────
-
-function CreateUserModal({ canCreateAdmin, onClose, onCreated }) {
-  const [form, setForm]   = useState({ username: '', password: '', isAdmin: false });
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
-    try {
-      await api.post('/admin/users', form);
-      onCreated();
-      onClose();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to create user');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal title="Create User" onClose={onClose} size="sm">
-      <form onSubmit={submit} className="p-5 space-y-4">
-        <Field label="Username">
-          <input
-            type="text"
-            required
-            value={form.username}
-            onChange={e => setForm(f => ({ ...f, username: e.target.value }))}
-            className="input"
-            autoFocus
-          />
-        </Field>
-        <Field label="Password">
-          <input
-            type="password"
-            minLength={12}
-            required
-            value={form.password}
-            onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-            className="input"
-          />
-        </Field>
-        {canCreateAdmin && (
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.isAdmin}
-              onChange={e => setForm(f => ({ ...f, isAdmin: e.target.checked }))}
-              className="accent-blue-500"
-            />
-            <span className="text-sm text-gray-300">Admin account</span>
-          </label>
-        )}
-        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
-        <button type="submit" disabled={saving} className={btnCls}>
-          {saving ? 'Creating...' : 'Create User'}
-        </button>
-      </form>
-    </Modal>
-  );
-}
-
 // ─── Manage User Modal ────────────────────────────────────────────────────────
-
-const PERM_DEFS = [
-  { key: 'can_manage_hosts',       label: 'Manage PVE Hosts',   desc: 'Add, edit, and remove Proxmox hypervisor connections' },
-  { key: 'can_manage_firewalls',   label: 'Manage Firewalls',   desc: 'Configure FortiGate firewalls and switch discovery' },
-  { key: 'can_manage_port_forwards', label: 'Manage Port Forwards', desc: 'Create and remove scoped WAN port forwards for assigned VMs and VLANs' },
-  { key: 'can_manage_vlans',       label: 'Manage VLANs',       desc: 'Create, edit, delete VLANs and sync to firewalls' },
-  { key: 'can_manage_policies',    label: 'Manage Policies',    desc: 'Create and remove firewall policies between assigned VLANs' },
-  { key: 'can_manage_templates',   label: 'Manage Templates',   desc: 'Register and configure VM provisioning templates' },
-  { key: 'can_manage_users',       label: 'Manage Users',       desc: 'Create, edit, delete user accounts and permissions' },
-  { key: 'can_manage_assignments', label: 'Manage Assignments', desc: 'Assign VMs and VLANs to users' },
-  { key: 'can_view_audit_log',     label: 'View Audit Log',     desc: 'Read the system audit log' },
-  { key: 'can_edit_vm_hardware',   label: 'Edit VM Hardware',   desc: 'Change CPU, memory, and disk size on assigned VMs' },
-  { key: 'can_manage_websites',    label: 'Manage Websites',    desc: 'Register the Caddy reverse proxy, see all published sites, and assign site ownership' },
-  { key: 'can_manage_public_ips',  label: 'Manage Public IPs',  desc: 'Register public IP pools, reserve addresses, and assign dedicated public IPs to users' },
-];
 
 function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usage, onClose }) {
   const confirm = useConfirm();
@@ -472,7 +393,9 @@ function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usag
   ];
   const assignedVMs = draftVMs.filter((v) => draft.vmKeys.has(vmIdentityKey(v)));
   const removedVMs = draftVMs.filter((v) => !draft.vmKeys.has(vmIdentityKey(v)));
-  const unassignedVMs = allVMs.filter((v) => !draft.vmKeys.has(vmIdentityKey(v)) && !baseVmKeys.has(vmIdentityKey(v)));
+  // Those of nobody first. One that belongs to somebody else has to be taken from them first.
+  const unassignedVMs = allVMs.filter((v) => !v.template && !draft.vmKeys.has(vmIdentityKey(v)) && !baseVmKeys.has(vmIdentityKey(v)))
+    .sort((a, b) => !!a.assignment - !!b.assignment);
   const assignedVLANs = allVLANs.filter((v) => draft.vlanIds.has(v.id));
   const removedVLANs = allVLANs.filter((v) => baseVlans.has(v.id) && !draft.vlanIds.has(v.id));
   const unassignedVLANs = allVLANs.filter((v) => !draft.vlanIds.has(v.id) && !baseVlans.has(v.id));
@@ -649,7 +572,7 @@ function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usag
                   ...assignedVMs.map(vm => (
                     <Row
                       key={vmIdentityKey(vm)}
-                      label={vm.name || `VM ${vm.vmid}`}
+                      label={seesEveryVm(currentUser) ? <TextLink to={`/vm/${routeNode(vm)}/${vm.vmid}`}>{vm.name || `VM ${vm.vmid}`}</TextLink> : vm.name || `VM ${vm.vmid}`}
                       sub={`${displayNode(vm.node)} · VMID ${vm.vmid}`}
                       badge={vm.status}
                       staged={baseVmKeys.has(vmIdentityKey(vm)) ? null : 'add'}
@@ -675,9 +598,9 @@ function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usag
                   <Row
                     key={vmIdentityKey(vm)}
                     label={vm.name || `VM ${vm.vmid}`}
-                    sub={`${displayNode(vm.node)} · VMID ${vm.vmid}`}
+                    sub={`${displayNode(vm.node)} · VMID ${vm.vmid}${vm.assignment ? ` · belongs to ${vm.assignment.username}` : ''}`}
                     badge={vm.status}
-                    action={<BlueBtn onClick={() => toggleVm(vm, true)}>Assign</BlueBtn>}
+                    action={!vm.assignment && <BlueBtn onClick={() => toggleVm(vm, true)}>Assign</BlueBtn>}
                   />
                 ))
               }
@@ -1011,10 +934,13 @@ const INVITE_STATUS_STYLES = {
 function presetSummaryText(preset) {
   if (!preset) return '—';
   const bits = [];
+  if (preset.username) bits.push(`For ${preset.username}`);
   if (preset.isAdmin) bits.push('Admin');
   if (preset.role) bits.push(`Role: ${preset.role.name}`);
   else if (preset.grantedPermissions?.length) bits.push(`${preset.grantedPermissions.length} permission${preset.grantedPermissions.length !== 1 ? 's' : ''}`);
   if (preset.vlans?.length) bits.push(`${preset.vlans.length} VLAN${preset.vlans.length !== 1 ? 's' : ''}`);
+  if (preset.vms?.length) bits.push(preset.vms.map((vm) => vm.name).join(', '));
+  if (preset.notGiven?.length) bits.push(`not handed over, no longer free: ${preset.notGiven.map((vm) => vm.name).join(', ')}`);
   const q = preset.quotas || {};
   const qbits = [];
   if (q.maxCores != null) qbits.push(`${q.maxCores}c`);
@@ -1050,7 +976,7 @@ function InvitesPanel({ invites, onChanged }) {
       {error && <p role="alert" className="text-red-400 text-sm mb-3 bg-red-900/20 rounded p-2">{error}</p>}
       {invites.length === 0 ? (
         <p className="text-xs text-gray-400 italic border border-gray-800 bg-gray-900 rounded-xl px-4 py-6 text-center">
-          No invites yet. Generate one to onboard a user without setting a password by hand.
+          No links yet. Add a member and choose “Send a link”, so nobody has to pass on a password.
         </p>
       ) : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
@@ -1128,238 +1054,6 @@ function InvitesPanel({ invites, onChanged }) {
         </Modal>
       )}
     </div>
-  );
-}
-
-function GenerateInviteModal({ canCreateAdmin, roles, allVLANs, onClose, onCreated }) {
-  const [form, setForm] = useState({
-    isAdmin: false,
-    roleId: '',
-    maxCores: '',
-    maxMemoryGb: '',
-    maxStorageGb: '',
-    expiresInDays: '7',
-    require2fa: false,
-  });
-  const [perms, setPerms] = useState({});      // granular can_* flags (no role only)
-  const [vlanIds, setVlanIds] = useState([]);  // selected VLAN ids
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState(null);  // { url, requires2fa, ... }
-  const [copied, setCopied] = useState(false);
-
-  const usePerUser = !form.roleId;
-
-  const togglePerm = (key) => setPerms(p => ({ ...p, [key]: !p[key] }));
-  const toggleVlan = (id) => setVlanIds(ids => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setError('');
-    try {
-      const body = {
-        isAdmin: form.isAdmin,
-        roleId: form.roleId || null,
-        permissions: usePerUser ? perms : {},
-        maxCores: form.maxCores,
-        maxMemoryGb: form.maxMemoryGb,
-        maxStorageGb: form.maxStorageGb,
-        vlanIds,
-        expiresInDays: form.expiresInDays,
-        require2fa: form.require2fa,
-      };
-      const r = await api.post('/admin/invites', body);
-      const url = `${window.location.origin}/invite/${r.data.token}`;
-      setResult({ url, requires2fa: r.data.requires2fa, expiresAt: r.data.expiresAt });
-      onCreated();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to generate invite');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(result.url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch { /* clipboard blocked — the field is selectable as a fallback */ }
-  };
-
-  if (result) {
-    return (
-      <Modal title="Invite created" onClose={onClose} size="md">
-        <div className="p-5 space-y-4">
-          <p className="text-sm text-gray-300">
-            Share this single-use link. It won't be shown again — copy it now.
-          </p>
-          <div className="flex gap-2">
-            <input
-              readOnly
-              value={result.url}
-              onFocus={e => e.target.select()}
-              className={`input font-mono text-xs`}
-            />
-            <button
-              onClick={copy}
-              className="shrink-0 btn-primary rounded-lg px-4 py-2 text-sm font-medium"
-            >
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <div className="text-xs text-gray-500 space-y-1">
-            <p>Expires: {result.expiresAt ? new Date(result.expiresAt).toLocaleString() : 'Never'}</p>
-            {result.requires2fa && <p className="text-green-400">The invitee must enroll in 2FA before accessing the portal.</p>}
-          </div>
-          <div className="flex justify-end">
-            <button onClick={onClose} className="text-sm text-gray-300 border border-gray-700 hover:border-gray-500 px-4 py-2 rounded-lg transition-colors">
-              Done
-            </button>
-          </div>
-        </div>
-      </Modal>
-    );
-  }
-
-  return (
-    <Modal title="Generate invite" onClose={onClose} size="lg">
-      <form onSubmit={submit} className="p-5 space-y-5">
-        <p className="text-xs text-gray-500">
-          {canCreateAdmin
-            ? 'Creates a one-time link that lets someone self-register with exactly the access you pick here.'
-            : 'Creates a one-time link that lets someone self-register a basic account (no roles, permissions, quotas, or VLAN access — only an admin can preload those).'}
-        </p>
-
-        {canCreateAdmin && (
-          <label className="flex items-center gap-3 cursor-pointer bg-gray-800 rounded-lg px-4 py-2.5">
-            <input
-              type="checkbox"
-              checked={form.isAdmin}
-              onChange={e => setForm(f => ({ ...f, isAdmin: e.target.checked }))}
-              className="accent-blue-500"
-            />
-            <div>
-              <span className="text-sm text-gray-200">Admin account</span>
-              <p className="text-xs text-gray-500">Full access. Bypasses all permission and quota checks.</p>
-            </div>
-          </label>
-        )}
-
-        {canCreateAdmin && !form.isAdmin && (
-          <>
-            <Field label="Role preset">
-              <select
-                value={form.roleId}
-                onChange={e => setForm(f => ({ ...f, roleId: e.target.value }))}
-                className="input"
-              >
-                <option value="">No role — set individual permissions</option>
-                {roles.map(r => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.permissions.length} permission{r.permissions.length !== 1 ? 's' : ''})
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            {usePerUser && (
-              <div>
-                <p className="text-xs text-gray-500 uppercase tracking-wider mb-2">Permissions</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {[
-                    { key: 'see_all_vms', label: 'View all VMs (read-only)', title: 'See every VM without individual assignments — status, config, graphs and backup listings only.' },
-                    { key: 'can_operate_all_vms', label: 'Operate all VMs', title: 'Console, SSH/SFTP, power, snapshots, backups, VLAN and hardware changes on every VM. Effectively root on the fleet.', danger: true },
-                    { key: 'can_provision', label: 'Provision VMs' },
-                    { key: 'can_create_vms', label: 'Create VMs' },
-                    ...PERM_DEFS,
-                  ].map(p => (
-                    <label
-                      key={p.key}
-                      title={p.title || p.desc}
-                      className={`flex items-center gap-2.5 rounded-lg px-3 py-2 cursor-pointer transition-colors ${
-                        p.danger && perms[p.key]
-                          ? 'bg-amber-900/20 border border-amber-800/40 hover:bg-amber-900/25'
-                          : 'bg-gray-800 hover:bg-gray-800/80'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={!!perms[p.key]}
-                        onChange={() => togglePerm(p.key)}
-                        className="accent-blue-500 shrink-0"
-                      />
-                      <span className={`text-xs ${p.danger && perms[p.key] ? 'text-amber-300' : 'text-gray-300'}`}>{p.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-
-        {canCreateAdmin && (
-          <div>
-            <p className="text-xs text-gray-500 uppercase tracking-wider mb-2">Quotas (empty = {form.roleId ? 'inherit from role' : 'unlimited'})</p>
-            <div className="grid grid-cols-3 gap-2">
-              <Field label="Max cores">
-                <input type="number" min="0" value={form.maxCores} placeholder="∞"
-                  onChange={e => setForm(f => ({ ...f, maxCores: e.target.value }))} className="input" />
-              </Field>
-              <Field label="Max RAM (GB)">
-                <input type="number" min="0" value={form.maxMemoryGb} placeholder="∞"
-                  onChange={e => setForm(f => ({ ...f, maxMemoryGb: e.target.value }))} className="input" />
-              </Field>
-              <Field label="Max disk (GB)">
-                <input type="number" min="0" value={form.maxStorageGb} placeholder="∞"
-                  onChange={e => setForm(f => ({ ...f, maxStorageGb: e.target.value }))} className="input" />
-              </Field>
-            </div>
-          </div>
-        )}
-
-        {canCreateAdmin && allVLANs.length > 0 && (
-          <div>
-            <p className="text-xs text-gray-500 uppercase tracking-wider mb-2">VLAN access</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
-              {allVLANs.map(v => (
-                <label key={v.id} className="flex items-center gap-2.5 bg-gray-800 rounded-lg px-3 py-2 cursor-pointer hover:bg-gray-800/80 transition-colors">
-                  <input
-                    type="checkbox"
-                    checked={vlanIds.includes(v.id)}
-                    onChange={() => toggleVlan(v.id)}
-                    className="accent-blue-500 shrink-0"
-                  />
-                  <span className="text-xs text-gray-300">{v.name} <span className="text-gray-500">· {v.tag}</span></span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Expires in (days, empty = never)">
-            <input type="number" min="1" value={form.expiresInDays} placeholder="Never"
-              onChange={e => setForm(f => ({ ...f, expiresInDays: e.target.value }))} className="input" />
-          </Field>
-          <label className="flex items-center gap-3 cursor-pointer bg-gray-800 rounded-lg px-4 py-2.5 self-end">
-            <input
-              type="checkbox"
-              checked={form.require2fa}
-              onChange={e => setForm(f => ({ ...f, require2fa: e.target.checked }))}
-              className="accent-blue-500"
-            />
-            <span className="text-sm text-gray-200">Require 2FA enrollment</span>
-          </label>
-        </div>
-
-        {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
-        <button type="submit" disabled={saving} className={btnCls}>
-          {saving ? 'Generating…' : 'Generate invite link'}
-        </button>
-      </form>
-    </Modal>
   );
 }
 

@@ -5,6 +5,7 @@ import ErrorCallout from '../components/ErrorCallout.jsx';
 import { decodeNodeRef, routeNode, vmIdentityKey } from '../utils/nodeRef.js';
 import api from '../api.js';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
+import useLinkedRow from '../hooks/useLinkedRow.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { normalizeUpstreamPort, isUpstreamDraftValid, hasSiteChanged, isInspectionOn, filterSites, siteStatusCounts, IN_FLIGHT } from '../utils/siteEdit.js';
 import { startPolling } from '../utils/polling.js';
@@ -15,6 +16,7 @@ const selectCls = inputCls;
 
 export default function WebsitesPage() {
   useDocumentTitle('Websites');
+  const linked = useLinkedRow('site');
   const { user } = useAuth();
   const [servers, setServers] = useState([]);
   const [sites, setSites] = useState([]);
@@ -168,7 +170,7 @@ export default function WebsitesPage() {
               )}
               {/* Filtered-out cards stay mounted (just hidden) so an in-flight card keeps polling and an open edit keeps its draft. */}
               {sites.map((site) => (
-                <SiteCard key={site.id} hidden={!visibleIds.has(site.id)} site={site} servers={servers} upstream={upstream} isAdmin={!!user?.isAdmin} onChanged={load} />
+                <SiteCard key={site.id} marked={linked(site.id)} hidden={!visibleIds.has(site.id)} site={site} servers={servers} upstream={upstream} isAdmin={!!user?.isAdmin} onChanged={load} />
               ))}
             </div>
           </>
@@ -332,7 +334,7 @@ function InspectionToggle({ checked, onChange }) {
 
 // ─── Site card (with live stepper) ─────────────────────────────────────────────
 
-function SiteCard({ hidden, site: initial, servers, upstream, isAdmin, onChanged }) {
+function SiteCard({ hidden, marked, site: initial, servers, upstream, isAdmin, onChanged }) {
   const [site, setSite] = useState(initial);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -393,7 +395,7 @@ function SiteCard({ hidden, site: initial, servers, upstream, isAdmin, onChanged
   const serverHasInspection = !!servers?.find((s) => String(s.id) === String(site.serverId))?.hasInspection;
 
   return (
-    <div hidden={hidden} className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
+    <div hidden={hidden} {...marked} className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
       <div className={`h-0.5 ${isLive ? 'bg-green-500' : isError ? 'bg-red-500' : isHeld ? 'bg-orange-500' : isWarning ? 'bg-amber-500' : 'bg-blue-500 animate-pulse'}`} />
       <div className="p-5">
         <div className="flex items-start justify-between gap-3">
