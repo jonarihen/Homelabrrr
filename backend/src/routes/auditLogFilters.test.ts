@@ -72,6 +72,53 @@ test('CSV export applies the filters, neutralises formulas and is itself audited
   assert.equal(exportRow.detail, '1 row(s)');
 });
 
+test('technical rows are left out only when asked, in the list and in the export', async () => {
+  await testDb.db.insert(auditLog).values([
+    { username: 'Maja', action: 'vm_hardware_change', target: '1~pve/104', detail: 'cores=2', created_at: new Date('2026-09-01T10:00:00Z') },
+    { username: 'Maja', action: 'api_mutation', target: '/api/vms/1~pve/104/hardware', detail: 'method=PUT; status=200', created_at: new Date('2026-09-01T10:00:01Z') },
+    { username: 'maja (token: backup)', action: 'vm_action', target: '1~pve/1041', detail: 'start', created_at: new Date('2026-09-02T10:00:00Z') },
+    { username: 'maja_x', action: 'vm_ip_record_changed', target: '1~pve104/200/net0', detail: '', created_at: new Date('2026-09-02T22:30:00Z') },
+    { username: 'owner', action: 'admin_assign_vm', target: 'maja', detail: '1~pve/104', created_at: new Date('2026-09-03T10:00:00Z') },
+    { username: 'owner', action: 'vm_set_ip_reservation', target: '1~pve/104/net0', detail: 'edge-fw:192.0.2.10', created_at: new Date('2026-09-04T10:00:00Z') },
+  ]);
+  const actions = async (query) => actionsOf(await request(app).get('/audit-log').query({ to: '2026-09-30', ...query }));
+  const all = ['admin_assign_vm', 'api_mutation', 'vm_action', 'vm_hardware_change', 'vm_ip_record_changed', 'vm_set_ip_reservation'];
+  assert.deepEqual(await actions({}), all, 'a script that does not ask still gets everything');
+  assert.deepEqual(await actions({ technical: 'false' }), all.filter((a) => a !== 'api_mutation'));
+  assert.deepEqual(await actions({ technical: 'false', action: 'api_mutation' }), ['api_mutation'], 'choosing the action shows it');
+
+  const csv = async (query) => (await request(app).get('/audit-log.csv').query({ to: '2026-09-30', ...query })).text;
+  assert.match(await csv({}), /api_mutation/);
+  assert.doesNotMatch(await csv({ technical: 'false' }), /api_mutation/);
+  assert.equal((await csv({ technical: 'false', about: '104', user: 'MAJA' })).trim().split('\r\n').length, 2);
+});
+
+test('the user filter ignores case and includes that person\'s API tokens', async () => {
+  const actions = async (user) => actionsOf(await request(app).get('/audit-log').query({ to: '2026-09-30', technical: 'false', user }));
+  assert.deepEqual(await actions('maja'), ['vm_action', 'vm_hardware_change']);
+  assert.deepEqual(await actions(' MAJA '), ['vm_action', 'vm_hardware_change']);
+  assert.deepEqual(await actions('maj'), []);
+  assert.deepEqual(await actions('maja_'), [], '_ is not a wildcard');
+});
+
+test('the target filter finds a VM by its number and other targets by part of their text', async () => {
+  const actions = async (about) => actionsOf(await request(app).get('/audit-log').query({ to: '2026-09-30', technical: 'false', about }));
+  assert.deepEqual(await actions('104'), ['admin_assign_vm', 'vm_hardware_change', 'vm_set_ip_reservation']);
+  assert.deepEqual(await actions('1041'), ['vm_action']);
+  assert.deepEqual(await actions('EDGE-fw'), ['vm_set_ip_reservation']);
+  assert.deepEqual(await actions('Maja'), ['admin_assign_vm']);
+  assert.deepEqual(await actions('%'), []);
+});
+
+test('from and to may be instants, so a reader\'s own day can be asked for', async () => {
+  const actions = async (query) => actionsOf(await request(app).get('/audit-log').query({ technical: 'false', ...query }));
+  // 3 September in Copenhagen, two hours ahead of UTC.
+  assert.deepEqual(await actions({ from: '2026-09-02T22:00:00.000Z', to: '2026-09-03T22:00:00.000Z' }), ['admin_assign_vm', 'vm_ip_record_changed']);
+  for (const bad of ['2026-02-30T00:00:00.000Z', '2026-09-02T25:00:00.000Z', '2026-09-02T22:00:00']) {
+    assert.equal((await request(app).get('/audit-log').query({ from: bad })).status, 400, bad);
+  }
+});
+
 test('the export is marked truncated only when more rows than the cap match', async () => {
   const insert = (n: number) => testDb.db.execute(sql`
     INSERT INTO audit_log (username, action, target, created_at)

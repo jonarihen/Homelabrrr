@@ -169,7 +169,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
 - `Roles` — named permission sets (built-in Administrator/User plus custom roles); editing a role updates every user holding it
 - `VM Leases` — set the default lease duration + grace period, review every VM's lease with owner and live status, renew/adjust/extend any lease, exempt infra VMs, run the expiry sweep on demand, and backfill leases onto VMs that predate the feature; expired-past-grace VMs are highlighted as reclaimable
 - `Notifications` — set up the mail server and send a test; add Discord webhooks, choose which event types each one receives, and send a test message; webhook URLs are encrypted at rest and all changes are audit-logged
-- `Audit Log` — change tracking with user/IP/timestamp
+- `Audit Log` — who did what, when and from which address; filter by person, VM or target, action and day, and export the same selection as CSV. The technical entry kept for every changing request is hidden until you ask for it
 - `Operations` — interrupted Proxmox task reconciliation, encrypted backup/restore-verification status, PostgreSQL retention/maintenance, and secret-key rotation planning
 - `Changelog` — recent platform changes shown from the sidebar for every signed-in user
 

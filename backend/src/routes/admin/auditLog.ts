@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, eq, desc, gte, lt, asc, inArray, sql, count } from 'drizzle-orm';
+import { and, or, eq, ne, desc, gte, lt, asc, ilike, inArray, sql, count } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { auditLog } from '../../db/schema/index.ts';
 import { logAudit } from '../../utils/audit.ts';
@@ -11,39 +11,58 @@ const router = Router();
 // ─── Audit Log ──────────────────────────────────────────────────────────────
 
 // Shared by the paged list and the CSV export so both always apply the same
-// filters. Dates are calendar days (YYYY-MM-DD, UTC); `to` includes its whole day.
+// filters. `from` and `to` are either calendar days (YYYY-MM-DD in UTC, `to`
+// including its whole day) or instants (`to` exclusive), which the page sends
+// because its days are the reader's own.
 const AUDIT_DAY = /^\d{4}-\d{2}-\d{2}$/;
-// Date.parse rolls 2026-02-30 into March, so round-trip the day instead.
-const isRealDay = (day) => {
-  const d = new Date(`${day}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day;
-};
+const AUDIT_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+// Date.parse rolls 2026-02-30 into March, so round-trip the value instead.
+function parseBoundary(value, { end = false } = {}) {
+  const isDay = AUDIT_DAY.test(value);
+  if (!isDay && !AUDIT_INSTANT.test(value)) return null;
+  const date = new Date(isDay ? `${value}T00:00:00.000Z` : value);
+  if (Number.isNaN(date.getTime()) || !date.toISOString().startsWith(value)) return null;
+  return isDay && end ? new Date(date.getTime() + 24 * 60 * 60 * 1000) : date;
+}
+
+const literal = (text) => text.replace(/[\\%_]/g, '\\$&');
+// A person's API tokens are recorded with the name in front: "maja (token: backup)".
+const byUser = (name) => or(
+  sql`lower(${auditLog.username}) = lower(${name})`,
+  ilike(auditLog.username, `${literal(name)} (token: %`),
+);
+// A number is the number of a VM or VLAN and matches as a whole: 104 finds
+// "1~pve/104", not "1~pve/1041" or "1~pve104/200". An assignment names the
+// person and has the VM in its detail.
+const aboutTarget = (text) => (/^\d+$/.test(text)
+  ? or(sql`${auditLog.target} ~ ${`(^|[^0-9])${text}([^0-9/]|$)|/${text}/`}`, sql`${auditLog.detail} ~ ${`~[^ /]+/${text}([^0-9]|$)`}`)
+  : or(ilike(auditLog.target, `%${literal(text)}%`), ilike(auditLog.detail, `%${literal(text)}%`)));
+
 function auditLogWhere(query) {
   const str = (v) => (typeof v === 'string' ? v : '');
   const action = str(query.action);
   const target = str(query.target);
   const targetRef = str(query.targetRef);
+  const about = str(query.about).trim();
   const user = str(query.user).trim();
-  const from = str(query.from);
-  const to = str(query.to);
+  const from = str(query.from) ? parseBoundary(str(query.from)) : undefined;
+  const to = str(query.to) ? parseBoundary(str(query.to), { end: true }) : undefined;
   const legacy = query.legacy === 'true';
-  for (const day of [from, to]) {
-    if (day && (!AUDIT_DAY.test(day) || !isRealDay(day))) {
-      return { error: 'Dates must be YYYY-MM-DD' };
-    }
-  }
-  const dayAfter = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000);
+  if (from === null || to === null) return { error: 'Dates must be YYYY-MM-DD' };
 
   // Legacy role events predate stable refs and cannot always be attributed to
   // a specific role after a rename/name reuse. Keep them in a separate, clearly
   // labelled name-matched view rather than mixing them into ID-linked history.
   const filters = [
     action ? eq(auditLog.action, action) : undefined,
+    // The mutation middleware's row for every changing request, most of them beside a named event.
+    query.technical === 'false' && !action ? ne(auditLog.action, 'api_mutation') : undefined,
     target ? eq(auditLog.target, target) : undefined,
     targetRef ? eq(auditLog.target_ref, targetRef) : undefined,
-    user ? eq(auditLog.username, user) : undefined,
-    from ? gte(auditLog.created_at, new Date(`${from}T00:00:00Z`)) : undefined,
-    to ? lt(auditLog.created_at, dayAfter(to)) : undefined,
+    about ? aboutTarget(about) : undefined,
+    user ? byUser(user) : undefined,
+    from ? gte(auditLog.created_at, from) : undefined,
+    to ? lt(auditLog.created_at, to) : undefined,
     legacy ? and(sql`${auditLog.target_ref} IS NULL`, inArray(auditLog.action, ['admin_create_role', 'admin_update_role', 'admin_delete_role'])) : undefined,
   ].filter(Boolean);
   return { where: filters.length ? and(...filters) : undefined };
