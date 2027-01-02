@@ -56,10 +56,12 @@ export default function OperationsPage() {
     finally { setReauthBusy(false); }
   };
 
+  const nameOf = (operation) => `${operation.type} #${operation.id}, ${operation.label || `${operation.node}/${operation.vmid}`}`;
+
   const resolveReady = async (operation) => {
     let evidence;
     if (operation.type === 'provision' && !operation.upid) {
-      if (!await confirm('Verify the VM has finished creating in Proxmox. Recovery checks its unique creation marker, recorded node and VMID, and existing ownership.')) return;
+      if (!await confirm(`Verify that the VM of ${nameOf(operation)} has finished creating in Proxmox. Recovery checks its unique creation marker, recorded node and VMID, and existing ownership.`)) return;
       evidence = window.prompt('Record how you verified this VM and that its creation finished (10–1000 characters):');
     }
     const body = readyResolution(operation, evidence);
@@ -68,7 +70,7 @@ export default function OperationsPage() {
   };
 
   const cleanup = async (operation) => {
-    if (!await confirm({ message: 'Remove only this portal tracking record? This does not stop a Proxmox task or delete any VM, disk, or configuration.', confirmLabel: 'Remove', danger: true })) return;
+    if (!await confirm({ message: `Remove the tracking record of ${nameOf(operation)}? Only the record in the portal goes. No Proxmox task is stopped and no VM, disk or configuration is deleted.`, confirmLabel: 'Remove', danger: true })) return;
     act(`cleanup-${operation.type}-${operation.id}`, () => api.delete(`/admin/operations/${operation.type}/${operation.id}`));
   };
 

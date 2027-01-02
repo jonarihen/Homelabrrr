@@ -331,8 +331,14 @@ export default function AssignmentsPage() {
     };
   }, [load, loadMigrations, user?.isAdmin]);
 
-  const unassign = async (assignment) => {
-    if (!await confirm({ message: 'Remove this VM assignment?', confirmLabel: 'Remove', danger: true })) return;
+  const unassign = async (vm) => {
+    const { assignment } = vm;
+    if (!await confirm({
+      title: `Take ${vm.name || `VM ${vm.vmid}`} away from ${assignment.username}?`,
+      message: `VM ${vm.vmid} on ${displayNode(vm.node)} no longer belongs to ${assignment.username}. The VM itself is not changed.`,
+      confirmLabel: 'Unassign',
+      danger: true,
+    })) return;
     try {
       await api.delete(`/admin/assignments/${assignment.id}`);
       load();
@@ -534,7 +540,7 @@ export default function AssignmentsPage() {
                         )}
                         {vm.assignment ? (
                           <button
-                            onClick={() => unassign(vm.assignment)}
+                            onClick={() => unassign(vm)}
                             className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors"
                           >
                             Unassign

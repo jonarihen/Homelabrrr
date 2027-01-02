@@ -12,6 +12,7 @@ import PolicyRulesTab from './policies/PolicyRulesTab.jsx';
 import AddressObjectsTab from './policies/AddressObjectsTab.jsx';
 import ServiceObjectsTab from './policies/ServiceObjectsTab.jsx';
 import CreatePolicyModal from './policies/CreatePolicyModal.jsx';
+import { describeServices } from './policies/services.js';
 
 export default function PoliciesPage() {
   const confirm = useConfirm();
@@ -103,7 +104,15 @@ export default function PoliciesPage() {
   };
 
   const deletePolicy = async (policyId) => {
-    if (!await confirm({ message: 'Delete this policy?', confirmLabel: 'Delete', danger: true })) return;
+    const policy = policies.find((p) => p.policyid === policyId);
+    const from = policy?.srcVlan?.name || policy?.srcintf;
+    const to = policy?.isInternet ? 'the internet' : policy?.dstVlan?.name || policy?.dstintf;
+    if (!await confirm({
+      title: `Delete the policy from ${from} to ${to}?`,
+      message: `It ${policy?.action === 'accept' ? 'allows' : 'blocks'} ${describeServices(policy?.service)} from ${from} to ${to}, and stops doing so right away.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })) return;
     try {
       await api.delete(`/admin/policies/${policyId}?firewallId=${selectedFw}`);
       setLinePopover(null);

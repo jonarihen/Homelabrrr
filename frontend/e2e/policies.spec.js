@@ -239,7 +239,7 @@ test('a policy is deleted from the list', async ({ page }) => {
   api.take();
 
   await row(page, 'dmz').getByRole('button').click();
-  await confirmDelete(page, 'Delete this policy?');
+  await confirmDelete(page, 'It allows DNS and Ping from dmz to servers');
   await expect.poll(() => api.calls.length).toBe(3);
   expect(api.take()).toEqual([
     { method: 'DELETE', url: '/admin/policies/14?firewallId=1' },
@@ -263,7 +263,7 @@ test('a route shows a hover card and a popover that deletes its policy', async (
   await expect(deleteRoute).toHaveCount(0);
   await hit.dispatchEvent('click', { clientX: 500, clientY: 600 });
   await deleteRoute.click();
-  await confirmDelete(page, 'Delete this policy?');
+  await confirmDelete(page, 'Delete the policy from servers to lab?');
   await expect(deleteRoute).toHaveCount(0);
   await expect.poll(() => api.calls.length).toBe(3);
   expect(api.take()).toEqual([

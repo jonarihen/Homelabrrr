@@ -8,7 +8,7 @@ export default function CreatePolicyModal({
   const selectedServiceList = Array.from(selectedServices);
   const serviceSummary = describeServices(selectedServiceList);
   const policyPreviewText = srcVlan && dstVlan
-    ? `Allow ${serviceSummary.toLowerCase()} from ${srcVlan.name} to ${dstVlan.name}${bidirectional ? `, and mirror the same access back from ${dstVlan.name} to ${srcVlan.name}` : ''}.`
+    ? `Allow ${serviceSummary} from ${srcVlan.name} to ${dstVlan.name}${bidirectional ? `, and mirror the same access back from ${dstVlan.name} to ${srcVlan.name}` : ''}.`
     : '';
   const policyCountPreview = bidirectional ? 2 : 1;
 

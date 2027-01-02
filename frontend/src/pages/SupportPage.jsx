@@ -138,7 +138,7 @@ export default function SupportPage() {
     } catch (err) { setError(err.response?.data?.error || 'Could not change the monthly amount.'); setBusy(''); }
   };
   const cancel = async (subscription) => {
-    if (!await confirm({ message: 'Cancel this monthly contribution? PayPal may still process a payment already due.', confirmLabel: 'Cancel contribution', danger: true })) return;
+    if (!await confirm({ message: `Cancel your monthly contribution of ${money(subscription.amountOre)}? PayPal may still process a payment already due.`, confirmLabel: 'Cancel contribution', danger: true })) return;
     setBusy(`cancel:${subscription.id}`); setError('');
     try { await api.post(`/payments/monthly/${encodeURIComponent(subscription.id)}/cancel`); await refresh(); setNotice('Cancellation requested and will be verified with PayPal.', 'success'); }
     catch (err) { setError(err.response?.data?.error || 'Could not cancel the subscription.'); }

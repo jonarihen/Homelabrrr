@@ -320,12 +320,13 @@ function RoleModal({ role, prefill, onClose, onSaved }) {
     ? changes.length > 0
     : JSON.stringify({ ...draft, permissions: [...perms].sort() }) !== JSON.stringify(initial) || !!prefill;
 
+  const discardQuestion = editing ? `Discard unsaved changes to the role ${role.name}?` : 'Discard this new role?';
   const requestClose = async () => {
-    if (dirty && !saving && !await confirm({ message: 'Discard unsaved changes to this role?', confirmLabel: 'Discard', danger: true })) return;
+    if (dirty && !saving && !await confirm({ message: discardQuestion, confirmLabel: 'Discard', danger: true })) return;
     onClose();
   };
 
-  useUnsavedChangesGuard(dirty && !saving, 'Discard unsaved changes to this role?');
+  useUnsavedChangesGuard(dirty && !saving, discardQuestion);
 
   const toggle = (key) => {
     setPerms(prev => {

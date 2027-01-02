@@ -52,9 +52,10 @@ export function badgeStyle(service, action = 'accept') {
   };
 }
 
+// For the middle of a sentence: "all traffic", "HTTPS and all UDP".
 export function describeServices(services = []) {
-  if (!services.length || services.includes('ALL')) return 'All traffic';
-  const labels = services.map(service => SERVICE_LABELS[service] || service);
+  if (!services.length || services.includes('ALL')) return 'all traffic';
+  const labels = services.map(service => (SERVICE_LABELS[service] || service).replace(/^All /, 'all '));
   if (labels.length === 1) return labels[0];
   if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
   return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;

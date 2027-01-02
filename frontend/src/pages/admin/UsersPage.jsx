@@ -56,8 +56,13 @@ export default function UsersPage() {
 
   useEffect(() => { load(); }, []);
 
-  const deleteUser = async (id) => {
-    if (!await confirm({ message: 'Delete this user? This will also remove their VM and VLAN assignments.', confirmLabel: 'Delete', danger: true })) return;
+  const deleteUser = async ({ id, username }) => {
+    if (!await confirm({
+      title: `Delete ${username}?`,
+      message: `The account ${username} and its VM and VLAN assignments are removed. The VMs themselves stay.`,
+      confirmLabel: 'Delete user',
+      danger: true,
+    })) return;
     try {
       await api.delete(`/admin/users/${id}`);
       load();
@@ -184,7 +189,7 @@ export default function UsersPage() {
                             Manage
                           </button>
                           <button
-                            onClick={() => deleteUser(u.id)}
+                            onClick={() => deleteUser(u)}
                             className="text-xs text-red-500 hover:text-red-400 px-2 py-1 rounded hover:bg-gray-700 transition-colors"
                           >
                             Delete

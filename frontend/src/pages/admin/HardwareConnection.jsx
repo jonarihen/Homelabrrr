@@ -4,6 +4,7 @@ import Field from '../../components/Field.jsx';
 import HardwareTelemetryView from './HardwareTelemetryView.jsx';
 import HardwarePowerPolicy from './HardwarePowerPolicy.jsx';
 import { connectionNotices, connectionStatusText, connectionStatusTone, testFailureText, tlsTrustText, writePrivilegeText } from '../../utils/hardwareView.js';
+import { displayNode } from '../../utils/nodeRef.js';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
 const blank = { host: '', port: 443, username: '', password: '', tlsMode: 'pinned', caCertificate: '', clearCaCertificate: false };
@@ -104,7 +105,7 @@ export default function HardwareConnection({ nodeRef, rebindTargets = [], mode =
     finally { setBusy(false); }
   }
   async function disconnect() {
-    if (!await confirm({ message: `Decommission iLO binding for ${nodeRef}? Collection and control will stop.`, confirmLabel: 'Decommission', danger: true })) return;
+    if (!await confirm({ message: `Decommission iLO binding for ${displayNode(nodeRef)}? Collection and control will stop.`, confirmLabel: 'Decommission', danger: true })) return;
     setBusy(true); setError('');
     try { await api.delete(`/admin/hardware-connections/${connection.id}`); setConnection(null); setDiscovery(null); setForm(blank); window.dispatchEvent(new Event(CHANGED_EVENT)); }
     catch (err) { setError(err.response?.data?.error || 'Could not disconnect'); }
