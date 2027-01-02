@@ -110,11 +110,14 @@ function seedToken(token = TOKEN, sessionId = SID, userId = USER_ID) {
 const operations = [
   ['ls', (instance) => request(instance).post('/api/sftp/ls').send({ token: TOKEN, path: '/' })],
   ['download', (instance) => request(instance).get('/api/sftp/download').query({ token: TOKEN, path: '/x' })],
+  ['read', (instance) => request(instance).post('/api/sftp/read').send({ token: TOKEN, path: '/x' })],
   ['mkdir', (instance) => request(instance).post('/api/sftp/mkdir').send({ token: TOKEN, path: '/x' })],
   ['delete', (instance) => request(instance).post('/api/sftp/delete').send({ token: TOKEN, path: '/x' })],
   ['rename', (instance) => request(instance).post('/api/sftp/rename').send({ token: TOKEN, path: '/x', name: 'y' })],
   ['upload', (instance) => request(instance).post('/api/sftp/upload')
     .field('token', TOKEN).field('path', '/').attach('file', Buffer.from('denied'), 'x.txt')],
+  ['save', (instance) => request(instance).post('/api/sftp/save')
+    .field('token', TOKEN).field('path', '/x.txt').field('hash', 'x').attach('file', Buffer.from('denied'), 'file')],
 ] as const;
 
 test.beforeEach(async () => {
