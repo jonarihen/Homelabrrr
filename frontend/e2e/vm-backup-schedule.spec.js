@@ -35,7 +35,7 @@ test('automatic backups are set up, changed and removed', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: 'Automatic backups' });
   await expect(dialog.getByLabel('Time', { exact: true })).toHaveValue('03:00');
   await expect(dialog.getByLabel(/^Backups to keep/)).toHaveValue('7');
-  await dialog.getByLabel('Timezone').fill('Europe/Copenhagen');
+  await dialog.getByLabel('Time zone').fill('Europe/Copenhagen');
   await dialog.getByRole('button', { name: 'Weekdays' }).click();
   await dialog.getByLabel('Storage').selectOption('pbs');
   await dialog.getByLabel(/^Backups to keep/).fill('3');
@@ -73,19 +73,22 @@ test('a backup that starts by itself shows up in the open list, and the ones it 
   const seen = await openBackups(page, { schedule: { ...plan, keep: 1 } });
   seen.archives = [archive(2)];
   await page.reload();
-  const names = page.getByText(/vzdump-qemu-101-/);
-  await expect(names).toHaveText([/2030_01_02/]);
+  // Shown by date, with the name of the file as a title.
+  const from = (day) => page.getByTitle(new RegExp(`vzdump-qemu-101-2030_01_0${day}`));
+  await expect(from(2)).toHaveCount(1);
 
   seen.tasks = [{ id: 9, status: 'running', storage: 'nas', startedAt: '2030-01-03T02:00:00Z' }];
   seen.archives = [archive(3), archive(2)];
   await page.clock.runFor(16_000);
-  await expect(names).toHaveCount(2);
+  await expect(from(2)).toHaveCount(1);
+  await expect(from(3)).toHaveCount(1);
 
   seen.tasks = [{ ...seen.tasks[0], status: 'ok' }];
   await page.clock.runFor(6000);
   seen.archives = [archive(3)]; // deleted a moment after the new one was there
   await page.clock.runFor(32_000);
-  await expect(names).toHaveText([/2030_01_03/]);
+  await expect(from(2)).toHaveCount(0);
+  await expect(from(3)).toHaveCount(1);
 });
 
 test('where Proxmox looks after the backups, the tab offers no schedule, but says so to who has one', async ({ page }) => {

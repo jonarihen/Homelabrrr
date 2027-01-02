@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { useConsoleSettings } from '../../contexts/ConsoleSettingsContext.jsx';
 import useCreateSshKey from '../../hooks/useCreateSshKey.js';
+import { CONNECTING, CONNECTION_ERROR } from '../../utils/consoleStatus.js';
 import { routeNode } from '../../utils/nodeRef.js';
-import Field from '../Field.jsx';
+import ErrorCallout from '../ErrorCallout.jsx';
+import Field, { Input, Select } from '../Field.jsx';
+import { Button, TextButton } from '../sections.jsx';
 import PutKeyOnVm from './PutKeyOnVm.jsx';
 
 const IP_SOURCES = { dhcp_reservation: 'DHCP reservation', guest_agent: 'guest agent', cloud_init: 'cloud-init', dhcp_lease: 'DHCP lease' };
@@ -49,7 +51,7 @@ export default function SshSignIn({ vm, onConnect, onSaved, login, review = fals
   const generation = useRef(0);
   const passphraseRef = useRef(null);
   useEffect(() => {
-    onStatus?.(error ? 'Error' : connecting || !keys ? 'Connecting...' : 'Sign in');
+    onStatus?.(error ? CONNECTION_ERROR : connecting || !keys ? CONNECTING : 'Sign in');
   }, [connecting, error, keys, onStatus]);
 
   const connect = useCallback(async (details, { saved = false, notice = '' } = {}) => {
@@ -160,18 +162,18 @@ export default function SshSignIn({ vm, onConnect, onSaved, login, review = fals
   if (auto) {
     return (
       <Card vm={vm}>
-        <p role="status" className="text-sm text-gray-300">Connecting as <span className="font-mono text-gray-100">{form.username}@{form.host}</span>…</p>
-        <button type="button" onClick={() => { generation.current += 1; setAuto(false); setConnecting(false); }} className="mt-3 text-xs text-gray-400 hover:text-white">Change details</button>
+        <p role="status" className="text-sm text-gray-400">Connecting as <span className="font-mono text-gray-100">{form.username}@{form.host}</span>…</p>
+        <Button className="mt-4" onClick={() => { generation.current += 1; setAuto(false); setConnecting(false); }}>Change details</Button>
       </Card>
     );
   }
   if (keys.length === 0) {
     return (
       <Card vm={vm}>
-        <p className="text-sm text-gray-300">SSH signs in with a key instead of a password, and you have none yet. The portal can make one and keep it for you.</p>
-        {error && <p role="alert" className="mt-3 border border-red-800/40 bg-red-900/20 p-2 text-xs text-red-300">{error}</p>}
-        <button type="button" onClick={create} disabled={creating} className="btn-primary mt-4 min-h-10 w-full px-3 py-2 text-sm font-medium">{creating ? 'Creating…' : 'Create a key for me'}</button>
-        <Link to="/ssh-keys" className="mt-3 inline-block text-xs text-gray-400 hover:text-white pointer-coarse:py-2">Add a key you already have</Link>
+        <p className="text-sm text-gray-400">SSH signs in with a key instead of a password, and you have none yet. The portal can make one and keep it for you.</p>
+        <ErrorCallout error={error} className="mt-3" />
+        <Button kind="primary" onClick={create} busy={creating} className="mt-4 w-full">Create a key for me</Button>
+        <Button to="/ssh-keys" className="mt-2 w-full">Add a key you already have</Button>
       </Card>
     );
   }
@@ -210,50 +212,50 @@ export default function SshSignIn({ vm, onConnect, onSaved, login, review = fals
       <form onSubmit={submit} className="space-y-3">
         <div className="flex items-end gap-2">
           <div className="w-28 shrink-0">
-            <Field label="User"><input value={form.username} onChange={(event) => change({ username: event.target.value })} autoComplete="off" autoCapitalize="off" spellCheck="false" required className="input font-mono" /></Field>
+            <Field label="User"><Input mono value={form.username} onChange={(event) => change({ username: event.target.value })} autoComplete="off" autoCapitalize="off" spellCheck="false" required /></Field>
           </div>
           <span aria-hidden="true" className="pb-2.5 text-gray-500">@</span>
           <div className="min-w-0 flex-1">
-            <Field label="Address"><input value={form.host} onChange={(event) => change({ host: event.target.value.trim() })} placeholder={looking === 'address' ? 'Looking for it…' : 'IP or host name'} autoComplete="off" autoCapitalize="off" spellCheck="false" className="input font-mono" /></Field>
+            <Field label="Address"><Input mono value={form.host} onChange={(event) => change({ host: event.target.value.trim() })} placeholder={looking === 'address' ? 'Looking for it…' : 'IP or host name'} autoComplete="off" autoCapitalize="off" spellCheck="false" /></Field>
           </div>
         </div>
         {others.length > 0 && (
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
             Also found:
             {others.map((candidate) => (
-              <button key={`${candidate.ip}-${candidate.source}`} type="button" title={IP_SOURCES[candidate.source] || candidate.source} onClick={() => change({ host: candidate.ip })} className="border border-gray-700 bg-gray-800 px-1.5 py-0.5 font-mono text-gray-200 hover:border-gray-500">{candidate.ip}</button>
+              <button key={`${candidate.ip}-${candidate.source}`} type="button" title={IP_SOURCES[candidate.source] || candidate.source} onClick={() => change({ host: candidate.ip })} className="border border-gray-700 px-1.5 py-0.5 font-mono text-gray-100 hover:bg-gray-700 pointer-coarse:min-h-11">{candidate.ip}</button>
             ))}
           </p>
         )}
 
         <Field label="Key">
-          <select value={form.keyId ?? ''} onChange={(event) => change({ keyId: Number(event.target.value), passphrase: '' })} className="input">
+          <Select value={form.keyId ?? ''} onChange={(event) => change({ keyId: Number(event.target.value), passphrase: '' })}>
             {keys.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Select>
         </Field>
-        <button type="button" onClick={() => setPlacing(true)} className="block text-xs text-gray-400 hover:text-white pointer-coarse:min-h-10">Is this key not on the VM yet?</button>
+        <TextButton onClick={() => setPlacing(true)} className="block text-xs pointer-coarse:min-h-10">Is this key not on the VM yet?</TextButton>
         {needsPassphrase && (
           <Field label="Key passphrase">
-            <input ref={passphraseRef} type="password" value={form.passphrase} onChange={(event) => change({ passphrase: event.target.value })} autoComplete="off" required className="input" />
+            <Input ref={passphraseRef} type="password" value={form.passphrase} onChange={(event) => change({ passphrase: event.target.value })} autoComplete="off" required />
           </Field>
         )}
 
         {form.newFingerprint && form.hostFingerprint && (
-          <p className="break-all text-xs text-gray-400">First visit. The server's key is <span className="font-mono text-gray-300">{form.hostFingerprint}</span>. Later visits are checked against it.</p>
+          <p className="break-all text-xs text-gray-400">First visit. The server's key is <span className="font-mono text-gray-100">{form.hostFingerprint}</span>. Later visits are checked against it.</p>
         )}
-        {error && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2 text-xs text-red-300">{error}</p>}
+        <ErrorCallout error={error} />
 
-        <button type="submit" disabled={connecting || !!looking} className="btn-primary w-full py-2 text-sm font-medium">
+        <Button type="submit" kind="primary" busy={connecting} disabled={!!looking} className="w-full">
           {connecting ? 'Connecting…' : looking === 'key' ? 'Checking the server…' : 'Connect'}
-        </button>
+        </Button>
 
         <div>
-          <button type="button" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)} className="text-xs text-gray-400 hover:text-white">{advanced ? 'Hide details' : 'Port and server key'}</button>
+          <TextButton aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)} className="text-xs">{advanced ? 'Hide details' : 'Port and server key'}</TextButton>
           {advanced && (
             <div className="mt-2 space-y-3 border-l border-gray-800 pl-3">
-              <Field label="Port"><input type="number" min="1" max="65535" value={form.port} onChange={(event) => change({ port: Number.parseInt(event.target.value, 10) || 22 })} className="input" /></Field>
-              <Field label="Server key fingerprint"><input value={form.hostFingerprint} onChange={(event) => change({ hostFingerprint: event.target.value.trim() })} placeholder="SHA256:…" className="input font-mono !text-xs" /></Field>
-              <button type="button" disabled={!form.host || !!looking} onClick={() => { setError(''); readServerKey(form.host, form.port, () => true); }} className="text-xs text-orange-400 hover:text-orange-300 disabled:opacity-50">Read the key from the server again</button>
+              <Field label="Port"><Input type="number" min="1" max="65535" value={form.port} onChange={(event) => change({ port: Number.parseInt(event.target.value, 10) || 22 })} /></Field>
+              <Field label="Server key fingerprint"><Input mono value={form.hostFingerprint} onChange={(event) => change({ hostFingerprint: event.target.value.trim() })} placeholder="SHA256:…" /></Field>
+              <Button size="small" disabled={!form.host || !!looking} onClick={() => { setError(''); readServerKey(form.host, form.port, () => true); }}>Read the key from the server again</Button>
               <p className="text-xs text-gray-400">The address is shared: port forwarding and website publishing use it too.</p>
             </div>
           )}
@@ -267,7 +269,7 @@ function Card({ vm, children }) {
   return (
     <div className="flex h-full items-start justify-center overflow-y-auto p-4 sm:items-center">
       <div className="w-full max-w-sm border border-gray-800 bg-gray-900 p-5">
-        <h2 className="mb-4 truncate text-base font-semibold text-gray-100">SSH to {vm.name || `VM ${vm.vmid}`}</h2>
+        <h2 className="mb-4 truncate text-[15px] font-semibold text-gray-100">SSH to {vm.name || `VM ${vm.vmid}`}</h2>
         {children}
       </div>
     </div>

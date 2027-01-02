@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { nearestSample, sampleTime, seriesPaths, summarize, timeAxis, valueAxis } from '../../utils/metricChart.js';
 
 const HEIGHT = 190;
-const MARGIN = { top: 10, right: 12, bottom: 24, left: 68 };
-const AXIS_TEXT = { fill: 'var(--muted)', fontSize: 11, fontFamily: 'var(--font-mono)' };
+const MARGIN = { top: 10, right: 12, bottom: 24, left: 76 };
+const AXIS_TEXT = { fill: 'var(--ink-2)', fontSize: 12, fontFamily: 'var(--font-mono)' };
 
 const LineKey = ({ color }) => <span aria-hidden="true" className="inline-block h-0.5 w-3 shrink-0" style={{ background: color }} />;
 
@@ -64,23 +64,23 @@ export default function MetricChart({ title, note, series, points, step, axis, f
   const flip = plot && cursorX > (plot.left + plot.right) / 2;
 
   return (
-    <section aria-label={title} className="bg-gray-900 border border-gray-800 p-4">
+    <section aria-label={title} className="border border-gray-800 bg-gray-900 p-4">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-sm font-medium text-gray-100">{title}</h3>
-        {note && <span className="font-mono text-[11px] text-gray-400">{note}</span>}
+        {note && <span className="text-right text-xs text-gray-400">{note}</span>}
       </div>
-      <table className="mt-2 w-full font-mono text-[11px] sm:text-xs tabular-nums">
+      <table className="mt-2 w-full text-xs">
         <thead>
-          <tr className="text-[10px] uppercase tracking-[0.1em] text-gray-400">
+          <tr className="text-gray-400">
             <td />
             {['Latest', 'Average', 'Peak'].map((name) => <th key={name} scope="col" className="pb-0.5 pl-2 text-right font-normal sm:w-[24%]">{name}</th>)}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.field} className="text-gray-200">
-              <th scope="row" className="text-left font-normal text-gray-300"><span className="inline-flex items-center gap-2 align-middle"><LineKey color={row.color} />{row.label}</span></th>
-              {['latest', 'average', 'peak'].map((key) => <td key={key} className="whitespace-nowrap pl-2 text-right">{row.summary ? format(row.summary[key]) : '—'}</td>)}
+            <tr key={row.field}>
+              <th scope="row" className="text-left font-normal text-gray-400"><span className="inline-flex items-center gap-2 align-middle"><LineKey color={row.color} />{row.label}</span></th>
+              {['latest', 'average', 'peak'].map((key) => <td key={key} className="whitespace-nowrap pl-2 text-right font-mono text-gray-100">{row.summary ? format(row.summary[key]) : '—'}</td>)}
             </tr>
           ))}
         </tbody>
@@ -88,7 +88,7 @@ export default function MetricChart({ title, note, series, points, step, axis, f
 
       <div
         ref={wrap}
-        className="relative mt-3 focus-visible:outline-2 focus-visible:outline-orange-500"
+        className="relative mt-3"
         tabIndex={plot ? 0 : undefined}
         role="group"
         aria-label={`${title} graph. Use the left and right arrow keys to read values.`}
@@ -107,13 +107,13 @@ export default function MetricChart({ title, note, series, points, step, axis, f
             >
               {chart.yTicks.map((tick, i) => (
                 <g key={tick.value}>
-                  <line x1={plot.left} x2={plot.right} y1={tick.y} y2={tick.y} stroke={i === 0 ? 'var(--dim)' : 'var(--line)'} />
+                  <line x1={plot.left} x2={plot.right} y1={tick.y} y2={tick.y} stroke={i === 0 ? 'var(--line-strong)' : 'var(--line)'} />
                   <text x={plot.left - 8} y={tick.y} textAnchor="end" dominantBaseline="middle" {...AXIS_TEXT}>{tick.label}</text>
                 </g>
               ))}
               {chart.xTicks.map((tick) => (
                 <g key={tick.at}>
-                  <line x1={tick.x} x2={tick.x} y1={plot.bottom} y2={plot.bottom + 4} stroke="var(--dim)" />
+                  <line x1={tick.x} x2={tick.x} y1={plot.bottom} y2={plot.bottom + 4} stroke="var(--line-strong)" />
                   <text x={tick.x} y={plot.bottom + 17} textAnchor={plot.right - tick.x < 20 ? 'end' : 'middle'} {...AXIS_TEXT}>{tick.label}</text>
                 </g>
               ))}
@@ -128,7 +128,7 @@ export default function MetricChart({ title, note, series, points, step, axis, f
                 <>
                   <line x1={cursorX} x2={cursorX} y1={plot.top} y2={plot.bottom} stroke="var(--ink)" strokeOpacity="0.5" />
                   {rows.filter((row) => sample[row.field] !== null).map((row) => (
-                    <circle key={row.field} cx={cursorX} cy={chart.y(sample[row.field])} r="5" fill={row.color} stroke="var(--bg-raise)" strokeWidth="2" />
+                    <circle key={row.field} cx={cursorX} cy={chart.y(sample[row.field])} r="5" fill={row.color} stroke="var(--surface)" strokeWidth="2" />
                   ))}
                 </>
               )}
@@ -136,14 +136,14 @@ export default function MetricChart({ title, note, series, points, step, axis, f
             {sample && (
               <div
                 data-testid="reading"
-                className="pointer-events-none absolute top-0 z-10 whitespace-nowrap border border-gray-700 bg-gray-950/95 px-2.5 py-1.5 font-mono text-xs"
+                className="pointer-events-none absolute top-0 z-10 whitespace-nowrap border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs"
                 style={flip ? { right: width - cursorX + 12 } : { left: cursorX + 12 }}
               >
-                <p className="text-[11px] text-gray-400">{sampleTime(sample.at)}</p>
+                <p className="text-gray-400">{sampleTime(sample.at)}</p>
                 {rows.map((row) => (
                   <p key={row.field} className="flex items-center gap-2 text-gray-400">
                     <LineKey color={row.color} />
-                    <span className="font-semibold tabular-nums text-gray-100">{read(row)}</span>
+                    <span className="font-mono font-semibold text-gray-100">{read(row)}</span>
                     {rows.length > 1 && row.label}
                   </p>
                 ))}

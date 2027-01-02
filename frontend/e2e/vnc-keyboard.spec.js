@@ -81,7 +81,7 @@ test('SSH opens beside a screen that is connected in the page', async ({ page })
   await open(page, '/vm/2~pve/101/console/vnc');
   await expect(screen(page)).toBeFocused();
   await page.locator('header').getByRole('button', { name: 'SSH', exact: true }).click();
-  await expect(page.getByRole('group', { name: /Move SSH — web-01/ })).toBeVisible();
+  await expect(page.getByRole('group', { name: /Move SSH to web-01/ })).toBeVisible();
   await expect(screen(page)).toBeVisible();
   await expect(page).toHaveURL(/\/vm\/2~pve\/101\/console\/vnc$/);
 });
@@ -101,6 +101,22 @@ test('a console that connects does not take the keyboard from an open menu', asy
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Type into the VM' }).click();
   await expect(screen(page)).toBeFocused();
+});
+
+test('Paste types the clipboard into the VM, and asks for the text where the browser keeps it', async ({ page }) => {
+  await page.addInitScript(() => { navigator.clipboard.readText = () => (window.copied === undefined ? Promise.reject(new Error('denied')) : Promise.resolve(window.copied)); });
+  await open(page, '/vnc/2~pve/101?name=web-01');
+  await expect(screen(page)).toBeFocused();
+  await page.getByRole('button', { name: 'Paste' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Paste into the VM' });
+  await expect(dialog.getByLabel('Text for the VM')).toBeFocused();
+  await dialog.getByLabel('Text for the VM').fill('hi');
+  await dialog.getByRole('button', { name: 'Type it into the VM' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => keys(page, -4)).toEqual(typed('hi'));
+  await page.evaluate(() => { window.copied = 'ok'; });
+  await page.getByRole('button', { name: 'Paste' }).click();
+  await expect.poll(() => keys(page, -4)).toEqual(typed('ok'));
 });
 
 test.describe('on a phone', () => {

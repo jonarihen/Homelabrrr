@@ -40,7 +40,7 @@ const theme = (label, background, foreground, cursor, selection, normal, bright)
 export const THEMES = {
   homelabrrr: theme('Homelabrrr', '#0b0d11', '#e9ecef', '#ff5a1f', '#3a3f47',
     ['#1a1e25', '#e5484d', '#3fd97f', '#ffb224', '#5b9dff', '#d183e8', '#39c5cf', '#c7ccd3'],
-    ['#646c77', '#ff7b80', '#7ee8a8', '#ffcb66', '#8dbbff', '#e3a8f3', '#7adde4', '#ffffff']),
+    ['#8b939f', '#ff7b80', '#7ee8a8', '#ffcb66', '#8dbbff', '#e3a8f3', '#7adde4', '#ffffff']),
   dracula: theme('Dracula', '#282a36', '#f8f8f2', '#f8f8f2', '#44475a',
     ['#21222c', '#ff5555', '#50fa7b', '#f1fa8c', '#bd93f9', '#ff79c6', '#8be9fd', '#f8f8f2'],
     ['#6272a4', '#ff6e6e', '#69ff94', '#ffffa5', '#d6acff', '#ff92df', '#a4ffff', '#ffffff']),

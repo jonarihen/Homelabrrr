@@ -1,3 +1,8 @@
+import { clock, dateTime, day, relative, toDate } from './dates.js';
+
+// Electricity prices change with the Danish clock, so every time here does too.
+const zone = { timeZone: 'Europe/Copenhagen' };
+
 export const dkk = (ore) => {
   // PostgreSQL financial aggregates are serialized as decimal strings. Only
   // whole, safely representable øre may be converted to a JS number here.
@@ -5,10 +10,35 @@ export const dkk = (ore) => {
   return Number.isSafeInteger(amount) ? new Intl.NumberFormat('da-DK', { style: 'currency', currency: 'DKK' }).format(amount / 100) : 'Unknown';
 };
 export const quantity = (value, digits = 1) => Number.isFinite(value) ? new Intl.NumberFormat('da-DK', { maximumFractionDigits: digits }).format(value) : 'Unknown';
-export const localTime = (value) => {
-  if (!value || !Number.isFinite(new Date(value).getTime())) return 'Unknown';
-  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
-};
+export const localTime = (value) => dateTime(value, zone) || 'Unknown';
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { ...zone, weekday: 'short' });
+const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { ...zone, day: 'numeric', month: 'short' });
+/** Thu 8 Oct, 14:15. For a list of hours within the same days. */
+export const hourTime = (value) => { const date = toDate(value); return date ? `${WEEKDAY.format(date)} ${DAY_MONTH.format(date)}, ${clock(date, zone)}` : 'Unknown'; };
+
+// What a date field holds, read and written in Danish time wherever the browser is.
+const WALL = new Intl.DateTimeFormat('en-CA', { ...zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** '2026-10-08T14:00' for a datetime-local field, from an instant. */
+export function toZoneInput(value) {
+  const date = toDate(value);
+  if (!date) return '';
+  const part = Object.fromEntries(WALL.formatToParts(date).map(({ type, value: text }) => [type, text]));
+  return `${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}`;
+}
+/** The instant (ISO text) such a field means, or '' while it is empty. */
+export function fromZoneInput(text) {
+  const wall = Date.parse(`${text}Z`);
+  if (Number.isNaN(wall)) return '';
+  // The offset depends on the instant, so correct the first guess once.
+  const ahead = (at) => Date.parse(`${toZoneInput(at)}Z`) - Math.floor(at / 60_000) * 60_000;
+  return new Date(wall - ahead(wall - ahead(wall))).toISOString();
+}
+/** The start or end of a contract, a tariff or a bill: the day, and the time unless it is midnight. */
+export const boundary = (value) => (midnight(value) ? day(value, zone) : localTime(value));
+const midnight = (value) => toZoneInput(value).endsWith('T00:00');
+/** From the first to the last day. An end at midnight belongs to the day before it. */
+export const period = (from, to) => `${boundary(from)} to ${midnight(to) ? day(toDate(to) - 3_600_000, zone) : localTime(to)}`;
+
 export const monthLabel = (month) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', month: 'long', year: 'numeric' }).format(new Date(`${month}-01T12:00:00Z`));
 export const shiftMonth = (month, delta) => {
   const [year, monthNumber] = month.split('-').map(Number);
@@ -42,31 +72,34 @@ export function historyPath(points, field, from, through, binSeconds) {
   }).join(' ');
 }
 
+/** 'weekly schedule' → 'Weekly schedule', for a text that stands alone. */
+export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const MODE_LABELS = { low: 'Low', dynamic: 'Dynamic', high: 'High', os_control: 'OS Control', unknown: 'Unknown' };
 export const modeLabel = (mode) => (mode ? MODE_LABELS[mode] || String(mode).replaceAll('_', ' ') : 'Unknown');
 
 const REASON_TEXT = {
   schedule: 'weekly schedule',
-  default: 'default mode outside schedule windows',
-  manual: 'manual override',
-  price_high: 'price exceeds the expensive-price limit',
-  price_low: 'cheap-price boost',
-  price_unavailable_fallback: 'price data unavailable, weekly/default fallback',
-  paused: 'automation paused',
-  drift_hold: 'held after an external change',
-  disabled: 'physical control disabled',
-  no_automation: 'automation not enabled',
-  unsafe_actual_mode: 'current hardware mode cannot be safely controlled',
-  unsupported_mode: 'mode not supported by this server',
-  policy_invalid: 'stored policy invalid, restricted',
-  policy_unavailable: 'policy unavailable',
+  default: 'outside the weekly schedule',
+  manual: 'set by hand',
+  price_high: 'the price is above the upper limit',
+  price_low: 'the price is below the lower limit',
+  price_unavailable_fallback: 'no price is known, so the weekly schedule counts',
+  paused: 'automation is paused',
+  drift_hold: 'held after a change on the server itself',
+  disabled: 'live control is off',
+  no_automation: 'automation is off',
+  unsafe_actual_mode: 'the mode of the server cannot be controlled safely',
+  unsupported_mode: 'this server does not support the mode',
+  policy_invalid: 'the saved policy is not valid',
+  policy_unavailable: 'the policy could not be read',
 };
 export const reasonText = (reason) => (reason ? REASON_TEXT[reason] || String(reason).replaceAll('_', ' ') : 'reason unavailable');
 
-/** e.g. "Dynamic: price exceeds the expensive-price limit until 14:15". */
+/** e.g. "Dynamic: the price is above the upper limit until 14:15". */
 export function decisionText({ mode, reason, validUntil } = {}) {
   const until = (reason === 'price_high' || reason === 'price_low' || reason === 'manual') && validUntil && Number.isFinite(Date.parse(validUntil))
-    ? ` until ${new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', hour: '2-digit', minute: '2-digit' }).format(new Date(validUntil))}` : '';
+    ? ` until ${clock(validUntil, zone)}` : '';
   const text = `${reasonText(reason)}${until}`;
   return mode ? `${modeLabel(mode)}: ${text}` : `No mode selected: ${text}`;
 }
@@ -83,12 +116,26 @@ const COST_STATUS = {
 };
 export const costStatusLabel = (status) => COST_STATUS[status] || (status ? String(status).replaceAll('_', ' ') : 'Unavailable');
 
+/** How fresh the watts are, and how many servers they cover. */
+export function powerHint({ status, observedAt, monitoredHosts, configuredHosts } = {}, now = Date.now()) {
+  if (status === 'unconfigured') return 'No server is measured yet.';
+  if (status === 'error') return 'Could not be read.';
+  if (!observedAt) return 'No fresh reading.';
+  const read = `read ${relative(observedAt, now)}`;
+  return status === 'partial' ? `${monitoredHosts} of ${configuredHosts} servers, ${read}` : `All servers, ${read}`;
+}
+/** How much of the time in the month was measured. */
+export function coverageHint({ coveragePercent, retiredHostsInPeriod } = {}) {
+  if (!Number.isFinite(coveragePercent)) return 'Nothing measured.';
+  return `${quantity(coveragePercent, 0)}% of the time measured${retiredHostsInPeriod ? `, with ${retiredHostsInPeriod} retired server${retiredHostsInPeriod === 1 ? '' : 's'}` : ''}`;
+}
+
 const COMPONENT_STATUS = { calculated: 'calculated', partial: 'partial', estimated: 'estimate', incomplete: 'incomplete', pending_month_end: 'added at month end' };
 export const componentStatusLabel = (status) => COMPONENT_STATUS[status] || String(status || 'unknown').replaceAll('_', ' ');
 
 const FUNDING_STATUS = {
-  reconciled: 'Reconciled', partial: 'Not yet allocated', unavailable: 'No allocation yet',
-  recalculation_pending: 'Recalculation pending', error: 'Source error',
+  reconciled: 'The payments are matched to the cost', partial: 'The payments are not matched to the cost yet', unavailable: 'No payments are matched yet',
+  recalculation_pending: 'The cost changed, so the payments are matched again', error: 'The payments could not be read',
 };
 export const fundingStatusLabel = (status) => FUNDING_STATUS[status] || (status ? String(status).replaceAll('_', ' ') : 'Unavailable');
 

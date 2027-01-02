@@ -112,8 +112,8 @@ test('a new VM gets the key the console will use, and one can be made in the for
   const fill = async () => {
     await page.goto('/provision');
     await page.getByText('Ubuntu 26.04').click();
-    await page.getByPlaceholder('my-new-vm').fill('web-02');
-    await page.getByLabel('VLAN').selectOption('20');
+    await page.getByLabel('Name', { exact: true }).fill('web-02');
+    await page.getByLabel('Network', { exact: true }).selectOption('20');
   };
   await fill();
   await expect(page.getByRole('checkbox', { name: 'desktop' })).toBeChecked();
@@ -123,10 +123,10 @@ test('a new VM gets the key the console will use, and one can be made in the for
 
   seen.keys = [];
   await fill();
-  await expect(button(page, 'Deploy VM')).toBeDisabled();
+  await expect(button(page, 'Create VM')).toBeDisabled();
   await button(page, 'Create a key for me').click();
   await expect(page.getByRole('checkbox', { name: 'maja@homelabrrr' })).toBeChecked();
-  await button(page, 'Deploy VM').click();
+  await button(page, 'Create VM').click();
   await expect.poll(() => seen.deploys.length).toBe(1);
   // The user is named, so the console knows later whom the key lets in.
   expect(seen.deploys[0]).toMatchObject({ sshKeyIds: [9], ciUser: 'ubuntu' });
@@ -136,9 +136,9 @@ test('the private half is only handed out after confirming who asks', async ({ p
   const seen = await setup(page, { keys: [laptop] });
   await page.goto('/ssh-keys');
   await expect(page.getByText('laptop', { exact: true })).toBeVisible();
-  await expect(button(page, 'Download private key')).toHaveCount(0);
+  await expect(button(page, /^Download private key/)).toHaveCount(0);
   await button(page, 'Create a key').click();
-  await button(page, 'Download private key').click();
+  await button(page, /^Download private key/).click();
   const dialog = page.getByRole('dialog');
   expect(seen.downloads).toBe(0);
   await dialog.getByLabel(/password/i).fill('correct horse');

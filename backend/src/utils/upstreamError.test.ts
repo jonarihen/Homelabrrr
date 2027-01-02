@@ -32,7 +32,7 @@ function assertWellFormed(shape) {
 
 // ── row: PVE 401 / 403 / authentication failure ──────────────────────────────
 
-test('PVE 401 maps to a token-rejected message pointing at Admin → PVE Hosts', () => {
+test('PVE 401 maps to a token-rejected message pointing at Admin → Proxmox hosts', () => {
   const shape = translateUpstreamError('Proxmox GET /nodes → 401: {"data":null}');
   assertWellFormed(shape);
   assert.match(shape.title, /Proxmox rejected/i);
@@ -80,7 +80,7 @@ test('self signed certificate maps to the TLS row', () => {
   }
 });
 
-test('a TLS failure on a FortiGate links to Admin → Firewalls, not PVE Hosts', () => {
+test('a TLS failure on a FortiGate links to Admin → Firewalls, not Proxmox hosts', () => {
   const shape = translateUpstreamError('FortiGate connection error: self signed certificate');
   assertWellFormed(shape);
   assert.equal(shape.href, ADMIN_FIREWALLS_HREF);

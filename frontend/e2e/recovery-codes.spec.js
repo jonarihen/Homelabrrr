@@ -21,7 +21,7 @@ async function openAccount(page, { remaining, twoFactorEnabled = true }) {
     return route.fulfill({ json: { ok: true, revokedSessions: 0, recoveryCodes: fresh } });
   });
   await page.goto('/account');
-  await expect(page.getByRole('heading', { name: 'Recovery codes' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Recovery codes', { exact: true })).toBeVisible({ timeout: 15_000 });
   return state;
 }
 
@@ -52,9 +52,12 @@ test('without unused codes there is nothing to lose and no question', async ({ p
 test('turning on 2FA counts the codes it just made', async ({ page }) => {
   await openAccount(page, { remaining: 0, twoFactorEnabled: false });
   await expect(page.getByText('0 unused codes')).toBeVisible();
-  await page.getByRole('button', { name: 'Enable 2FA' }).click();
-  await page.getByPlaceholder('000000').fill('123456');
-  await page.getByRole('button', { name: 'Activate 2FA' }).click();
+  await page.getByRole('button', { name: 'Set up' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Set up an authenticator app' });
+  await expect(dialog.getByRole('button', { name: 'Switch on' })).toBeDisabled();
+  await dialog.getByLabel('6-digit code from the app').fill('123 456');
+  await dialog.getByRole('button', { name: 'Switch on' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText(fresh[0])).toBeVisible();
   await expect(page.getByText('10 unused codes')).toBeVisible();
 });

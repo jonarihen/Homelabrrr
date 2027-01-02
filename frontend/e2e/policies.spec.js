@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-// Policy mesh on /admin/policies with a mocked API only: no backend or
-// FortiGate is contacted. Every page call is recorded so the tests pin the
+// The network rules on /admin/policies, as a map and as lists, with a
+// mocked API only: no backend or FortiGate is contacted. Every page call is recorded so the tests pin the
 // exact endpoints, payloads and order the page sends.
 const admin = { id: 1, username: 'owner', isAdmin: true, twoFactorEnabled: true, require2fa: false, permissions: {} };
 const delegate = { id: 7, username: 'netops', isAdmin: false, twoFactorEnabled: true, require2fa: false, permissions: { canManagePolicies: true } };
@@ -69,11 +69,13 @@ async function mockPolicies(page, { user = admin, failFirstCreate = false } = {}
   return { calls, take: () => calls.splice(0) };
 }
 
-const node = (page, tag) => page.locator('button', { hasText: new RegExp(`^VLAN ${tag}\\D`) });
-const tab = (page, name) => page.getByRole('button', { name: new RegExp(`^${name}`) });
-const row = (page, text) => page.locator('[class*="hover:bg-gray-800/20"]', { hasText: text });
+const node = (page, tag) => page.locator('[data-mesh]').getByRole('button', { name: `VLAN ${tag} ` });
+const tab = (page, name) => page.getByRole('navigation', { name: 'Parts of the network rules' }).getByRole('link', { name: new RegExp(`^${name}`) });
+const row = (page, text) => page.getByRole('row', { name: text });
+const service = (modal, name) => modal.getByRole('checkbox', { name: new RegExp(`^${name}( |$)`) }).first();
+const nothingChosen = (page) => expect(page.getByText('Choose the network that wants to reach another one.')).toBeVisible();
 // Selecting a source re-lays out the mesh (460ms animation); wait for nodes to stop moving.
-const layout = (page) => page.locator('button', { hasText: /^VLAN \d/ })
+const layout = (page) => page.locator('[data-mesh] button', { hasText: /VLAN \d/ })
   .evaluateAll((els) => els.map((el) => `${el.style.left},${el.style.top},${getComputedStyle(el).transform}`).join('|'));
 const settled = (page) => expect.poll(async () => {
   const before = await layout(page);
@@ -98,13 +100,13 @@ const readServices = [1, 2].map(() => ({ method: 'GET', url: '/admin/objects/ser
 const confirmDelete = async (page, message) => {
   const dialog = page.getByRole('dialog', { name: /confirm/i }).or(page.getByRole('dialog').filter({ hasText: message }));
   await expect(dialog).toContainText(message);
-  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await dialog.getByRole('button', { name: /^Delete/ }).click();
 };
 
-test('the mesh renders the synced VLANs, legend and summary cards', async ({ page }) => {
+test('the map shows the networks of the firewall, their rules and what the lines mean', async ({ page }) => {
   const api = await mockPolicies(page);
   await page.goto('/admin/policies');
-  await expect(page.getByRole('heading', { name: 'Policy Mesh' })).toBeVisible({ timeout: FIRST_RENDER });
+  await expect(page.getByRole('heading', { name: 'Network rules' })).toBeVisible({ timeout: FIRST_RENDER });
   await expect.poll(() => api.calls.length).toBe(4);
   expect(api.take()).toEqual([
     { method: 'GET', url: '/admin/firewalls' },
@@ -114,25 +116,25 @@ test('the mesh renders the synced VLANs, legend and summary cards', async ({ pag
   ]);
   for (const tag of [10, 20, 30, 40]) await expect(node(page, tag)).toBeVisible();
   await expect(node(page, 99)).toHaveCount(0); // not synced to this firewall
-  await expect(node(page, 10)).toContainText('2 routes');
-  await expect(node(page, 10)).toContainText('2 peers');
-  for (const label of ['All Traffic', 'HTTPS', 'Ping', 'All UDP', 'Deny']) {
-    await expect(page.locator('span.rounded-full', { hasText: new RegExp(`^${label}$`) }).first()).toBeVisible();
-  }
-  await expect(page.getByText('4 VLANs in this firewall mesh')).toBeVisible();
-  await expect(page.locator('select')).toHaveValue('1');
-  await expect(page.locator('svg path[stroke="transparent"]')).toHaveCount(3); // internet policy has no line
-  await expect(page.getByText('No VLAN selected. Click any node in the mesh to start routing from that source.')).toBeVisible();
+  await expect(node(page, 10)).toContainText('2 rules, internet');
+  await expect(node(page, 30)).toContainText('1 rule');
+  for (const label of ['allows everything', 'allows some services', 'blocks']) await expect(page.getByRole('listitem').filter({ hasText: label })).toBeVisible();
+  await expect(page.getByLabel('Firewall', { exact: true })).toHaveValue('1');
+  await expect(page.locator('svg path[stroke="transparent"]')).toHaveCount(3); // the rule to the internet has no line
+  await expect(page.locator('svg path[stroke="var(--danger)"]')).toHaveCount(1);
+  await nothingChosen(page);
 });
 
 test('search, zoom and the firewall picker drive the mesh', async ({ page }) => {
   const api = await openPage(page);
-  // Search fades non-matching nodes and rings matches.
-  await page.getByPlaceholder('Find VLAN...').fill('io');
-  await expect(node(page, 30)).toHaveClass(/ring-2/);
+  // Search fades non-matching nodes and marks matches.
+  const find = page.getByRole('searchbox', { name: 'Find a network' });
+  await find.fill('io');
+  await expect(node(page, 30)).toHaveAttribute('data-found', '');
   await expect(node(page, 10)).toHaveCSS('opacity', '0.22');
-  await page.getByPlaceholder('Find VLAN...').locator('xpath=..').getByRole('button').click();
-  await expect(page.getByPlaceholder('Find VLAN...')).toHaveValue('');
+  await find.fill('');
+  await expect(node(page, 10)).toHaveCSS('opacity', '1');
+  await expect(node(page, 30)).not.toHaveAttribute('data-found');
 
   // Zoom controls and recenter.
   await expect(page.getByRole('button', { name: 'Recenter' })).toHaveCount(0);
@@ -146,8 +148,9 @@ test('search, zoom and the firewall picker drive the mesh', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Recenter' })).toHaveCount(0);
 
   // Switching firewall reloads that firewall's mesh.
-  await page.locator('select').selectOption('2');
-  await expect(page.getByText('1 VLANs in this firewall mesh')).toBeVisible();
+  await page.getByLabel('Firewall', { exact: true }).selectOption('2');
+  await expect(node(page, 10)).toHaveCount(0);
+  await expect(node(page, 40)).toBeVisible();
   await expect.poll(() => api.calls.length).toBe(2);
   expect(api.take()).toEqual([
     { method: 'GET', url: '/admin/vlans' },
@@ -158,52 +161,52 @@ test('search, zoom and the firewall picker drive the mesh', async ({ page }) => 
 test('a source selection highlights its peers and steps back out', async ({ page }) => {
   await openPage(page);
   await node(page, 10).click();
-  await expect(page.getByText('Source locked on servers.', { exact: false })).toBeVisible();
-  await expect(node(page, 10)).toContainText('Source');
-  await expect(node(page, 20)).toContainText('Linked');
-  await expect(node(page, 30)).toContainText('Open');
-  await expect(page.getByText('2 linked VLANs, 3 visible routes')).toBeVisible();
-  await expect(page.getByText('Existing Paths')).toBeVisible();
-  await expect(page.getByText('2 linked VLANs already share a policy with this source.')).toBeVisible();
+  await expect(page.getByText('From servers. Now choose where it may go.')).toBeVisible();
+  await expect(node(page, 10)).toHaveAttribute('aria-pressed', 'true');
+  await expect(node(page, 20)).toContainText('has a rule with it');
+  await expect(node(page, 30)).toContainText('no rule yet');
+  // The same in words beside the map.
+  const list = page.getByRole('region', { name: 'What servers may reach' });
+  await expect(list).toContainText('Allowed: HTTPS and SSH');
+  await expect(list.getByRole('button', { name: 'Allow iot' })).toBeVisible();
 
-  // Esc steps back out of the source selection; Clear Selection does too.
+  // Esc steps back out of the source selection; Clear does too.
   await page.keyboard.press('Escape');
-  await expect(page.getByText('No source selected')).toBeVisible();
+  await nothingChosen(page);
   await node(page, 10).click();
-  await page.getByRole('button', { name: 'Clear Selection' }).click();
-  await expect(page.getByText('No source selected')).toBeVisible();
+  await list.getByRole('button', { name: 'Clear' }).click();
+  await nothingChosen(page);
   // Clicking the source again also clears it.
   await node(page, 10).click();
   await node(page, 10).click();
-  await expect(page.getByText('No source selected')).toBeVisible();
+  await nothingChosen(page);
 });
 
 test('picking source and destination opens the create modal and posts the exact payload', async ({ page }) => {
   const api = await openPage(page, { failFirstCreate: true });
   await pickRoute(page, 10, 30);
-  const modal = page.getByRole('dialog', { name: 'Create Policy' });
+  const modal = page.getByRole('dialog', { name: 'New network rule' });
   await expect(modal).toBeVisible();
   await expect(modal).toContainText('servers');
   await expect(modal).toContainText('10.30.0.0/24');
-  await expect(modal).toContainText('Allow all traffic from servers to iot.');
-  await expect(modal).toContainText('1 firewall rule');
-  await expect(modal).toContainText('Direction: one-way');
+  await expect(modal).toContainText('Allows all traffic from servers to iot.');
+  await expect(modal).toContainText('Every machine in servers can then reach every port in iot.');
 
-  await modal.getByRole('button', { name: 'SSH', exact: true }).click();
-  await modal.getByRole('button', { name: 'HTTPS', exact: true }).click();
-  await modal.getByRole('button', { name: 'Ping', exact: true }).click();
-  await modal.getByRole('button', { name: 'Ping', exact: true }).click();
-  await modal.getByText('Bidirectional').locator('xpath=../preceding-sibling::div').click();
-  await expect(modal).toContainText('Also allow iot to reach servers');
-  await expect(modal).toContainText('2 firewall rules');
-  await expect(modal).toContainText('Direction: two-way');
-  await expect(modal).toContainText(', and mirror the same access back from iot to servers.');
+  await service(modal, 'SSH').click();
+  await service(modal, 'HTTPS').click();
+  await service(modal, 'Ping').click();
+  await service(modal, 'Ping').click();
+  await expect(service(modal, 'All traffic')).not.toBeChecked();
+  await expect(modal).toContainText('Allows SSH and HTTPS from servers to iot.');
+  await modal.getByLabel('Also the other way').check();
+  await expect(modal).toContainText('Lets iot open connections to servers too.');
+  await expect(modal).toContainText('Allows SSH and HTTPS from servers to iot, and the same from iot to servers.');
 
-  await modal.getByRole('button', { name: 'Create Rule' }).click();
+  await modal.getByRole('button', { name: 'Create rule' }).click();
   await expect(modal).toContainText('Source VLAN 10 not synced to this firewall');
-  await modal.getByRole('button', { name: 'Create Rule' }).click();
+  await modal.getByRole('button', { name: 'Create rule' }).click();
   await expect(modal).toHaveCount(0);
-  await expect(page.getByText('No source selected')).toBeVisible();
+  await nothingChosen(page);
   await expect.poll(() => api.calls.length).toBe(6);
   const payload = { firewallId: 1, srcVlanTag: 10, dstVlanTag: 30, services: ['SSH', 'HTTPS'], action: 'accept', bidirectional: true };
   expect(api.take()).toEqual([
@@ -216,16 +219,16 @@ test('picking source and destination opens the create modal and posts the exact 
 
 });
 
-test('the create modal resets to All Traffic and closes without posting', async ({ page }) => {
+test('the create modal resets to all traffic and closes without posting', async ({ page }) => {
   const api = await openPage(page);
-  const modal = page.getByRole('dialog', { name: 'Create Policy' });
+  const modal = page.getByRole('dialog', { name: 'New network rule' });
   await pickRoute(page, 20, 40);
-  await modal.getByRole('button', { name: 'DNS', exact: true }).click();
-  await modal.getByRole('button', { name: 'All Traffic', exact: true }).click();
-  await expect(modal).toContainText('Allow all traffic from lab to dmz.');
+  await service(modal, 'DNS').click();
+  await service(modal, 'All traffic').click();
+  await expect(modal).toContainText('Allows all traffic from lab to dmz.');
   await page.keyboard.press('Escape');
   await expect(modal).toHaveCount(0);
-  await expect(page.getByText('No source selected')).toBeVisible();
+  await nothingChosen(page);
   await settled(page);
   await pickRoute(page, 20, 40);
   await modal.getByRole('button', { name: 'Cancel' }).click();
@@ -238,15 +241,15 @@ test('a service object of the firewall can be chosen, also by a delegated policy
   await page.goto('/admin/policies');
   await expect(node(page, 10)).toBeVisible({ timeout: FIRST_RENDER });
   await pickRoute(page, 10, 30);
-  const modal = page.getByRole('dialog', { name: 'Create Policy' });
+  const modal = page.getByRole('dialog', { name: 'New network rule' });
   const own = modal.getByRole('group', { name: 'More services on this firewall' });
   await expect(own.getByRole('checkbox')).toHaveCount(2); // SSH is one of the common ones above
   await expect(own).toContainText('TCP 25565');
   await own.getByLabel(/Minecraft/).check();
-  await expect(modal).toContainText('Allow Minecraft from servers to iot.');
-  await modal.getByRole('button', { name: 'SSH', exact: true }).click();
-  await expect(modal).toContainText('Allow Minecraft and SSH from servers to iot.');
-  await modal.getByRole('button', { name: 'Create Rule' }).click();
+  await expect(modal).toContainText('Allows Minecraft from servers to iot.');
+  await service(modal, 'SSH').click();
+  await expect(modal).toContainText('Allows Minecraft and SSH from servers to iot.');
+  await modal.getByRole('button', { name: 'Create rule' }).click();
   await expect(modal).toHaveCount(0);
   expect(api.calls.find((call) => call.method === 'POST').body.services).toEqual(['Minecraft', 'SSH']);
 });
@@ -255,10 +258,10 @@ test('the common services still work when the firewall does not answer with its 
   await openPage(page);
   await page.route('**/api/admin/objects/services**', (route) => route.fulfill({ status: 500, json: { error: 'upstream' } }));
   await pickRoute(page, 10, 30);
-  const modal = page.getByRole('dialog', { name: 'Create Policy' });
+  const modal = page.getByRole('dialog', { name: 'New network rule' });
   await expect(modal).toContainText('The services of this firewall could not be loaded.');
-  await modal.getByRole('button', { name: 'DNS', exact: true }).click();
-  await expect(modal).toContainText('Allow DNS from servers to iot.');
+  await service(modal, 'DNS').click();
+  await expect(modal).toContainText('Allows DNS from servers to iot.');
 });
 
 test.describe('on a phone', () => {
@@ -269,7 +272,7 @@ test.describe('on a phone', () => {
     await page.goto('/admin/policies');
     const from = page.getByLabel('From network');
     await expect(from.locator('option')).toHaveCount(5, { timeout: FIRST_RENDER });
-    await expect(page.getByPlaceholder('Find VLAN...')).toHaveCount(0);
+    await expect(page.getByRole('searchbox', { name: 'Find a network' })).toHaveCount(0);
     await from.selectOption({ label: 'servers (VLAN 10)' });
     const list = page.getByRole('region', { name: 'What servers may reach' });
     await expect(list).toContainText('Allowed: all traffic'); // the internet
@@ -277,17 +280,17 @@ test.describe('on a phone', () => {
     expect(await page.evaluate(() => document.querySelector('main').scrollWidth <= window.innerWidth)).toBe(true);
 
     await list.getByRole('button', { name: 'Allow dmz' }).click();
-    const modal = page.getByRole('dialog', { name: 'Create Policy' });
-    await modal.getByRole('button', { name: 'HTTPS', exact: true }).click();
-    await expect(modal).toContainText('Allow HTTPS from servers to dmz.');
-    await modal.getByRole('button', { name: 'Create Rule' }).click();
+    const modal = page.getByRole('dialog', { name: 'New network rule' });
+    await service(modal, 'HTTPS').click();
+    await expect(modal).toContainText('Allows HTTPS from servers to dmz.');
+    await modal.getByRole('button', { name: 'Create rule' }).click();
     await expect(modal).toHaveCount(0);
     expect(api.calls.find((call) => call.method === 'POST').body).toMatchObject({ srcVlanTag: 10, dstVlanTag: 40, services: ['HTTPS'] });
 
     // The chosen network stays.
     await expect(from).toHaveValue('10');
-    await list.getByRole('button', { name: 'Delete the policy to lab' }).click();
-    await confirmDelete(page, 'Delete the policy from servers to lab?');
+    await list.getByRole('button', { name: 'Delete the rule to lab' }).click();
+    await confirmDelete(page, 'Delete the rule from servers to lab?');
     await expect.poll(() => api.calls.filter((call) => call.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/admin/policies/11?firewallId=1' }]);
   });
 
@@ -298,23 +301,24 @@ test.describe('on a phone', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(node(page, 10)).toBeVisible();
     await settled(page);
-    const canvas = page.locator('div.relative', { has: page.getByTitle('Zoom in') }).last();
-    await canvas.hover({ position: { x: 300, y: 300 } });
+    await page.locator('[data-mesh]').hover({ position: { x: 300, y: 300 } });
     await page.mouse.wheel(0, -200);
     await expect(page.getByRole('button', { name: 'Recenter' })).toBeVisible();
   });
 });
 
-test('a policy is deleted from the list', async ({ page }) => {
+test('a rule is deleted from the list', async ({ page }) => {
   const api = await openPage(page);
-  await expect(tab(page, 'Policies')).toContainText('(4)');
-  await expect(page.getByText('servers-lab')).toBeVisible();
-  await expect(row(page, 'Internet')).toContainText('ALL');
-  await expect(row(page, 'Internet').getByRole('button')).toHaveCount(0);
-  await expect(row(page, 'iot')).toContainText('deny');
-  api.take();
+  await expect(tab(page, 'All rules')).toContainText('4');
+  await tab(page, 'All rules').click();
+  await expect(page).toHaveURL(/\/admin\/policies\/rules$/);
+  await expect(row(page, 'servers to lab')).toContainText('servers-lab');
+  await expect(row(page, 'the internet')).toContainText('All traffic');
+  await expect(row(page, 'the internet').getByRole('button')).toHaveCount(0);
+  await expect(row(page, 'lab to iot')).toContainText('Blocked');
+  expect(api.take()).toEqual([]);
 
-  await row(page, 'dmz').getByRole('button').click();
+  await row(page, 'dmz to servers').getByRole('button').click();
   await confirmDelete(page, 'It allows DNS and Ping from dmz to servers');
   await expect.poll(() => api.calls.length).toBe(3);
   expect(api.take()).toEqual([
@@ -329,17 +333,17 @@ test('a route shows a hover card and a popover that deletes its policy', async (
   // Hover shows the route card; a click pins the popover with its delete action.
   const hit = page.locator('svg path[stroke="transparent"]').first();
   await hit.dispatchEvent('mouseover', { clientX: 500, clientY: 600 });
-  await expect(page.getByText('Allowed traffic path')).toBeVisible();
+  await expect(page.getByText('Allows HTTPS and SSH')).toBeVisible();
   await hit.dispatchEvent('mouseout', { clientX: 500, clientY: 600 });
-  await expect(page.getByText('Allowed traffic path')).toHaveCount(0);
+  await expect(page.getByText('Allows HTTPS and SSH')).toHaveCount(0);
   await hit.dispatchEvent('click', { clientX: 500, clientY: 600 });
-  const deleteRoute = page.getByRole('button', { name: 'Delete this policy' });
+  const deleteRoute = page.getByRole('button', { name: 'Delete this rule' });
   await expect(deleteRoute).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(deleteRoute).toHaveCount(0);
   await hit.dispatchEvent('click', { clientX: 500, clientY: 600 });
   await deleteRoute.click();
-  await confirmDelete(page, 'Delete the policy from servers to lab?');
+  await confirmDelete(page, 'Delete the rule from servers to lab?');
   await expect(deleteRoute).toHaveCount(0);
   await expect.poll(() => api.calls.length).toBe(3);
   expect(api.take()).toEqual([
@@ -359,18 +363,18 @@ test('a real mouse hovers and clicks a route line above the node layer', async (
   await openPage(page);
   const { x, y } = await routeMidpoint(page.locator('svg path[stroke="transparent"]').first());
   await page.mouse.move(x, y);
-  await expect(page.getByText('Allowed traffic path')).toBeVisible();
+  await expect(page.getByText('Allows HTTPS and SSH')).toBeVisible();
   await page.mouse.click(x, y);
-  await expect(page.getByRole('button', { name: 'Delete this policy' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete this rule' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Delete this policy' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete this rule' })).toHaveCount(0);
   // A pan that starts on a route moves the canvas without opening the popover.
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + 80, y + 50, { steps: 5 });
   await page.mouse.up();
   await expect(page.getByRole('button', { name: 'Recenter' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Delete this policy' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete this rule' })).toHaveCount(0);
 });
 
 test('a real mouse still clicks and drags a VLAN node', async ({ page }) => {
@@ -380,7 +384,7 @@ test('a real mouse still clicks and drags a VLAN node', async ({ page }) => {
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
   await page.mouse.click(...await center());
-  await expect(page.getByText('Source locked on iot.', { exact: false })).toBeVisible();
+  await expect(page.getByText('From iot. Now choose where it may go.')).toBeVisible();
   await page.keyboard.press('Escape');
   await settled(page);
   const before = await node(page, 30).evaluate((el) => el.style.left);
@@ -392,26 +396,54 @@ test('a real mouse still clicks and drags a VLAN node', async ({ page }) => {
   await expect.poll(() => node(page, 30).evaluate((el) => el.style.left)).not.toBe(before);
 });
 
+test('Enter in the search for a service creates no rule', async ({ page }) => {
+  const api = await openPage(page);
+  await page.route('**/api/admin/objects/services**', (route) => route.fulfill({ json: Array.from({ length: 8 }, (_, i) => ({ name: `Game ${i}`, protocol: 'TCP/UDP/SCTP', tcpPortrange: `2700${i}`, udpPortrange: '' })) }));
+  await pickRoute(page, 10, 30);
+  const modal = page.getByRole('dialog', { name: 'New network rule' });
+  await modal.getByLabel('Find a service').fill('Game 3');
+  await modal.getByLabel('Find a service').press('Enter');
+  await modal.getByRole('checkbox', { name: 'Game 3' }).check();
+  await modal.getByRole('button', { name: 'Create rule' }).click();
+  await expect(modal).toHaveCount(0);
+  expect(api.calls.filter((call) => call.method === 'POST').map((call) => call.body.services)).toEqual([['Game 3']]);
+});
+
+test('what belongs to one firewall is gone at once when another is chosen', async ({ page }) => {
+  await openPage(page);
+  await tab(page, 'Addresses').click();
+  await expect(row(page, 'docs-site')).toBeVisible();
+  await page.route(/firewallId=2/, () => {}); // the other one does not answer
+  await page.getByLabel('Firewall', { exact: true }).selectOption('2');
+  await expect(row(page, 'docs-site')).toHaveCount(0);
+  await expect(page.getByText('Loading the addresses')).toBeAttached();
+  await tab(page, 'All rules').click();
+  await expect(page.getByRole('button', { name: /^Delete/ })).toHaveCount(0);
+  await page.getByLabel('Firewall', { exact: true }).selectOption('1');
+  await expect(page.getByRole('button', { name: /^Delete/ }).first()).toBeVisible();
+});
+
 test('address objects are listed, created and deleted', async ({ page }) => {
   const api = await openPage(page);
 
-  await tab(page, 'Address Objects').click();
-  await expect(page.getByText('2 address objects')).toBeVisible();
+  await tab(page, 'Addresses').click();
+  await expect(page.getByRole('row')).toHaveCount(3); // the titles and two addresses
   await expect(row(page, 'docs-site')).toContainText('docs.example.test');
-  await expect(row(page, 'NET-10.10.0.0_24')).toContainText('ipmask');
+  await expect(row(page, 'NET-10.10.0.0_24')).toContainText('network');
   expect(api.take()).toEqual([
     { method: 'GET', url: '/admin/objects/addresses?firewallId=1' },
     { method: 'GET', url: '/admin/objects/services?firewallId=1' },
   ]);
 
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByPlaceholder('Name (e.g. NET-10.10.5.0_24)').fill('NET-10.10.5.0_24');
-  await page.getByPlaceholder('Subnet (e.g. 10.10.5.0 255.255.255.0)').fill('10.10.5.0 255.255.255.0');
-  await page.getByPlaceholder('Comment (optional)').fill('lab subnet');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.getByPlaceholder('Comment (optional)')).toHaveCount(0);
+  await page.getByRole('button', { name: 'New address' }).click();
+  const modal = page.getByRole('dialog', { name: 'New address' });
+  await modal.getByLabel('Name').fill('NET-10.10.5.0_24');
+  await modal.getByLabel('Address').fill('10.10.5.0 255.255.255.0');
+  await modal.getByLabel('Comment').fill('lab subnet');
+  await modal.getByRole('button', { name: 'Create address' }).click();
+  await expect(modal).toHaveCount(0);
   await row(page, 'docs-site').getByRole('button').click();
-  await confirmDelete(page, 'Delete address object "docs-site"?');
+  await confirmDelete(page, 'Delete the address docs-site?');
   await expect.poll(() => api.calls.length).toBe(6);
   expect(api.take()).toEqual([
     { method: 'POST', url: '/admin/objects/addresses', body: { firewallId: 1, name: 'NET-10.10.5.0_24', subnet: '10.10.5.0 255.255.255.0', comment: 'lab subnet' } },
@@ -422,32 +454,30 @@ test('address objects are listed, created and deleted', async ({ page }) => {
     { method: 'GET', url: '/admin/objects/services?firewallId=1' },
   ]);
 
-  // An open form survives a tab round trip.
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByPlaceholder('Comment (optional)').fill('kept');
-  await tab(page, 'Policies').click();
-  await expect(page.getByPlaceholder('Comment (optional)')).toHaveCount(0);
-  await tab(page, 'Address Objects').click();
-  await expect(page.getByPlaceholder('Comment (optional)')).toHaveValue('kept');
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByPlaceholder('Comment (optional)')).toHaveCount(0);
+  // Back to the map, which sets itself up again.
+  await page.goBack();
+  await expect(node(page, 10)).toBeVisible();
+  await settled(page);
+  await node(page, 10).click();
+  await expect(page.getByText('From servers. Now choose where it may go.')).toBeVisible();
 });
 
 test('service objects are listed, created and deleted', async ({ page }) => {
   const api = await openPage(page);
-  await tab(page, 'Service Objects').click();
-  await expect(page.getByText('3 service objects')).toBeVisible();
-  await expect(row(page, 'Minecraft')).toContainText('TCP 25565');
-  await expect(row(page, 'SIP')).toContainText('UDP 5060');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByPlaceholder('Name', { exact: true }).fill('Plex');
-  await page.getByPlaceholder('TCP ports (e.g. 8080)').fill('32400');
-  await page.getByPlaceholder('UDP ports (e.g. 5060)').fill('32410-32414');
-  await page.getByPlaceholder('Comment', { exact: true }).fill('media');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.getByPlaceholder('Comment', { exact: true })).toHaveCount(0);
+  await tab(page, 'Services').click();
+  await expect(page.getByRole('row')).toHaveCount(4);
+  await expect(row(page, 'Minecraft')).toContainText('25565');
+  await expect(row(page, 'SIP')).toContainText('5060');
+  await page.getByRole('button', { name: 'New service' }).click();
+  const modal = page.getByRole('dialog', { name: 'New service' });
+  await modal.getByLabel('Name').fill('Plex');
+  await modal.getByLabel('TCP ports').fill('32400');
+  await modal.getByLabel('UDP ports').fill('32410-32414');
+  await modal.getByLabel('Comment').fill('media');
+  await modal.getByRole('button', { name: 'Create service' }).click();
+  await expect(modal).toHaveCount(0);
   await row(page, 'SIP').getByRole('button').click();
-  await confirmDelete(page, 'Delete service object "SIP"?');
+  await confirmDelete(page, 'Delete the service SIP?');
   await expect.poll(() => api.calls.length).toBe(8);
   expect(api.take()).toEqual([
     { method: 'GET', url: '/admin/objects/addresses?firewallId=1' },
@@ -461,11 +491,13 @@ test('service objects are listed, created and deleted', async ({ page }) => {
   ]);
 });
 
-test('a delegated policy manager sees only the policies tab', async ({ page }) => {
+test('a delegated policy manager sees only the rules, also with a link to the rest', async ({ page }) => {
   const api = await mockPolicies(page, { user: delegate });
   await page.goto('/admin/policies');
-  await expect(tab(page, 'Policies')).toContainText('(4)', { timeout: FIRST_RENDER });
-  await expect(tab(page, 'Address Objects')).toHaveCount(0);
-  await expect(tab(page, 'Service Objects')).toHaveCount(0);
+  await expect(tab(page, 'All rules')).toContainText('4', { timeout: FIRST_RENDER });
+  await expect(tab(page, 'Addresses')).toHaveCount(0);
+  await expect(tab(page, 'Services')).toHaveCount(0);
+  await page.goto('/admin/policies/addresses');
+  await expect(page).toHaveURL(/\/admin\/policies$/);
   expect(api.calls.some((call) => call.url.startsWith('/admin/objects'))).toBe(false);
 });

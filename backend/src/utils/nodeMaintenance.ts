@@ -46,15 +46,16 @@ function nodesMatch(a: string, b: string): boolean {
   return true;
 }
 
-// Human-friendly "until" — "18:00" today, "11 Jul 18:00" otherwise.
+// Human-friendly "until" — "18:00" today, "11 Jul 18:00" otherwise. The container
+// runs in UTC, and these words go to people.
 export function formatUntil(until: Date | string | null | undefined): string {
   if (!until) return '';
   const d = new Date(until);
   if (Number.isNaN(d.getTime())) return '';
-  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
-  if (d.toDateString() === new Date().toDateString()) return time;
-  const day = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short' }).format(d);
-  return `${day} ${time}`;
+  const local = (at: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Copenhagen', ...options }).format(at);
+  const time = local(d, { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (local(d, { dateStyle: 'short' }) === local(new Date(), { dateStyle: 'short' })) return time;
+  return `${local(d, { day: '2-digit', month: 'short' })} ${time}`;
 }
 
 // Normalize a user-supplied end time to a Date, or null when absent /

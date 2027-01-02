@@ -1,16 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { useToast } from '../../contexts/FeedbackContext.jsx';
 import { refreshRequests } from '../../hooks/useRequestSummary.js';
 import { bestMatch, LIMITS, MAX_TEXT } from '../../utils/requests.js';
+import { Loading } from '../Callout.jsx';
 import ErrorCallout from '../ErrorCallout.jsx';
-import Field from '../Field.jsx';
+import Field, { Input, Select, Textarea } from '../Field.jsx';
 import Modal from '../Modal.jsx';
-import { Button } from '../sections.jsx';
-
-const Hint = ({ children }) => <p className="mt-1.5 text-xs text-gray-400">{children}</p>;
-const linkCls = 'text-orange-400 hover:underline';
+import { Button, TextLink } from '../sections.jsx';
 
 // What to grant at first: what was asked for, as far as it can be had.
 function suggested({ kind, wanted, node, vmid }, choices) {
@@ -82,90 +79,86 @@ export default function AnswerModal({ request, onClose, onAnswered }) {
   };
 
   return (
-    <Modal title={`Request from ${username}`} onClose={onClose} size="sm">
-      <form onSubmit={(event) => { event.preventDefault(); reply('approve'); }} className="space-y-4 p-5">
-        <div className="border border-gray-800 p-3">
-          <p className="text-sm text-gray-100 wrap-anywhere">{request.title}</p>
-          <p className="mt-1.5 whitespace-pre-line text-xs text-gray-300 wrap-anywhere">{request.reason}</p>
-        </div>
+    <Modal
+      title={`Request from ${username}`} size="sm" onClose={onClose} onSubmit={() => reply('approve')}
+      actions={<>
+        <Button kind="danger" onClick={() => reply('decline')} busy={busy === 'decline'} disabled={!!busy}>Decline</Button>
+        <Button type="submit" kind="primary" busy={busy === 'approve'} disabled={!!busy || !possible}>{kind === 'other' ? 'Mark as done' : 'Approve'}</Button>
+      </>}
+    >
+      <div className="border-b border-gray-800 pb-4">
+        <p className="text-sm text-gray-100 wrap-anywhere">{request.title}</p>
+        <p className="mt-1 whitespace-pre-line text-[13px] text-gray-400 wrap-anywhere">{request.reason}</p>
+      </div>
 
-        {!choices && !error && <div className="h-16 animate-pulse bg-gray-800/50" />}
+      {!choices && !error && <Loading rows={1} />}
 
-        {choices && kind === 'quota' && LIMITS.filter(({ key }) => wanted[key] !== undefined).map(({ key, label }) => {
-          const now = choices.limits?.find((entry) => entry.key === key);
-          return (
-            <Field key={key} label={label}>
-              <input className="input" type="number" min="1" step="1" inputMode="numeric" disabled={now?.now == null} value={form[key] ?? ''} onChange={set(key)} />
-              <Hint>{now?.now == null ? 'There is no such limit any more.' : `Asked for ${wanted[key]}. The limit is ${now.now} now, and ${now.used} is in use. Leave this empty to keep it.`}</Hint>
-            </Field>
-          );
-        })}
-
-        {choices && kind === 'port_forward' && <>
-          {choices.firewalls?.length > 1 && (
-            <Field label="Firewall">
-              <select
-                className="input" value={form.firewallId ?? ''}
-                onChange={(event) => { const fw = choices.firewalls.find((entry) => entry.id === Number(event.target.value)); setForm({ ...form, firewallId: fw.id, externalPort: fw.port ?? '' }); }}
-              >
-                {choices.firewalls.map((fw) => <option key={fw.id} value={fw.id}>{fw.name}{fw.ready ? '' : ' (not possible yet)'}</option>)}
-              </select>
-            </Field>
-          )}
-          {firewall?.ready ? <>
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Port outside"><input className="input" type="number" min="1" max="65535" required inputMode="numeric" value={form.externalPort ?? ''} onChange={set('externalPort')} /></Field>
-              <Field label="Port in the VM"><input className="input" type="number" min="1" max="65535" required inputMode="numeric" value={form.port ?? ''} onChange={set('port')} /></Field>
-            </div>
-            <p className="text-xs text-gray-400">
-              Opens <span className="font-mono text-gray-200">{firewall.externalIp || firewall.name}:{form.externalPort}/{form.protocol}</span> to everybody and leads to <span className="font-mono text-gray-200">{firewall.ip}:{form.port}</span>.
-              {wanted.externalPort && Number(wanted.externalPort) !== firewall.port ? ` Port ${wanted.externalPort} was asked for, but it is taken or reserved.` : ''}
-            </p>
-          </> : (
-            <p className="text-xs text-amber-400">{firewall ? firewall.problem : 'There is no firewall in the portal.'}</p>
-          )}
-          {firewall && <Link to={`/admin/port-forwarding?vm=${encodeURIComponent(`${request.node}/${request.vmid}`)}`} className={`text-xs ${linkCls}`}>Make it by hand</Link>}
-        </>}
-
-        {choices?.networks && (choices.networks.length ? (
-          <Field label="Network">
-            <select className="input" required value={form.vlanId ?? ''} onChange={set('vlanId')}>
-              <option value="" disabled>Choose a network</option>
-              {choices.networks.map((vlan) => <option key={vlan.id} value={vlan.id}>{vlan.name} (VLAN {vlan.tag})</option>)}
-            </select>
+      {choices && kind === 'quota' && LIMITS.filter(({ key }) => wanted[key] !== undefined).map(({ key, label }) => {
+        const now = choices.limits?.find((entry) => entry.key === key);
+        return (
+          <Field key={key} label={label} hint={now?.now == null ? 'There is no such limit any more.' : `Asked for ${wanted[key]}. The limit is ${now.now} now, and ${now.used} is in use. Leave this empty to keep it.`}>
+            <Input type="number" min="1" step="1" inputMode="numeric" disabled={now?.now == null} value={form[key] ?? ''} onChange={set(key)} />
           </Field>
-        ) : <p className="text-xs text-amber-400">{username} already has every network.</p>)}
+        );
+      })}
 
-        {choices?.vms && (choices.vms.length ? (
-          <Field label="VM">
-            <select className="input" required value={form.vm ?? ''} onChange={set('vm')}>
-              <option value="" disabled>Choose a VM</option>
-              {choices.vms.map((vm) => <option key={`${vm.node}/${vm.vmid}`} value={`${vm.node}/${vm.vmid}`}>{vm.name} ({vm.vmid})</option>)}
-            </select>
-            {request.vmid && !choices.vms.some((vm) => vm.node === request.node && vm.vmid === request.vmid) && (
-              <p className="mt-1.5 text-xs text-amber-400">{wanted.name} is not in the list: it has an owner, or its host does not answer.</p>
-            )}
-            <Hint>Only VMs that nobody has yet. {username} becomes the owner and may also delete it.</Hint>
+      {choices && kind === 'port_forward' && <>
+        {choices.firewalls?.length > 1 && (
+          <Field label="Firewall">
+            <Select
+              value={form.firewallId ?? ''}
+              onChange={(event) => { const fw = choices.firewalls.find((entry) => entry.id === Number(event.target.value)); setForm({ ...form, firewallId: fw.id, externalPort: fw.port ?? '' }); }}
+            >
+              {choices.firewalls.map((fw) => <option key={fw.id} value={fw.id}>{fw.name}{fw.ready ? '' : ' (not possible yet)'}</option>)}
+            </Select>
           </Field>
-        ) : <p className="text-xs text-amber-400">Every VM already has an owner.</p>)}
-
-        {choices?.role && (
-          <p className="text-xs text-gray-300">
-            {username} has the role “{choices.role}”, which decides what they may do. <Link to="/admin/users" className={linkCls}>Change their role</Link> first, then approve this.
-          </p>
         )}
+        {firewall?.ready ? <>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Port outside"><Input mono type="number" min="1" max="65535" required inputMode="numeric" value={form.externalPort ?? ''} onChange={set('externalPort')} /></Field>
+            <Field label="Port in the VM"><Input mono type="number" min="1" max="65535" required inputMode="numeric" value={form.port ?? ''} onChange={set('port')} /></Field>
+          </div>
+          <p className="text-xs text-gray-400">
+            Opens <span className="font-mono text-gray-100">{firewall.externalIp || firewall.name}:{form.externalPort}/{form.protocol}</span> to everybody and leads to <span className="font-mono text-gray-100">{firewall.ip}:{form.port}</span>.
+            {wanted.externalPort && Number(wanted.externalPort) !== firewall.port ? ` Port ${wanted.externalPort} was asked for, but it is taken or reserved.` : ''}
+          </p>
+        </> : (
+          <p className="text-[13px] text-yellow-400">{firewall ? firewall.problem : 'There is no firewall in the portal.'}</p>
+        )}
+        {firewall && <p className="text-[13px]"><TextLink to={`/admin/port-forwarding?vm=${encodeURIComponent(`${request.node}/${request.vmid}`)}`}>Make it by hand</TextLink></p>}
+      </>}
 
-        <Field label={`Answer to ${username}`}>
-          <textarea className="input" rows={2} maxLength={MAX_TEXT} value={answer} onChange={(event) => setAnswer(event.target.value)} />
-          <Hint>Needed to decline, otherwise optional.</Hint>
+      {choices?.networks && (choices.networks.length ? (
+        <Field label="Network">
+          <Select required value={form.vlanId ?? ''} onChange={set('vlanId')}>
+            <option value="" disabled>Choose a network</option>
+            {choices.networks.map((vlan) => <option key={vlan.id} value={vlan.id}>{vlan.name} (VLAN {vlan.tag})</option>)}
+          </Select>
         </Field>
+      ) : <p className="text-[13px] text-yellow-400">{username} already has every network.</p>)}
 
-        <ErrorCallout error={error} fallback="Could not send the answer. Try again." />
-        <div className="flex justify-end gap-2">
-          <Button kind="danger" onClick={() => reply('decline')} disabled={!!busy}>{busy === 'decline' ? 'Declining…' : 'Decline'}</Button>
-          <Button type="submit" kind="primary" disabled={!!busy || !possible}>{busy === 'approve' ? 'Working…' : kind === 'other' ? 'Mark as done' : 'Approve'}</Button>
-        </div>
-      </form>
+      {choices?.vms && (choices.vms.length ? <>
+        {request.vmid && !choices.vms.some((vm) => vm.node === request.node && vm.vmid === request.vmid) && (
+          <p className="text-[13px] text-yellow-400">{wanted.name} is not in the list: it has an owner, or its host does not answer.</p>
+        )}
+        <Field label="VM" hint={`Only VMs that nobody has yet. ${username} becomes the owner and may also delete it.`}>
+          <Select required value={form.vm ?? ''} onChange={set('vm')}>
+            <option value="" disabled>Choose a VM</option>
+            {choices.vms.map((vm) => <option key={`${vm.node}/${vm.vmid}`} value={`${vm.node}/${vm.vmid}`}>{vm.name} ({vm.vmid})</option>)}
+          </Select>
+        </Field>
+      </> : <p className="text-[13px] text-yellow-400">Every VM already has an owner.</p>)}
+
+      {choices?.role && (
+        <p className="text-[13px] text-gray-400">
+          {username} has the role “{choices.role}”, which decides what they may do. <TextLink to="/admin/users">Change their role</TextLink> first, then approve this.
+        </p>
+      )}
+
+      <Field label={`Answer to ${username}`} hint="Needed to decline, otherwise optional.">
+        <Textarea rows={2} maxLength={MAX_TEXT} value={answer} onChange={(event) => setAnswer(event.target.value)} />
+      </Field>
+      <ErrorCallout error={error} fallback="Could not send the answer. Try again." />
     </Modal>
   );
 }

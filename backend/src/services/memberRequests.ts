@@ -145,7 +145,7 @@ export async function grant(req, row: MemberRequest, values: unknown): Promise<{
       // With a role, the switches on the person do nothing.
       if (!(await effectivePermissions(user))[right]) {
         const role = await roleName(user);
-        if (role) throw httpError(409, `${user.username} has the role "${role}", and the role decides what they may do. Change the role on the Users or Roles page, then approve this.`);
+        if (role) throw httpError(409, `${user.username} has the role "${role}", and the role decides what they may do. Change the role on the Members or Roles page, then approve this.`);
         await setUserPermission(req, user.id, right, true);
       }
       return { granted: { right }, path: right === 'can_provision' || right === 'can_create_vms' ? '/provision' : '/dashboard' };

@@ -228,7 +228,7 @@ router.post('/:id/patch-console', async (req, res) => {
   const { hostId } = decodeNodeRef(image.node);
   const host = hostId != null ? await getHost(hostId) : null;
   if (!hostHasSsh(host)) {
-    return res.status(400).json({ error: "Configure SSH for this image's host (Admin → PVE Hosts) — patching runs virt-customize on the host" });
+    return res.status(400).json({ error: "Configure SSH for this image's host (Admin → Proxmox hosts) — patching runs virt-customize on the host" });
   }
 
   const storageId = image.volid.split(':')[0];

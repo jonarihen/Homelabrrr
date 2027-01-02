@@ -69,7 +69,7 @@ test('a port forward is asked for where it is missing, with the VM filled in', a
 
 test('somebody without a VM is shown the way to one', async ({ page }) => {
   const state = await portal(page, '/welcome', { vms: [] });
-  await expect(page.getByRole('heading', { name: 'You have no VM yet' })).toBeVisible();
+  await expect(page.getByText('You have no VM yet')).toBeVisible();
   await page.getByRole('button', { name: 'Ask to create VMs' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ask for permission' });
   await expect(dialog.getByLabel('I want to')).toHaveValue('can_provision');
@@ -87,7 +87,7 @@ test('one\'s own requests with their answers, and taking one back', async ({ pag
   ] });
   await expect(page.getByText('<b>Not bold</b>')).toBeVisible();
   await expect(page.getByText('Declined', { exact: true })).toBeVisible();
-  await expect(page.getByText(/answered 1 Jan 2027, .* by boss/)).toBeVisible();
+  await expect(page.getByText(/answered .+ by boss/).locator('time').last()).toHaveAttribute('datetime', '2027-01-01T12:00:00.000Z');
   await page.getByRole('button', { name: 'Withdraw: Port forward: 25565/tcp to web-01' }).click();
   await expect(page.getByText('Withdrawn', { exact: true })).toBeVisible();
   expect(state.sent[0][0]).toBe('POST /requests/3/withdraw');

@@ -84,26 +84,26 @@ test('vlan_not_synced: names the VLAN and the firewall, and links only for VLAN 
   const t = only({ vlanSyncs: [] });
   assert.equal(t.eligible, false);
   assert.equal(t.blocked.code, 'vlan_not_synced');
-  assert.equal(t.blocked.message, "VLAN office (tag 1001) hasn't been synced to firewall fw-edge yet.");
-  assert.match(t.blocked.action, /An admin needs to sync it/);
+  assert.equal(t.blocked.message, 'The network office (tag 1001) is not on the firewall fw-edge yet.');
+  assert.match(t.blocked.action, /An administrator has to put it there/);
   assert.equal(t.blocked.href, null, 'plain text for non-admins');
 
   const admin = only({ vlanSyncs: [], canManageVlans: true });
   assert.equal(admin.blocked.href, '/admin/vlans');
-  assert.equal(admin.blocked.action, 'Sync it under Networking → VLANs.');
+  assert.equal(admin.blocked.action, 'Put it there under Networking → Networks.');
 });
 
 test('vlan_not_synced: a tag Homelabrrr has never registered degrades to "tag N"', () => {
   const t = only({ vlans: [], vlanSyncs: [], userVlanTags: [] });
   assert.equal(t.blocked.code, 'vlan_not_synced');
-  assert.match(t.blocked.message, /VLAN tag 1001 hasn't been synced/);
+  assert.match(t.blocked.message, /The network tag 1001 is not on/);
 });
 
 test('vlan_not_assigned: a synced VLAN the user does not own is listed, and leaks no interface', () => {
   const t = only({ userVlanTags: [] });
   assert.equal(t.eligible, false);
   assert.equal(t.blocked.code, 'vlan_not_assigned');
-  assert.equal(t.blocked.message, "VLAN office (tag 1001) isn't assigned to you.");
+  assert.equal(t.blocked.message, 'The network office (tag 1001) is not assigned to you.');
   assert.equal(t.blocked.href, null);
   // The create path re-derives dstInterface from this row — it must stay empty.
   assert.equal(t.vlanInterface, '');

@@ -1,22 +1,33 @@
-/* AARIS canonical tokens (aaris-design-language.md §4/§5). The single source
-   for both aaris.css and the frontend (frontend/src/index.css imports it). */
+/* The values of the AARIS design language (aaris-design-language.md), and the only
+   place for them. frontend/tailwind.config.js maps the class names onto these;
+   contrast.test.js checks that every text colour can be read on every surface. */
 :root {
-  --bg:        #0e1014;
-  --bg-raise:  #12151a;
-  --bg-input:  #0b0d11;
-  --ink:       #e9ecef;
-  --muted:     #8b939e;
-  --dim:       #4d545e;
-  --line:      #232830;
-  --line-soft: #1a1e25;
-  --accent:    #ff5a1f;
+  /* Surfaces, from the back to the front */
+  --bg:          #0e1014;
+  --surface:     #15181e;
+  --raised:      #1c2027;
+  --hover:       #242a33;
+
+  /* Lines: between things, and around what can be pressed or typed in */
+  --line:        #2b313b;
+  --line-strong: #434b58;
+
+  /* Text: what people came for, what explains it, and times and counts */
+  --ink:         #e9ecef;
+  --ink-2:       #a9b0bb;
+  --ink-3:       #8b939f;
+
+  /* Orange: what you can do */
+  --accent:       #ff5a1f;
   --accent-hover: #ff7a44;
-  --ok:        #3fd97f;
-  --warning:   #ffb224;
-  --danger:    #e5484d;
+  --accent-text:  #ff8a55;
+
+  /* States, and nothing else */
+  --ok:          #3fd97f;
+  --warning:     #ffb224;
+  --danger:      #e5484d;
+  --danger-text: #f2777b;
 
   --font-sans: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --grid: 48px;
 }

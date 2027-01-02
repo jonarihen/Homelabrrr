@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { buildPolicyGraph, clamp, buildNodePositions, buildLineModels } from './graphLayout.js';
+import { buildPolicyGraph, clamp, buildNodePositions, buildLineModels, meshHeight } from './graphLayout.js';
 
 // Mesh canvas viewport: size, node layout and its animation, drag, pan, zoom,
 // hover and the route popover. `loading` re-runs the canvas listeners once the
 // canvas mounts after the page skeleton.
 export default function usePolicyMesh({ vlans, policies, srcVlan, loading }) {
   const canvasRef = useRef(null);
-  const [canvasSize, setCanvasSize] = useState({ width: 1180, height: 620 });
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 }); // until it has been measured
   const [hoveredLine, setHoveredLine] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
   const [animatedNodePositions, setAnimatedNodePositions] = useState({});
@@ -41,7 +41,7 @@ export default function usePolicyMesh({ vlans, policies, srcVlan, loading }) {
       if (!rect) return;
       setCanvasSize({
         width: Math.max(360, rect.width),
-        height: Math.max(560, rect.height),
+        height: Math.max(360, rect.height),
       });
     };
 
@@ -88,11 +88,13 @@ export default function usePolicyMesh({ vlans, policies, srcVlan, loading }) {
   const graph = useMemo(() => buildPolicyGraph(policies), [policies]);
   const degreeMap = graph.degree;
   const peerMap = graph.peers;
+  const online = useMemo(() => new Set(policies.filter((p) => p.isInternet && p.action === 'accept').map((p) => p.srcVlan?.tag)), [policies]);
   const selectedTag = srcVlan?.tag || null;
   const peerTags = new Set(selectedTag ? Array.from(peerMap.get(selectedTag) || []) : []);
-  const meshMinHeight = Math.max(620, 620 + (Math.max(0, vlans.length - 10) * 30));
+  const meshMinHeight = meshHeight(vlans.length, canvasSize.width);
   const targetNodePositions = useMemo(
-    () => buildNodePositions(vlans, policies, selectedTag, canvasSize.width, canvasSize.height),
+    // Not before the size is known, or every node would first move to its place.
+    () => (canvasSize.width ? buildNodePositions(vlans, policies, selectedTag, canvasSize.width, canvasSize.height) : {}),
     [vlans, policies, selectedTag, canvasSize.width, canvasSize.height]
   );
   const basePositions = Object.keys(animatedNodePositions).length > 0 ? animatedNodePositions : targetNodePositions;
@@ -101,9 +103,6 @@ export default function usePolicyMesh({ vlans, policies, srcVlan, loading }) {
     return { ...basePositions, ...dragOverrides };
   }, [basePositions, dragOverrides]);
   const lines = useMemo(() => buildLineModels(policies, nodePositions, selectedTag), [policies, nodePositions, selectedTag]);
-  const selectedLineCount = selectedTag
-    ? policies.filter(p => p.srcVlan?.tag === selectedTag || p.dstVlan?.tag === selectedTag).length
-    : null;
 
   const handleNodePointerDown = (e, vlan) => {
     // Only primary button
@@ -276,7 +275,7 @@ export default function usePolicyMesh({ vlans, policies, srcVlan, loading }) {
     canvasRef, canvasSize, hoveredLine, setHoveredLine, tooltipPos, setTooltipPos,
     dragOverrides, setDragOverrides, dragRef, panOffset, panRef, zoom,
     linePopover, setLinePopover, searchTerm, setSearchTerm,
-    degreeMap, peerMap, selectedTag, peerTags, meshMinHeight, nodePositions, lines, selectedLineCount,
+    degreeMap, online, peerTags, meshMinHeight, nodePositions, lines,
     handleNodePointerDown, handleCanvasPointerDown, recenterView, zoomBy,
   };
 }

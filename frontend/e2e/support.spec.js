@@ -35,8 +35,8 @@ test('a PayPal return redirect alone never shows success; only a verified captur
   } });
   await page.addInitScript(() => sessionStorage.setItem('paypalPendingIntent', 'intent-1'));
   await page.goto('/support?paypal=one-off');
-  await expect(page.getByRole('status')).toContainText('pending verification');
-  await expect(page.getByText(/verified\. Thank you/)).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'not verified yet' })).toBeVisible();
+  await expect(page.getByText(/is verified\. Thank you/)).toHaveCount(0);
   expect(posts.map((item) => item.path)).toEqual(['/api/payments/one-off/intent-1/capture']);
 });
 
@@ -47,21 +47,35 @@ test('monthly checkout sends only the chosen offered amount, never a plan ID', a
   await page.goto('/support');
   await expect(page.getByText('entirely voluntary')).toBeVisible();
   await page.getByRole('radio', { name: /75,00/ }).click();
-  await page.getByRole('button', { name: 'Review monthly subscription' }).click();
-  await expect(page.getByRole('alert')).toContainText('STOP_BEFORE_REDIRECT');
+  await page.getByRole('button', { name: 'Start at PayPal' }).click();
+  // A code of the server is put into words.
+  await expect(page.getByRole('alert')).toContainText('PayPal could not be opened (stop before redirect).');
   expect(posts).toEqual([{ path: '/api/payments/monthly', body: { environment: 'live', amount: '75.00' } }]);
+});
+
+test('a one-off amount can be typed the Danish way, and a wrong one says so before anything is sent', async ({ page }) => {
+  const posts = await mockSupport(page, { posts: { '/api/payments/one-off': { status: 400, json: { error: 'AMOUNT_OUT_OF_RANGE' } } } });
+  await page.goto('/support');
+  const amount = page.getByLabel('Amount in kroner', { exact: true });
+  await amount.fill('abc');
+  await expect(page.getByRole('alert')).toContainText('Write it like 50 or 50,50.');
+  await expect(page.getByRole('button', { name: 'Continue to PayPal' })).toBeDisabled();
+  await amount.fill('1000,5');
+  await page.getByRole('button', { name: 'Continue to PayPal' }).click();
+  await expect(page.getByRole('alert')).toContainText('The amount is too small or too large.');
+  expect(posts).toEqual([{ path: '/api/payments/one-off', body: { amount: '1000.50', environment: 'live' } }]);
 });
 
 test('a bank-transfer report is shown as awaiting confirmation, not as a contribution', async ({ page }) => {
   await mockSupport(page, { history: { manualReports: [{ id: 1, amountOre: 25000, reference: 'BANK-REF-1', receivedAt: '2026-10-08T00:00:00Z', status: 'reported' }] } });
   await page.goto('/support');
-  await expect(page.getByText('awaiting confirmation')).toBeVisible();
-  await expect(page.getByText('No verified contributions recorded.')).toBeVisible();
+  await expect(page.getByRole('row', { name: /BANK-REF-1/ })).toContainText('Waits for the owner');
+  await expect(page.getByText('No payments counted yet')).toBeVisible();
 });
 
 test('the Ko-fi link is shown only when Ko-fi is enabled', async ({ page }) => {
   const kofiLink = page.getByRole('link', { name: /Ko-fi page/ });
-  const unavailable = page.getByText('Online contributions are currently unavailable.');
+  const unavailable = page.getByText('There is no way to contribute right now.');
 
   // An older status answer without the Ko-fi block: PayPal only, as before.
   await mockSupport(page);
@@ -74,21 +88,21 @@ test('the Ko-fi link is shown only when Ko-fi is enabled', async ({ page }) => {
   // answer) is still offered, so the page is not "unavailable".
   await mockSupport(page, { status: { configured: false, checkoutEnabled: false, monthlyAvailable: false, monthlyOptions: [], kofi: { enabled: false, pageUrl: null } } });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Paid by bank transfer?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bank transfer', exact: true })).toBeVisible();
   await expect(unavailable).toHaveCount(0);
   await expect(kofiLink).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'One-off contribution' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Support via Ko-fi' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Ko-fi', exact: true })).toHaveCount(0);
 
   // Ko-fi disabled but an email saved earlier: it stays listed and removable; nothing new can be added.
   await mockSupport(page, { status: { configured: false, checkoutEnabled: false, monthlyAvailable: false, monthlyOptions: [], kofi: { enabled: false, pageUrl: null } },
     history: { kofiEmails: [{ id: 5, emailHint: 'a•••@example.dk', addedAt: '2026-11-03T10:00:00Z', removable: true, verified: false }] } });
   await page.reload();
-  const saved = page.locator('section', { has: page.getByRole('heading', { name: 'Support via Ko-fi' }) });
+  const saved = page.locator('section', { has: page.getByRole('heading', { name: 'Ko-fi', exact: true }) });
   await expect(saved.getByText('a•••@example.dk')).toBeVisible();
-  await expect(saved.getByText("awaiting the owner's confirmation")).toBeVisible();
+  await expect(saved.getByText('The owner confirms it with your first payment from it.')).toBeVisible();
   await expect(saved.getByRole('button', { name: 'Remove' })).toBeVisible();
-  await expect(saved.getByLabel('Email used on Ko-fi')).toHaveCount(0);
+  await expect(saved.getByLabel('Email you use on Ko-fi')).toHaveCount(0);
   await expect(kofiLink).toHaveCount(0);
 
   // Ko-fi enabled: an external link, the matching rules, and the member's own Ko-fi payments.
@@ -105,25 +119,25 @@ test('the Ko-fi link is shown only when Ko-fi is enabled', async ({ page }) => {
   await expect(kofiLink).toHaveAttribute('target', '_blank');
   await expect(kofiLink).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(unavailable).toHaveCount(0);
-  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Support via Ko-fi' }) });
-  for (const copy of [/voluntary/, /same email address on Ko-fi every time/, /owner matches your first payment by hand/,
-    /once the owner has confirmed the actual fee/, /another currency are counted at the DKK amount the owner actually received/,
-    /Do not also report a Ko-fi payment as a bank transfer/]) await expect(card.getByText(copy)).toBeVisible();
-  const historyCard = page.locator('section', { has: page.getByRole('heading', { name: 'Your contribution history' }) });
-  await expect(historyCard.getByText(/actual payment fees/)).toBeVisible();
-  await expect(historyCard.getByRole('listitem').filter({ hasText: '50,00' })).toContainText('awaiting fee confirmation');
-  await expect(historyCard.getByRole('listitem').filter({ hasText: '37,25' })).toContainText('counted');
+  const card = page.locator('section', { has: page.getByRole('heading', { name: 'Ko-fi', exact: true }) });
+  for (const copy of [/same email address on Ko-fi every time/, /owner matches your first payment by hand/, /once the owner knows the actual fee/,
+    /Another currency counts with the kroner that really arrived/, /Do not also report it as a bank transfer/]) await expect(card.getByText(copy)).toBeVisible();
+  await expect(page.getByText(/entirely voluntary/)).toBeVisible();
+  await expect(page.getByRole('row', { name: /Ko-fi donation/ })).toContainText('50,00');
+  await expect(page.getByRole('row', { name: /Ko-fi donation/ })).toContainText('Waits until the owner knows the fee');
+  await expect(page.getByRole('row', { name: /Ko-fi subscription/ })).toContainText('37,25');
+  await expect(page.getByRole('row', { name: /Ko-fi subscription/ })).toContainText('Counted');
   // A Ko-fi payment awaiting its fee is not yet a verified contribution.
-  await expect(historyCard.getByText('No verified contributions recorded.')).toBeVisible();
+  await expect(page.getByText('No payments counted yet')).toBeVisible();
 });
 
 test('PayPal that is configured but not switched on shows no PayPal cards', async ({ page }) => {
   await mockSupport(page, { status: { configured: true, checkoutEnabled: false, monthlyAvailable: false, bankTransfer: { enabled: true }, showSupport: true } });
   await page.goto('/support');
-  await expect(page.getByRole('heading', { name: 'Paid by bank transfer?' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bank transfer', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'One-off contribution' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Optional monthly contribution' })).toHaveCount(0);
-  await expect(page.getByText('Online contributions are currently unavailable.')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Monthly contribution', exact: true })).toHaveCount(0);
+  await expect(page.getByText('There is no way to contribute right now.')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Support the Lab' })).toBeVisible();
 });
 
@@ -133,15 +147,13 @@ test('bank transfer disabled hides the report form but keeps earlier reports', a
   await page.goto('/support');
   await expect(page.getByRole('heading', { name: 'One-off contribution' })).toBeVisible();
   await expect(form).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Paid by bank transfer?' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Bank transfer reports' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Bank transfer', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Reported and Ko-fi payments' })).toHaveCount(0);
 
   await mockSupport(page, { status: { bankTransfer: { enabled: false }, showSupport: true },
     history: { manualReports: [{ id: 1, amountOre: 25000, reference: 'BANK-REF-1', receivedAt: '2026-10-08T00:00:00Z', status: 'reported' }] } });
   await page.reload();
-  const reports = page.locator('section', { has: page.getByRole('heading', { name: 'Bank transfer reports' }) });
-  await expect(reports.getByText('BANK-REF-1')).toBeVisible();
-  await expect(reports.getByText('awaiting confirmation')).toBeVisible();
+  await expect(page.getByRole('row', { name: /BANK-REF-1/ })).toContainText('Waits for the owner');
   await expect(form).toHaveCount(0);
   await expect(page.getByLabel('Bank reference')).toHaveCount(0);
 });
@@ -149,11 +161,11 @@ test('bank transfer disabled hides the report form but keeps earlier reports', a
 test('a report refused because bank transfer was switched off gets a readable message', async ({ page }) => {
   await mockSupport(page, { posts: { '/api/payments/manual-reports': { status: 403, json: { error: 'BANK_TRANSFER_DISABLED' } } } });
   await page.goto('/support');
-  await page.getByLabel('Amount · DKK').last().fill('250.00');
+  await page.getByLabel('Transferred amount in kroner').fill('250,00');
   await page.getByLabel('Bank reference').fill('BANK-REF-2');
   await page.getByLabel('Date sent').fill('2026-10-08');
   await page.getByRole('button', { name: 'Report transfer' }).click();
-  await expect(page.getByRole('alert')).toContainText('Bank transfer reports are currently switched off');
+  await expect(page.getByRole('alert')).toContainText('Bank transfer reports are switched off right now');
   await expect(page.getByRole('alert')).not.toContainText('BANK_TRANSFER_DISABLED');
 });
 
@@ -162,11 +174,11 @@ test('with every method disabled the page says so, offers nothing, and the sideb
   await mockSupport(page, { status: allOff });
   await page.goto('/support');
   await expect(page).toHaveURL(/\/support$/);
-  await expect(page.getByText('Online contributions are currently unavailable.')).toBeVisible();
-  for (const name of ['One-off contribution', 'Optional monthly contribution', 'Support via Ko-fi', 'Paid by bank transfer?', 'Bank transfer reports']) await expect(page.getByRole('heading', { name })).toHaveCount(0);
+  await expect(page.getByText('There is no way to contribute right now.')).toBeVisible();
+  for (const name of ['One-off contribution', 'Monthly contribution', 'Ko-fi', 'Bank transfer', 'Reported and Ko-fi payments']) await expect(page.getByRole('heading', { name, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Report transfer' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Your subscriptions' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Your contribution history' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your monthly contribution' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your counted payments' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Support the Lab' })).toHaveCount(0);
 
   // A member with a subscription left to manage keeps the entry and can still cancel.
@@ -174,5 +186,18 @@ test('with every method disabled the page says so, offers nothing, and the sideb
     history: { subscriptions: [{ id: 'sub-1', amountOre: 2500, status: 'ACTIVE', environment: 'live', nextBillingAt: '2026-12-01T00:00:00Z' }] } });
   await page.reload();
   await expect(page.getByRole('link', { name: 'Support the Lab' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel subscription' }).click();
+  await expect(page.getByRole('dialog', { name: 'Cancel your monthly contribution?' })).toContainText('PayPal may still take a payment of 25,00 kr. that is already due.');
+  await page.getByRole('button', { name: 'Keep it' }).click();
   await expect(page.getByRole('button', { name: 'Cancel subscription' })).toBeEnabled();
+});
+
+test('the page does not scroll sideways on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await mockSupport(page, { status: { kofi: { enabled: true, pageUrl: 'https://ko-fi.com/aarislab' } }, history: {
+    subscriptions: [{ id: 'sub-1', amountOre: 2500, status: 'ACTIVE', environment: 'live', nextBillingAt: '2026-12-01T00:00:00Z' }],
+    postings: [{ postingKind: 'gross', effectiveAt: '2026-10-08T00:00:00Z', amountOre: 5000, environment: 'live' }] } });
+  await page.goto('/support');
+  await expect(page.getByRole('row', { name: /Contribution/ })).toBeVisible();
+  expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('main').scrollWidth) <= window.innerWidth)).toBe(true);
 });

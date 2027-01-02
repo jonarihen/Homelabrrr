@@ -1,5 +1,6 @@
 // Adding a member: the choices of the form, the request made of them, and the text
 // that is sent to the new member. Pure, see components/members/AddMember.jsx.
+import { day } from './dates.js';
 import { vmIdentityKey } from './nodeRef.js';
 
 // Easy to read out and to type: no 0/O, 1/l/I. Four groups of five, about 115 bits.
@@ -96,8 +97,6 @@ export function givenTo({ preset, requires2fa }, roles) {
     ['Two-factor sign-in', requires2fa ? 'Required' : ''],
   ].filter(([, text]) => text);
 }
-
-const day = (date) => new Date(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** The message for the new member: how to get in, what they have, and where to start. */
 export function memberText({ made, way, username, password, origin, roles }) {

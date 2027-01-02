@@ -1,12 +1,14 @@
-import { servicePalette } from './services.js';
+import { kindOf } from './services.js';
 
-const NODE_CARD_SIZE = 160;
-const NODE_SAFETY_PADDING = 26;
-const MIN_NODE_SPACING = 172;
-const NODE_COLLISION_GAP = 18;
-export const MUTED_LINE_OPACITY = 0.44;
-export const MUTED_NODE_OPACITY = 0.68;
+export const NODE_WIDTH = 168;
+export const NODE_HEIGHT = 80;
+const NODE_SAFETY_PADDING = 20;
+const MIN_NODE_SPACING = 180;
+const NODE_COLLISION_GAP = 32; // enough to see a line between two
+export const MUTED_LINE_OPACITY = 0.3;
 
+/** High enough that every node finds a place of its own at this width. */
+export const meshHeight = (count, width) => Math.max(400, Math.ceil((count * (NODE_WIDTH + NODE_COLLISION_GAP) * (NODE_HEIGHT + NODE_COLLISION_GAP) * 1.8) / Math.max(width, 360)));
 
 export function buildPolicyGraph(policies) {
   const degree = new Map();
@@ -91,15 +93,14 @@ export function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-function resolveSquareCollisions(initialPositions, width, height, fixedTags = new Set()) {
+function resolveCollisions(initialPositions, width, height, fixedTags = new Set()) {
   const tags = Object.keys(initialPositions);
   if (tags.length <= 1) return initialPositions;
 
-  const half = NODE_CARD_SIZE / 2;
-  const minX = half + NODE_SAFETY_PADDING;
-  const maxX = Math.max(minX, width - half - NODE_SAFETY_PADDING);
-  const minY = half + NODE_SAFETY_PADDING;
-  const maxY = Math.max(minY, height - half - NODE_SAFETY_PADDING);
+  const minX = (NODE_WIDTH / 2) + NODE_SAFETY_PADDING;
+  const maxX = Math.max(minX, width - minX);
+  const minY = (NODE_HEIGHT / 2) + NODE_SAFETY_PADDING;
+  const maxY = Math.max(minY, height - minY);
 
   const positions = Object.fromEntries(
     tags.map(tag => [
@@ -123,8 +124,8 @@ function resolveSquareCollisions(initialPositions, width, height, fixedTags = ne
         const b = positions[tagB];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const overlapX = (NODE_CARD_SIZE + NODE_COLLISION_GAP) - Math.abs(dx);
-        const overlapY = (NODE_CARD_SIZE + NODE_COLLISION_GAP) - Math.abs(dy);
+        const overlapX = (NODE_WIDTH + NODE_COLLISION_GAP) - Math.abs(dx);
+        const overlapY = (NODE_HEIGHT + NODE_COLLISION_GAP) - Math.abs(dy);
 
         if (overlapX <= 0 || overlapY <= 0) continue;
 
@@ -188,13 +189,13 @@ export function buildNodePositions(vlans, policies, srcTag, width, height) {
 
   const cx = width / 2;
   const cy = height / 2;
-  const safeRadiusX = Math.max(120, (width / 2) - ((NODE_CARD_SIZE / 2) + NODE_SAFETY_PADDING));
-  const safeRadiusY = Math.max(100, (height / 2) - ((NODE_CARD_SIZE / 2) + NODE_SAFETY_PADDING));
+  const safeRadiusX = Math.max(120, (width / 2) - ((NODE_WIDTH / 2) + NODE_SAFETY_PADDING));
+  const safeRadiusY = Math.max(100, (height / 2) - ((NODE_HEIGHT / 2) + NODE_SAFETY_PADDING));
   const positions = {};
 
   if (sortedTags.length === 1) {
     positions[sortedTags[0]] = { x: cx, y: cy };
-    return resolveSquareCollisions(positions, width, height);
+    return resolveCollisions(positions, width, height);
   }
 
   if (srcTag) {
@@ -236,7 +237,7 @@ export function buildNodePositions(vlans, policies, srcTag, width, height) {
       positions[tag] = { x, y };
     });
 
-    return resolveSquareCollisions(positions, width, height, new Set([String(srcTag)]));
+    return resolveCollisions(positions, width, height, new Set([String(srcTag)]));
   }
 
   if (sortedTags.length <= 4) {
@@ -249,7 +250,7 @@ export function buildNodePositions(vlans, policies, srcTag, width, height) {
     ).forEach(({ tag, x, y }) => {
       positions[tag] = { x, y };
     });
-    return resolveSquareCollisions(positions, width, height);
+    return resolveCollisions(positions, width, height);
   }
 
   const innerCount = Math.max(2, Math.ceil(sortedTags.length / 3));
@@ -280,7 +281,22 @@ export function buildNodePositions(vlans, policies, srcTag, width, height) {
     positions[tag] = { x, y };
   });
 
-  return resolveSquareCollisions(positions, width, height);
+  return resolveCollisions(positions, width, height);
+}
+
+// Where the arrow of a line goes: the middle of the part that no node covers.
+function arrowOn(src, control, dst) {
+  const at = (t) => ({
+    x: ((1 - t) ** 2 * src.x) + (2 * (1 - t) * t * control.x) + (t ** 2 * dst.x),
+    y: ((1 - t) ** 2 * src.y) + (2 * (1 - t) * t * control.y) + (t ** 2 * dst.y),
+  });
+  const under = (node, t) => { const p = at(t); return Math.abs(p.x - node.x) < NODE_WIDTH / 2 && Math.abs(p.y - node.y) < NODE_HEIGHT / 2; };
+  let [from, to] = [0, 1];
+  while (from < 0.5 && under(src, from)) from += 0.02;
+  while (to > 0.5 && under(dst, to)) to -= 0.02;
+  const t = (from + to) / 2;
+  const [before, after] = [at(t - 0.02), at(t + 0.02)];
+  return { ...at(t), angle: (Math.atan2(after.y - before.y, after.x - before.x) * 180) / Math.PI };
 }
 
 export function buildLineModels(policies, positions, srcTag) {
@@ -296,8 +312,10 @@ export function buildLineModels(policies, positions, srcTag) {
       const dx = dst.x - src.x;
       const dy = dst.y - src.y;
       const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
+      // The same side for both directions of a pair, or their lines would cover each other.
+      const side = p.srcVlan.tag < p.dstVlan.tag ? 1 : -1;
+      const nx = (-dy / len) * side;
+      const ny = (dx / len) * side;
       const midX = (src.x + dst.x) / 2;
       const midY = (src.y + dst.y) / 2;
       const pairKey = [p.srcVlan.tag, p.dstVlan.tag].sort((a, b) => a - b).join('-');
@@ -316,17 +334,14 @@ export function buildLineModels(policies, positions, srcTag) {
       return {
         id: p.policyid,
         pathD: `M ${src.x} ${src.y} Q ${controlX} ${controlY} ${dst.x} ${dst.y}`,
-        srcX: src.x,
-        srcY: src.y,
-        dstX: dst.x,
-        dstY: dst.y,
+        arrow: arrowOn(src, { x: controlX, y: controlY }, dst),
         srcName: p.srcVlan.name,
         dstName: p.dstVlan.name,
         srcTag: p.srcVlan.tag,
         dstTag: p.dstVlan.tag,
         action: p.action,
         services: p.service || [],
-        colors: servicePalette(p.service, p.action),
+        kind: kindOf(p),
         isFocused: !srcTag || p.srcVlan.tag === srcTag || p.dstVlan.tag === srcTag,
       };
     })

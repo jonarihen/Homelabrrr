@@ -230,7 +230,7 @@ test.describe('the path field', () => {
     await page.goto('/dashboard');
     const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('recentFolders')).length);
     expect(await kept()).toBe(1);
-    await page.getByRole('button', { name: 'Logout' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await expect.poll(kept).toBe(0);
   });
 
@@ -299,7 +299,7 @@ test.describe('the editor', () => {
     await page.getByRole('tab', { name: /Shell/ }).click();
     await page.getByRole('button', { name: 'Files', exact: true }).last().click();
     await expect(editor(page)).toHaveValue('changed');
-    await page.getByRole('button', { name: 'Back to My VMs' }).click();
+    await page.getByRole('link', { name: 'Back to My VMs' }).click();
     await expect(dialog).toContainText('changes that are not saved yet');
     await dialog.getByRole('button', { name: 'Discard changes' }).click();
     await expect(page).toHaveURL(/dashboard/);

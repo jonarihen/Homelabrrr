@@ -1,46 +1,37 @@
-import { Button, Rows } from '../../../components/sections.jsx';
+import Field, { Select } from '../../../components/Field.jsx';
+import Status from '../../../components/Status.jsx';
+import { Button, Row, Rows } from '../../../components/sections.jsx';
 import { describeServices } from './services.js';
 import { reachFrom } from './reachable.js';
 
-// The mesh needs room for its circles, so a phone gets the same as a list:
-// choose a network, see what it may reach, allow more or delete.
-export default function PolicyList({ vlans, policies, srcVlan, loading, onSource, onAllow, onDelete }) {
-  if (vlans.length === 0) {
-    return <p className="mt-5 text-sm text-gray-400">{loading ? 'Loading…' : 'No VLANs are synced to this firewall yet. Sync them on the VLANs page first.'}</p>;
-  }
+// The map in words: choose a network, see what it may reach, allow more or delete.
+// It stands beside the map, and on a phone in its place, where its circles have no room.
+export default function PolicyList({ vlans, policies, srcVlan, hint, onSource, onAllow, onDelete }) {
   return (
-    <div className="mt-5 space-y-4">
-      <label className="block">
-        <span className="mb-1.5 block text-xs text-gray-400">From network</span>
-        <select value={srcVlan?.tag ?? ''} onChange={(e) => onSource(vlans.find((v) => String(v.tag) === e.target.value) || null)} className="input">
+    <div className="space-y-4">
+      <Field label="From network" hint={!srcVlan && hint}>
+        <Select value={srcVlan?.tag ?? ''} onChange={(e) => onSource(vlans.find((v) => String(v.tag) === e.target.value) || null)}>
           <option value="">Choose a network…</option>
           {vlans.map((v) => <option key={v.tag} value={v.tag}>{v.name} (VLAN {v.tag})</option>)}
-        </select>
-      </label>
+        </Select>
+      </Field>
       {srcVlan && (
         <section className="space-y-2" aria-label={`What ${srcVlan.name} may reach`}>
-          <h2 className="text-sm text-gray-100">What {srcVlan.name} may reach</h2>
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="min-w-0 break-words text-[15px] font-semibold text-gray-100">What {srcVlan.name} may reach</h2>
+            <Button size="small" kind="quiet" onClick={() => onSource(null)}>Clear</Button>
+          </div>
           <Rows>
-            {reachFrom(srcVlan, vlans, policies).map((target) => (
-              <div key={target.key} className="space-y-2 px-4 py-3">
-                <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-100">
-                  {target.name}
-                  {target.vlan && <span className="font-mono text-xs text-gray-400">{target.vlan.fwSubnet}</span>}
-                </p>
-                {target.policies.map((p) => (
-                  <div key={p.policyid} className="flex items-center justify-between gap-3">
-                    <span className={`text-xs ${p.action === 'accept' ? 'text-green-400' : 'text-red-400'}`}>{p.action === 'accept' ? 'Allowed' : 'Blocked'}: {describeServices(p.service)}</span>
-                    {!p.isInternet && <Button kind="danger" onClick={() => onDelete(p.policyid)} aria-label={`Delete the policy to ${target.name}`}>Delete</Button>}
-                  </div>
-                ))}
-                {target.policies.length === 0 && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-gray-400">No policy</span>
-                    {target.vlan && <Button onClick={() => onAllow(target.vlan)} aria-label={`Allow ${target.name}`}>Allow…</Button>}
-                  </div>
-                )}
-              </div>
-            ))}
+            {reachFrom(srcVlan, vlans, policies).flatMap((target) => (target.policies.length ? target.policies : [null]).map((p) => (
+              <Row
+                key={`${target.key}-${p?.policyid ?? ''}`}
+                title={<>{target.name}{target.vlan && <span className="ml-2 font-mono text-xs text-gray-400">{target.vlan.fwSubnet}</span>}</>}
+                about={p ? <Status tone={p.action === 'accept' ? 'ok' : 'danger'} className="items-baseline whitespace-normal!">{p.action === 'accept' ? 'Allowed' : 'Blocked'}: {describeServices(p.service)}</Status> : <Status>Not allowed</Status>}
+              >
+                {p && !p.isInternet && <Button size="small" kind="danger" onClick={() => onDelete(p.policyid)} aria-label={`Delete the rule to ${target.name}`}>Delete</Button>}
+                {!p && target.vlan && <Button size="small" onClick={() => onAllow(target.vlan)} aria-label={`Allow ${target.name}`}>Allow…</Button>}
+              </Row>
+            )))}
           </Rows>
         </section>
       )}

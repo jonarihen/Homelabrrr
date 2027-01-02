@@ -23,10 +23,10 @@ export const LIMITS = [
 ];
 
 export const STATES = {
-  open: { label: 'Waiting for an answer', led: 'aaris-led--off' },
-  approved: { label: 'Approved', led: 'aaris-led--ok' },
-  declined: { label: 'Declined', led: 'aaris-led--error' },
-  withdrawn: { label: 'Withdrawn', led: 'aaris-led--off' },
+  open: { label: 'Waiting for an answer', tone: 'off' },
+  approved: { label: 'Approved', tone: 'ok' },
+  declined: { label: 'Declined', tone: 'danger' },
+  withdrawn: { label: 'Withdrawn', tone: 'off' },
 };
 
 export const MAX_TEXT = 500;
@@ -58,5 +58,3 @@ export function bestMatch(list, name) {
   return list.find((entry) => entry.name.toLowerCase() === wanted)
     || list.find((entry) => String(entry.vmid ?? entry.tag) === wanted || entry.name.toLowerCase().includes(wanted) || wanted.includes(entry.name.toLowerCase()));
 }
-
-export const when = (value) => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });

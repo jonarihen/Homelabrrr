@@ -1,11 +1,12 @@
+import { localTime, modeLabel as shortMode } from './energyView.js';
+
 // Pure helpers for the Hardware → Power policy panel. Kept out of the JSX so
 // the request shape and status wording are unit-tested.
 
-export const POWER_MODES = [['low', 'Static Low Power'], ['dynamic', 'Dynamic / Balanced'], ['high', 'Static High Performance']];
+// With the names the iLO uses, for choosing one. Everywhere else the short word is enough.
+export const POWER_MODES = [['low', 'Low (Static Low Power)'], ['dynamic', 'Dynamic (Balanced)'], ['high', 'High (Static High Performance)']];
 
-export function modeLabel(mode) {
-  return POWER_MODES.find(([value]) => value === mode)?.[1] || 'No automatic change';
-}
+export const modeLabel = (mode) => (mode ? shortMode(mode) : 'No automatic change');
 
 // Only allowlisted fields go to the server, and an unset price-only default
 // is omitted rather than silently defaulted. Thresholds stay as typed
@@ -37,16 +38,16 @@ export function policyRequest(draft) {
 }
 
 const OUTCOME_TEXT = {
-  verified: 'Verified', already_set: 'Already in mode', unknown: 'Unverified (will be re-read before any retry)',
-  failed: 'Failed', stale: 'Cancelled (policy changed before dispatch)', unavailable: 'Host not running',
-  read_failed: 'iLO unreadable', host_not_running: 'Host off or booting', policy_invalid: 'Stored policy invalid',
-  not_applied: 'Not applied', reachable: 'Reachable', drift_resumed: 'Resumed after external change',
-  drift_hold_released: 'Hold released at weekly boundary', requested: 'Requested (in flight)',
+  verified: 'Verified', already_set: 'Was already in that mode', unknown: 'Unverified, read again before the next try',
+  failed: 'Failed', stale: 'Cancelled, the policy changed first', unavailable: 'The host is not running',
+  read_failed: 'The iLO could not be read', host_not_running: 'The host is off or starting', policy_invalid: 'The saved policy is not valid',
+  not_applied: 'Not applied', reachable: 'Reachable', drift_resumed: 'Resumed after a change on the iLO',
+  drift_hold_released: 'Resumed with the weekly schedule', requested: 'Sent, waiting for the answer',
 };
 
 export function outcomeLabel(outcome) {
   if (!outcome) return 'None yet';
-  if (outcome.startsWith('external_drift:')) return `External change to ${modeLabel(outcome.slice(15))}`;
+  if (outcome.startsWith('external_drift:')) return `Changed on the iLO to ${modeLabel(outcome.slice(15))}`;
   return OUTCOME_TEXT[outcome] || outcome.replaceAll('_', ' ');
 }
 
@@ -57,14 +58,14 @@ export function controlStatusLines(policy, nowMs = Date.now()) {
   if (!policy) return lines;
   if (policy.driftHold) {
     lines.push({ tone: 'warning', text: policy.driftHoldUntil
-      ? `External iLO change: automatic writes held until the next weekly boundary (${new Date(policy.driftHoldUntil).toISOString()}).`
-      : 'External iLO change: automatic writes held until you resume.' });
+      ? `The mode was changed on the iLO itself. Automation waits until the next change of the weekly schedule (${localTime(policy.driftHoldUntil)}), or until you resume it.`
+      : 'The mode was changed on the iLO itself. Automation waits until you resume it.' });
   }
-  if (policy.pendingTarget) lines.push({ tone: 'warning', text: `A ${modeLabel(policy.pendingTarget)} request is unverified; the next check reads the mode before any retry.` });
+  if (policy.pendingTarget) lines.push({ tone: 'warning', text: `The change to ${modeLabel(policy.pendingTarget)} is unverified. The next check reads the mode before anything is tried again.` });
   if (policy.nextAttemptAt && Date.parse(policy.nextAttemptAt) > nowMs) {
-    lines.push({ tone: 'warning', text: `${policy.failureCount || 0} consecutive problem(s); next automatic attempt after ${new Date(policy.nextAttemptAt).toISOString()}.` });
+    lines.push({ tone: 'warning', text: `${policy.failureCount || 0} problem${policy.failureCount === 1 ? '' : 's'} in a row. The next automatic try is after ${localTime(policy.nextAttemptAt)}.` });
   }
-  if (policy.lastError) lines.push({ tone: 'error', text: `Last problem: ${String(policy.lastError).replaceAll('_', ' ')}` });
-  if (policy.actionInFlight) lines.push({ tone: 'info', text: 'A hardware action is in flight; edits wait until it finishes.' });
+  if (policy.lastError) lines.push({ tone: 'error', text: `Last problem: ${String(policy.lastError).replaceAll('_', ' ')}.` });
+  if (policy.actionInFlight) lines.push({ tone: 'info', text: 'The server is changing its mode right now. Save again when it is done.' });
   return lines;
 }

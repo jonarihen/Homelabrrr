@@ -26,7 +26,7 @@ export default function AttentionSection({ vm, agent, base, busy, onRenewLease }
       <Rows>
         {shown.map((problem) => (
           <ProblemRow key={problem.kind} problem={problem} base={base}>
-            {problem.kind === 'lease' && state.canChange && <Button kind="primary" onClick={onRenewLease} disabled={busy}>Renew lease</Button>}
+            {problem.kind === 'lease' && state.canChange && <Button kind={vm.status === 'running' ? 'primary' : 'plain'} onClick={onRenewLease} disabled={busy}>Renew lease</Button>}
           </ProblemRow>
         ))}
       </Rows>

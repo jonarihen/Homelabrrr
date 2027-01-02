@@ -53,13 +53,13 @@ test('start with the host is switched on and off, and a refusal is explained', a
 test('a reboot is planned once or repeating, and removed again', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-12-30T10:00:00Z'));
   const seen = await openPower(page);
-  await expect(page.getByText('None planned.')).toBeVisible();
+  await expect(page.getByText('No reboots planned')).toBeVisible();
   await page.getByRole('button', { name: 'Schedule a reboot' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByLabel('Date and time (your time)')).toHaveValue('2026-12-31T03:00');
   await dialog.getByRole('button', { name: 'Schedule reboot' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/^Once, Thu,? 31 Dec,? 03:00$/)).toBeVisible();
+  await expect(page.getByText('Once, 31 Dec 2026, 03:00')).toBeVisible();
 
   await page.getByRole('button', { name: 'Schedule a reboot' }).click();
   await dialog.getByRole('button', { name: 'Repeating' }).click();
@@ -81,7 +81,7 @@ test('a reboot is planned once or repeating, and removed again', async ({ page }
 test('the result of a reboot shows up while the tab is open', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-30T10:00:00Z') });
   const seen = await openPower(page);
-  await expect(page.getByText('None planned.')).toBeVisible();
+  await expect(page.getByText('No reboots planned')).toBeVisible();
   const row = { id: 1, repeats: false, nextRunAt: null, lastRunAt: '2026-12-30T10:00:00Z', lastResult: 'running', lastError: '', force: false };
   seen.reboots = [row];
   await page.clock.runFor(15100);
@@ -93,7 +93,7 @@ test('the result of a reboot shows up while the tab is open', async ({ page }) =
 
 test('viewers see the plan without buttons, and containers have no reset', async ({ page }) => {
   await openPower(page, { canEdit: false });
-  await expect(page.getByText('None planned.')).toBeVisible();
+  await expect(page.getByText('No reboots planned')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Schedule a reboot' })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await openPower(page, { type: 'lxc' });

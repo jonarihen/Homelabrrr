@@ -1,6 +1,6 @@
 export function FolderIcon({ className = 'h-4 w-4' }) {
   return (
-    <svg aria-hidden="true" className={`${className} shrink-0 text-yellow-500`} fill="currentColor" viewBox="0 0 24 24">
+    <svg aria-hidden="true" className={`${className} shrink-0 text-gray-400`} fill="currentColor" viewBox="0 0 24 24">
       <path d="M19.5 21a3 3 0 003-3v-4.5a3 3 0 00-3-3h-15a3 3 0 00-3 3V18a3 3 0 003 3h15zM1.5 10.146V6a3 3 0 013-3h5.379a2.25 2.25 0 011.59.659l2.122 2.121c.14.141.331.22.53.22H19.5a3 3 0 013 3v1.146A4.483 4.483 0 0019.5 9h-15a4.483 4.483 0 00-3 1.146z" />
     </svg>
   );
@@ -23,10 +23,5 @@ export const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
 };
 
-export function IconButton({ label, icon, className = '', ...props }) {
-  return (
-    <button type="button" aria-label={label} title={label} {...props} className={`flex h-8 w-8 shrink-0 items-center justify-center text-gray-400 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-40 pointer-coarse:h-11 pointer-coarse:w-11 ${className}`}>
-      <svg aria-hidden="true" className="h-4 w-4 pointer-coarse:h-5 pointer-coarse:w-5" fill="none" stroke="currentColor" strokeWidth="1.75" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={icon} /></svg>
-    </button>
-  );
-}
+/** For an IconButton here: a finger gets a larger icon on the larger button. */
+export const FINGER_ICON = 'pointer-coarse:[&>svg]:h-5 pointer-coarse:[&>svg]:w-5';

@@ -196,7 +196,7 @@ for (const [name, url] of shots) {
   test(name, async ({ page }) => {
     await page.goto(url);
     await page.waitForLoadState('networkidle');
-    if (name === 'deploy') await page.getByRole('button', { name: /Ubuntu 24.04/ }).click();
+    if (name === 'deploy') await page.getByRole('radio', { name: /Ubuntu 24.04/ }).check();
     await page.waitForTimeout(800);
     await page.screenshot({ path: path.join(OUT, `${name}.png`) });
   });

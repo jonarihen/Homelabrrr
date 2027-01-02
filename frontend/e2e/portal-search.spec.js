@@ -89,11 +89,11 @@ test('results stay in place while the list is loaded again, and a failure leaves
   await page.keyboard.press('Control+k');
   await expect(dialog(page).getByRole('alert')).toContainText('Only pages are found.');
   await box(page).fill('audit');
-  await expect(options(page).first()).toContainText('Audit Log');
+  await expect(options(page).first()).toContainText('Audit log');
   answer = (route) => route.fulfill({ json: index });
   await dialog(page).getByRole('button', { name: 'Try again' }).click();
   await box(page).fill('tobias');
-  await expect(options(page).first()).toContainText('User, Member, 1 VM');
+  await expect(options(page).first()).toContainText('Member, role Member, 1 VM');
 });
 
 test('a member finds their pages and nothing of the administration', async ({ page }) => {

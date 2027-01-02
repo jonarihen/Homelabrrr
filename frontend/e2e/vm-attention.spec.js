@@ -58,7 +58,7 @@ test('the overview lists what needs attention, the rest behind a button, each wi
 
 test('with nothing wrong the overview says nothing', async ({ page }) => {
   await open(page, '/welcome');
-  await expect(page.getByText('System status')).toBeVisible();
+  await expect(page.getByText('The lab is up')).toBeVisible();
   await expect(page.getByText('Needs attention')).toHaveCount(0);
 });
 

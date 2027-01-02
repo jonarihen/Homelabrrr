@@ -26,9 +26,9 @@ test('admins can inspect each format and revise a draft before publishing, then 
 
   await page.goto('/welcome');
   const button = name => page.getByRole('button', { name, exact: true });
-  await button('+ New notice').click();
-  await page.getByLabel('Notice title').fill('First draft');
-  await page.getByLabel('Notice details').fill(body);
+  await button('New notice').click();
+  await page.getByLabel('Title').fill('First draft');
+  await page.getByLabel(/^Details/).fill(body);
   await expect(button('Publish')).toHaveCount(0);
   await button('Preview').click();
   await expect(page.getByRole('heading', { name: '⚡ Power management' })).toBeVisible();
@@ -38,8 +38,8 @@ test('admins can inspect each format and revise a draft before publishing, then 
   await button('Plain text').click();
   await expect(page.locator('pre')).toHaveText(text);
   await button('Back to edit').click();
-  await expect(page.getByLabel('Notice details')).toHaveValue(body);
-  await page.getByLabel('Notice title').fill(title);
+  await expect(page.getByLabel(/^Details/)).toHaveValue(body);
+  await page.getByLabel('Title').fill(title);
   await button('Preview').click();
   await expect(page.getByText(title, { exact: true })).toBeVisible();
   await button('HTML email').click();
@@ -48,8 +48,8 @@ test('admins can inspect each format and revise a draft before publishing, then 
   await button('Publish').click();
   await button('Edit').click();
   expect(calls.at(-1)).toEqual(['POST', '/portal/notices', { title, body, level: 'info' }]);
-  await expect(page.getByLabel('Notice details')).toHaveValue(body);
-  await page.getByLabel('Notice title').fill('Updated');
+  await expect(page.getByLabel(/^Details/)).toHaveValue(body);
+  await page.getByLabel('Title').fill('Updated');
   await button('Preview').click();
   await expect(button('Save')).toBeVisible();
   await expect(button('Publish')).toHaveCount(0);

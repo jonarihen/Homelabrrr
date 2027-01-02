@@ -96,8 +96,8 @@ function blockedUntagged(vm) {
   return {
     code: 'untagged',
     short: 'no VLAN tag',
-    message: "This VM's network interface has no VLAN tag, so there's no firewall interface to publish through.",
-    action: "Set a VLAN on the VM's network interface.",
+    message: 'The network card of this VM has no VLAN tag, so the firewall has no way to it.',
+    action: 'Choose a network for it on its Networking tab.',
     href: vmHref(vm),
   };
 }
@@ -106,11 +106,11 @@ function blockedVlanNotSynced(label, firewallName, canManageVlans) {
   const fw = String(firewallName || '').trim();
   return {
     code: 'vlan_not_synced',
-    short: 'VLAN not synced to this firewall',
-    message: `VLAN ${label} hasn't been synced to firewall ${fw || 'this firewall'} yet.`,
+    short: 'network not on this firewall',
+    message: `The network ${label} is not on ${fw ? `the firewall ${fw}` : 'this firewall'} yet.`,
     action: canManageVlans
-      ? 'Sync it under Networking → VLANs.'
-      : 'An admin needs to sync it under Networking → VLANs.',
+      ? 'Put it there under Networking → Networks.'
+      : 'An administrator has to put it there under Networking → Networks.',
     href: canManageVlans ? '/admin/vlans' : null,
   };
 }
@@ -118,9 +118,9 @@ function blockedVlanNotSynced(label, firewallName, canManageVlans) {
 function blockedVlanNotAssigned(label) {
   return {
     code: 'vlan_not_assigned',
-    short: 'VLAN not assigned to you',
-    message: `VLAN ${label} isn't assigned to you.`,
-    action: 'Ask an admin for access to this VLAN.',
+    short: 'network not assigned to you',
+    message: `The network ${label} is not assigned to you.`,
+    action: 'Ask an administrator for access to this network.',
     href: null,
   };
 }

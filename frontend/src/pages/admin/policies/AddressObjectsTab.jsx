@@ -1,100 +1,71 @@
+import { useState } from 'react';
 import api from '../../../api.js';
+import { Empty, Loading } from '../../../components/Callout.jsx';
+import ErrorCallout from '../../../components/ErrorCallout.jsx';
+import Field, { Input } from '../../../components/Field.jsx';
+import Modal from '../../../components/Modal.jsx';
+import Table from '../../../components/Table.jsx';
+import { Button, Section } from '../../../components/sections.jsx';
 import { useConfirm, useToast } from '../../../contexts/FeedbackContext.jsx';
 
-// Address Objects tab: list, delete and the add form.
+const KINDS = { ipmask: 'network', iprange: 'range', fqdn: 'domain name', geography: 'country' };
+const COLUMNS = [
+  { key: 'name', title: 'Name', sort: (o) => o.name },
+  { key: 'address', title: 'Address', mono: true, render: (o) => o.subnet || o.fqdn },
+  { key: 'type', title: 'Kind', sort: (o) => KINDS[o.type] || o.type, render: (o) => KINDS[o.type] || o.type },
+];
+
+// Named addresses on the firewall: list, delete and the form for a new one.
 export default function AddressObjectsTab({ objects, selectedFw }) {
   const confirm = useConfirm();
   const toast = useToast();
-  const { addressObjects, objectsLoading, loadObjects, showAddrForm, setShowAddrForm, addrForm, setAddrForm, objectError, setObjectError } = objects;
-  return (
-    <div>
-      <div className="flex items-center justify-between border-b border-gray-800/50 px-5 py-3">
-        <span className="text-xs text-gray-500">{addressObjects.length} address objects</span>
-        <button
-          onClick={() => { setShowAddrForm(true); setAddrForm({ name: '', subnet: '', comment: '' }); setObjectError(''); }}
-          className="flex items-center gap-1 text-xs text-cyan-400 transition-colors hover:text-cyan-300"
-        >
-          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-          Add
-        </button>
-      </div>
-      {objectsLoading ? (
-        <div className="py-12 text-center"><span className="text-sm text-gray-500">Loading...</span></div>
-      ) : (
-        <div className="max-h-96 divide-y divide-gray-800/30 overflow-y-auto">
-          {addressObjects.map(object => (
-            <div key={object.name} className="flex items-center gap-3 px-5 py-2.5 transition-colors hover:bg-gray-800/20">
-              <span className="flex-1 truncate text-xs font-medium text-white">{object.name}</span>
-              <span className="shrink-0 text-xs font-mono text-gray-400">{object.subnet || object.fqdn || ''}</span>
-              <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[11px] text-gray-500">{object.type}</span>
-              <button
-                onClick={async () => {
-                  if (!await confirm({ message: `Delete address object "${object.name}"?`, confirmLabel: 'Delete', danger: true })) return;
-                  try {
-                    await api.delete(`/admin/objects/addresses/${encodeURIComponent(object.name)}?firewallId=${selectedFw}`);
-                    loadObjects();
-                  } catch (err) {
-                    toast.error(err.response?.data?.error || 'Failed to delete');
-                  }
-                }}
-                className="shrink-0 rounded p-1 text-gray-600 transition-colors hover:bg-red-500/10 hover:text-red-400"
-              >
-                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                </svg>
-              </button>
-            </div>
-          ))}
-          {addressObjects.length === 0 && <div className="py-8 text-center text-sm text-gray-500">No address objects</div>}
-        </div>
-      )}
+  const { addressObjects, objectsLoading, objectsError, loadObjects } = objects;
+  const [adding, setAdding] = useState(false);
 
-      {showAddrForm && (
-        <div className="border-t border-gray-700 bg-gray-800/30 px-5 py-4">
-          <div className="mb-3 grid gap-3 sm:grid-cols-3">
-            <input
-              type="text"
-              placeholder="Name (e.g. NET-10.10.5.0_24)"
-              value={addrForm.name}
-              onChange={e => setAddrForm(f => ({ ...f, name: e.target.value }))}
-              className="rounded-lg border border-gray-700/50 bg-gray-800 px-3 py-2 text-xs text-white placeholder-gray-600 focus:border-cyan-500 focus:outline-none"
-            />
-            <input
-              type="text"
-              placeholder="Subnet (e.g. 10.10.5.0 255.255.255.0)"
-              value={addrForm.subnet}
-              onChange={e => setAddrForm(f => ({ ...f, subnet: e.target.value }))}
-              className="rounded-lg border border-gray-700/50 bg-gray-800 px-3 py-2 text-xs text-white placeholder-gray-600 focus:border-cyan-500 focus:outline-none"
-            />
-            <input
-              type="text"
-              placeholder="Comment (optional)"
-              value={addrForm.comment}
-              onChange={e => setAddrForm(f => ({ ...f, comment: e.target.value }))}
-              className="rounded-lg border border-gray-700/50 bg-gray-800 px-3 py-2 text-xs text-white placeholder-gray-600 focus:border-cyan-500 focus:outline-none"
-            />
-          </div>
-          {objectError && <p role="alert" className="mb-2 text-xs text-red-400">{objectError}</p>}
-          <div className="flex gap-2">
-            <button onClick={() => setShowAddrForm(false)} className="rounded-lg px-3 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-700 hover:text-white">Cancel</button>
-            <button
-              onClick={async () => {
-                setObjectError('');
-                try {
-                  await api.post('/admin/objects/addresses', { firewallId: selectedFw, name: addrForm.name, subnet: addrForm.subnet, comment: addrForm.comment });
-                  setShowAddrForm(false);
-                  loadObjects();
-                } catch (err) {
-                  setObjectError(err.response?.data?.error || 'Failed to create');
-                }
-              }}
-              className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-cyan-500"
-            >
-              Create
-            </button>
-          </div>
-        </div>
+  const remove = async ({ name }) => {
+    if (!await confirm({ title: `Delete the address ${name}?`, message: 'It goes from the firewall. The firewall refuses while one of its rules uses it.', confirmLabel: 'Delete address', danger: true })) return;
+    try {
+      await api.delete(`/admin/objects/addresses/${encodeURIComponent(name)}?firewallId=${selectedFw}`);
+      loadObjects();
+    } catch (err) {
+      toast.error(err.response?.data?.error || `${name} could not be deleted. Try again.`);
+    }
+  };
+
+  return (
+    <Section title="Named addresses" about="Names for networks and machines, for rules that you write on the firewall itself. A FortiGate calls them address objects." actions={<Button kind="primary" onClick={() => setAdding(true)}>New address</Button>}>
+      <ErrorCallout error={objectsError} />
+      {objectsLoading && !addressObjects.length ? <Loading label="Loading the addresses…" /> : (
+        <Table label="Named addresses" columns={COLUMNS} rows={addressObjects} rowKey="name"
+          actions={(o) => <Button size="small" kind="danger" onClick={() => remove(o)}>Delete</Button>}
+          empty={!objectsError && <Empty title="No named addresses yet" />} />
       )}
-    </div>
+      {adding && <AddressModal firewallId={selectedFw} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); loadObjects(); }} />}
+    </Section>
+  );
+}
+
+function AddressModal({ firewallId, onClose, onSaved }) {
+  const [form, setForm] = useState({ name: '', subnet: '', comment: '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const field = (key) => ({ value: form[key], onChange: (e) => setForm((old) => ({ ...old, [key]: e.target.value })) });
+  const save = async () => {
+    setSaving(true); setError('');
+    try {
+      await api.post('/admin/objects/addresses', { firewallId, ...form });
+      onSaved();
+    } catch (err) {
+      setError(err.response?.data?.error || 'The address could not be created. Try again.');
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal title="New address" size="sm" onClose={onClose} onSubmit={save} actions={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={saving}>Create address</Button></>}>
+      <Field label="Name"><Input required {...field('name')} placeholder="office" /></Field>
+      <Field label="Address" hint="A network and its mask, as the firewall writes it."><Input mono required {...field('subnet')} placeholder="10.10.5.0 255.255.255.0" /></Field>
+      <Field label="Comment" optional><Input {...field('comment')} /></Field>
+      <ErrorCallout error={error} />
+    </Modal>
   );
 }

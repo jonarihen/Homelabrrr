@@ -19,9 +19,9 @@ const shape = (sections) => sections.map((s) => [s.label, s.links.map((l) => l.l
 const canFrom = (user) => makeCan(user);
 const user = (permissions, isAdmin = false) => ({ isAdmin, permissions });
 
-test('a user whose ONLY permission is canManagePortForwards sees the Port Forwarding link', () => {
+test('a user whose ONLY permission is canManagePortForwards sees the Port forwards link', () => {
   const sections = visibleSections(canFrom(user({ canManagePortForwards: true })));
-  assert.deepEqual(shape(sections), [['Networking', ['Port Forwarding']]]);
+  assert.deepEqual(shape(sections), [['Networking', ['Port forwards']]]);
   assert.equal(sections[0].links[0].to, '/admin/port-forwarding');
 });
 
@@ -35,10 +35,10 @@ test('a user with no permissions at all sees no admin sections', () => {
 test('an admin sees every section and every link, admin-only children included', () => {
   const sections = visibleSections(canFrom(user({}, true)));
   assert.deepEqual(shape(sections), [
-    ['VMs & Hosts', ['PVE Hosts', 'Templates', 'Assignments', 'VM Leases', 'Operations']],
-    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Firewalls', 'Workflows', 'All Websites']],
-    ['Access', ['Users', 'Roles', 'Audit Log']],
-    ['Portal', ['Notifications', 'Energy Data', 'Support payments']],
+    ['VMs and hosts', ['Proxmox hosts', 'Templates', 'Assignments', 'Leases', 'Operations']],
+    ['Networking', ['Networks', 'Network rules', 'Port forwards', 'Firewalls', 'Workflows', 'All websites']],
+    ['Access', ['Members', 'Roles', 'Audit log']],
+    ['Portal', ['Notifications', 'Energy data', 'Support payments']],
   ]);
 });
 
@@ -48,15 +48,15 @@ test('admin-only links stay hidden from every granular grant', () => {
   const everything = Object.fromEntries(ALL_PERMS.map((perm) => [perm, true]));
   const sections = visibleSections(canFrom(user(everything)));
   const labels = sections.flatMap((s) => s.links.map((l) => l.label));
-  assert.equal(labels.includes('VM Leases'), false);
+  assert.equal(labels.includes('Leases'), false);
   assert.equal(labels.includes('Notifications'), false);
-  assert.equal(labels.includes('Energy Data'), false);
+  assert.equal(labels.includes('Energy data'), false);
   assert.equal(labels.includes('Support payments'), false);
   // ...but everything else is there, in order.
   assert.deepEqual(shape(sections), [
-    ['VMs & Hosts', ['PVE Hosts', 'Templates', 'Assignments', 'Operations']],
-    ['Networking', ['VLANs', 'Policies', 'Port Forwarding', 'Firewalls', 'Workflows', 'All Websites']],
-    ['Access', ['Users', 'Roles', 'Audit Log']],
+    ['VMs and hosts', ['Proxmox hosts', 'Templates', 'Assignments', 'Operations']],
+    ['Networking', ['Networks', 'Network rules', 'Port forwards', 'Firewalls', 'Workflows', 'All websites']],
+    ['Access', ['Members', 'Roles', 'Audit log']],
   ]);
 });
 
@@ -160,26 +160,26 @@ test('a section appears exactly when at least one of its links is visible', () =
 function legacyLinks({ isAdmin = false, permissions = {} }) {
   const can = (perm) => !!(isAdmin || permissions[perm]);
   return [
-    can('canManageHosts') && 'PVE Hosts',
+    can('canManageHosts') && 'Proxmox hosts',
     can('canManageFirewalls') && 'Firewalls',
     can('canManageFirewalls') && 'Workflows',
     can('canManageTemplates') && 'Templates',
-    isAdmin && 'VM Leases',
-    can('canManageVlans') && 'VLANs',
-    can('canManagePolicies') && 'Policies',
+    isAdmin && 'Leases',
+    can('canManageVlans') && 'Networks',
+    can('canManagePolicies') && 'Network rules',
     // The section gate used to hide this link from users holding nothing else.
-    (can('canManageFirewalls') || can('canManagePortForwards')) && 'Port Forwarding',
-    can('canManageWebsites') && 'All Websites',
+    (can('canManageFirewalls') || can('canManagePortForwards')) && 'Port forwards',
+    can('canManageWebsites') && 'All websites',
     can('canManageAssignments') && 'Assignments',
-    can('canManageUsers') && 'Users',
+    can('canManageUsers') && 'Members',
     can('canManageUsers') && 'Roles',
     isAdmin && 'Notifications',
-    can('canViewAuditLog') && 'Audit Log',
+    can('canViewAuditLog') && 'Audit log',
   ].filter(Boolean);
 }
 
 test('regrouping changed where links live, never who sees them', () => {
-  const added = new Set(['Operations', 'Energy Data', 'Support payments']);
+  const added = new Set(['Operations', 'Energy data', 'Support payments']);
   for (const u of [...everyGrantCombination().map((p) => user(p)), user({}, true)]) {
     const labels = visibleSections(makeCan(u)).flatMap((section) => section.links.map((link) => link.label));
     assert.deepEqual(labels.filter((label) => !added.has(label)).sort(), legacyLinks(u).sort(), `changed for ${JSON.stringify(u)}`);

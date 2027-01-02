@@ -70,8 +70,8 @@ test('the review list flags dangerous changes', () => {
   d.vmKeys.add('1~pve-101');
   const changes = describeUserChanges(state, d, { allVMs, allVLANs, roles });
   const danger = changes.filter((c) => c.danger).map((c) => c.label);
-  assert.deepEqual(danger.sort(), ['Enforce 2FA', 'Operate all VMs', 'Operate all VMs (per-user, masked by role)', 'Role']);
-  assert.ok(changes.some((c) => c.kind === 'grant' && c.label === 'VM db (pve · 101)'));
+  assert.deepEqual(danger.sort(), ['Operate all VMs', 'Operate all VMs (their own, the role decides instead)', 'Role', 'Two-factor sign-in required']);
+  assert.ok(changes.some((c) => c.kind === 'grant' && c.label === 'VM db (101 on pve)'));
 });
 
 test('a role without risky permissions is not flagged', () => {
@@ -109,7 +109,7 @@ test('toggling a flag hidden behind a role is listed but not as a grant', () => 
   const changes = describeUserChanges(holder, d, { allVMs, allVLANs, roles });
   assert.equal(changes.length, 1);
   assert.equal(changes[0].kind, 'field');
-  assert.match(changes[0].label, /masked by role/);
+  assert.match(changes[0].label, /the role decides instead/);
   assert.equal(changes[0].danger, true, 'a latent operate-all flag still needs deliberate confirmation');
 });
 
@@ -120,7 +120,7 @@ test('mixed role and per-user edits disclose latent grants even when the role gr
   const changes = describeUserChanges(state, d, { allVMs, allVLANs, roles });
   assert.ok(changes.some((c) => c.kind === 'grant' && c.key === 'can_operate_all_vms'));
   assert.ok(changes.some((c) => c.kind === 'field'
-    && c.label === 'Operate all VMs (per-user, masked by role)'
+    && c.label === 'Operate all VMs (their own, the role decides instead)'
     && c.from === 'off' && c.to === 'on' && c.danger));
 });
 
@@ -141,12 +141,12 @@ test('review shows effective quotas after role fallback, not unlimited', () => {
   const d = draftFromState(holder);
   d.quotas.maxCores = '';
   const changes = describeUserChanges(holder, d, { allVMs, allVLANs, roles: holder.roleDefinitions });
-  assert.deepEqual(changes, [{ kind: 'field', label: 'Max CPU cores', from: '4', to: '8' }]);
+  assert.deepEqual(changes, [{ kind: 'field', label: 'Core limit', from: '4', to: '8' }]);
   const inherited = { ...holder, quotas: { ...holder.quotas, max_cores: null } };
   const roleSwitch = draftFromState(inherited);
   roleSwitch.roleId = '10';
   const switched = describeUserChanges(inherited, roleSwitch, { allVMs, allVLANs, roles: inherited.roleDefinitions });
-  assert.ok(switched.some((c) => c.label === 'Max CPU cores' && c.from === '8' && c.to === 'unlimited'));
+  assert.ok(switched.some((c) => c.label === 'Core limit' && c.from === '8' && c.to === 'no limit'));
 });
 
 test('assignment drafts above the server batch limit are blocked before review', async () => {

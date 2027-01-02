@@ -31,7 +31,7 @@ test('console windows enforce the 320x240 minimum and raise on title-bar focus',
   await page.getByRole('button', { name: 'VNC', exact: true }).click();
   await page.getByRole('button', { name: 'Minimize', exact: true }).click();
   await page.getByRole('button', { name: 'VNC', exact: true }).click();
-  await page.getByRole('button', { name: 'vnc VNC — Lab console & tools / #1', exact: true }).click();
+  await page.getByRole('button', { name: 'VNC of Lab console & tools / #1', exact: true }).click();
 
   const mins = await page.evaluate(() => {
     const handle = document.querySelector('[aria-roledescription="movable window"]');
@@ -40,7 +40,7 @@ test('console windows enforce the 320x240 minimum and raise on title-bar focus',
   });
   expect(mins).toEqual({ minWidth: '320px', minHeight: '240px' });
 
-  const handles = page.getByRole('group', { name: /Move VNC — Lab console & tools/ });
+  const handles = page.getByRole('group', { name: /Move VNC of Lab console & tools/ });
   await expect(handles).toHaveCount(2);
   let snapshot = await windowSnapshot(page);
   const older = snapshot.find((s) => !s.title.includes('#2 window'));

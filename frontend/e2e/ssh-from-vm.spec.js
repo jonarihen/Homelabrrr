@@ -69,7 +69,7 @@ test('the SSH button opens a workspace that stays connected, and the next VM joi
   // Back to the page it was opened from, and from there to another VM.
   await button(page, 'Minimize workspace').click();
   await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await page.getByRole('link', { name: 'db-01' }).click();
   await button(page, 'SSH').click();
   await expect(button(page, 'db-01, Connected')).toHaveAttribute('aria-pressed', 'true');
@@ -108,12 +108,12 @@ test('without a minimized workspace the last one takes the server, and a reload 
   await expect(page).toHaveURL(/\/ssh\/9$/);
   await expect(button(page, 'web-01, Connected')).toBeVisible();
   // The other server of that workspace is not connected by the way.
-  await expect(button(page, 'db-01, On demand')).toBeVisible();
-  await page.getByRole('button', { name: /Close server/ }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Close server' }).click();
+  await expect(button(page, 'db-01, Not connected')).toBeVisible();
+  await button(page, 'Close web-01').click();
+  await page.getByRole('dialog', { name: 'Close web-01?' }).getByRole('button', { name: 'Close console' }).click();
   await expect.poll(() => seen.projects[0].layout.servers.map((server) => server.id)).toEqual([2]);
   await page.reload();
-  await expect(button(page, 'db-01, On demand')).toBeVisible();
+  await expect(button(page, 'db-01, Not connected')).toBeVisible();
   await expect(button(page, 'web-01, Connected')).toHaveCount(0);
 });
 
@@ -137,7 +137,7 @@ test('signing in to a new server leaves the minimized workspace connected behind
   await button(page, 'SSH').click();
   await expect(button(page, 'web-01, Connected')).toBeVisible();
   await button(page, 'Minimize workspace').click();
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await page.getByRole('link', { name: 'db-01' }).click();
   await button(page, 'SSH').click();
   const address = page.getByLabel('Address');
@@ -167,7 +167,7 @@ test('a VM of somebody else keeps its window', async ({ page }) => {
   const seen = await setup(page, { vms: [{ ...web, assigned: false }] });
   await page.goto(vmPage(web));
   await button(page, 'SSH').click();
-  await expect(page.getByRole('group', { name: /Move SSH — web-01/ })).toBeVisible();
+  await expect(page.getByRole('group', { name: /Move SSH to web-01/ })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
   expect(seen.projects).toHaveLength(0);
 });
@@ -189,7 +189,7 @@ test('a console in the page of the VM goes on beside another one, and leaving it
   await page.route('**/api/vms', (route) => route.fulfill({ json: [web, db] }));
   await page.goto(`${vmPage(web)}/console/ssh`);
   await expect.poll(() => seen.opened).toBe(1);
-  const another = page.getByRole('group', { name: /Move SSH — web-01/ });
+  const another = page.getByRole('group', { name: /Move SSH to web-01/ });
   const header = page.locator('header').filter({ has: page.getByRole('navigation', { name: 'VM sections' }) });
   for (const open of [button(header, 'SSH'), button(header, 'Files'), button(page, 'Open as window')]) {
     await open.click();
@@ -205,11 +205,11 @@ test('a console in the page of the VM goes on beside another one, and leaving it
   await page.getByRole('link', { name: 'Power', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${vmPage(web)}/power$`));
   const question = page.getByRole('dialog', { name: 'Close this console?' });
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await question.getByRole('button', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(new RegExp(`${vmPage(web)}/power$`));
   expect(seen.closed).toBe(3);
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await question.getByRole('button', { name: 'Close console' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect.poll(() => seen.closed).toBe(4);
@@ -221,8 +221,8 @@ test('deleting the VM with its console open asks nothing more', async ({ page })
   await expect(page.getByRole('button', { name: 'SSH', exact: true }).first()).toHaveAttribute('title', 'Open SSH in a window');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await button(page, 'Delete VM').click();
-  const dialog = page.getByRole('dialog', { name: 'Delete VM' });
-  await dialog.getByPlaceholder('web-01').fill('web-01');
+  const dialog = page.getByRole('dialog', { name: 'Delete web-01' });
+  await dialog.getByLabel('Type web-01 to confirm').fill('web-01');
   await dialog.getByRole('button', { name: /Delete/ }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect.poll(() => seen.closed).toBe(1);
@@ -288,12 +288,12 @@ test.describe('on a phone', () => {
     const seen = await setup(page);
     await page.goto(vmPage(web));
     await button(page, 'SSH').tap();
-    await expect(button(page, 'Servers, web-01')).toBeVisible();
+    await expect(button(page, 'VMs, web-01')).toBeVisible();
     await expect.poll(() => seen.opened).toBe(1);
     await page.evaluate(() => window.history.back());
     await expect(page).toHaveURL(new RegExp(`${vmPage(web)}$`));
     await page.getByRole('button', { name: /Restore workspace Quick access/ }).tap();
-    await expect(button(page, 'Servers, web-01')).toBeVisible();
+    await expect(button(page, 'VMs, web-01')).toBeVisible();
     expect([seen.opened, seen.closed]).toEqual([1, 0]);
   });
 });
@@ -312,7 +312,7 @@ test('beside a full workspace that is open, the next VM gets a console of its ow
   await page.goto('/ssh/7');
   await expect(button(page, 'db-01, Connected')).toBeVisible();
   await button(page, 'Minimize workspace').click();
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await page.getByRole('link', { name: 'web-01' }).click();
   await button(page, 'SSH').click();
   await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));
@@ -330,7 +330,7 @@ test('a full workspace that could not be saved does not stand in the way of the 
   await button(page, 'New shell on this connection').click();
   await expect(page.getByText('Not saved').first()).toBeVisible();
   await page.evaluate(() => window.history.back()); // minimizes it
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await page.getByRole('link', { name: 'web-01' }).click();
   await button(page, 'SSH').click();
   await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));
@@ -344,7 +344,7 @@ test('beside a full workspace a new VM asks for its sign-in only on its own page
   await page.goto('/ssh/7');
   await expect(button(page, 'db-01, Connected')).toBeVisible();
   await button(page, 'Minimize workspace').click();
-  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'My VMs', exact: true }).click();
   await page.getByRole('link', { name: 'web-01' }).click();
   await button(page, 'SSH').click();
   await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));

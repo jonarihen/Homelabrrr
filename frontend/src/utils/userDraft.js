@@ -1,14 +1,9 @@
-// Pure helpers for the staged Manage User modal: build a local draft from the
-// server state, diff it for the review step, and turn it into the single
-// PATCH /admin/users/:id payload.
-import { permLabel, isDangerPerm } from './roleDiff.js';
+// Pure helpers for the dialog that manages a member (components/members/ManageMember.jsx):
+// a local draft from the server state, its differences for the review step, and the
+// single PATCH /admin/users/:id they become.
+import { isDangerPerm, permLabel } from './permissionDefs.js';
+import { QUOTA_FIELDS } from './roleDiff.js';
 import { displayNode, routeNode, vmIdentityKey } from './nodeRef.js';
-
-export const QUOTA_KEYS = [
-  { key: 'maxCores', column: 'max_cores', label: 'Max CPU cores', unit: '' },
-  { key: 'maxMemoryGb', column: 'max_memory_gb', label: 'Max memory', unit: ' GB' },
-  { key: 'maxStorageGb', column: 'max_storage_gb', label: 'Max storage', unit: ' GB' },
-];
 
 function quotaValue(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -16,10 +11,10 @@ function quotaValue(v) {
   return Number.isFinite(n) ? n : v;
 }
 
-// Quotas must be empty (unlimited/inherit) or a non-negative whole number —
+// Limits must be empty (none, or that of the role) or a non-negative whole number —
 // the same rule the server enforces — so the reviewed value is the saved one.
 export function invalidQuotaKeys(quotas) {
-  return QUOTA_KEYS.filter((q) => {
+  return QUOTA_FIELDS.filter((q) => {
     const v = quotas[q.key];
     if (v === null || v === undefined || v === '') return false;
     return !/^\d{1,10}$/.test(String(v).trim()) || Number(String(v).trim()) > 2147483647;
@@ -41,14 +36,14 @@ export function draftFromState(state) {
     roleId: state.role_id == null ? '' : String(state.role_id),
     permissions: { ...state.permissions },
     require2fa: !!state.require_2fa,
-    quotas: Object.fromEntries(QUOTA_KEYS.map((q) => [q.key, state.quotas[q.column] ?? ''])),
+    quotas: Object.fromEntries(QUOTA_FIELDS.map((q) => [q.key, state.quotas[q.column] ?? ''])),
     vmKeys: new Set(state.vms.map(vmIdentityKey)),
     vlanIds: new Set(state.vlan_ids),
   };
 }
 
 function vmLabel(vm) {
-  return `${vm.name || `VM ${vm.vmid}`} (${displayNode(vm.node || vm.nodeRef)} · ${vm.vmid})`;
+  return `${vm.name || `VM ${vm.vmid}`} (${vm.vmid} on ${displayNode(vm.node || vm.nodeRef)})`;
 }
 
 // Returns the minimal patch — only the sections that differ — or null when the
@@ -80,7 +75,7 @@ export function buildUserPatch(state, draft, { allVMs = [] } = {}) {
 
   if (draft.require2fa !== !!state.require_2fa) body.require2fa = draft.require2fa;
 
-  const quotaChanged = QUOTA_KEYS.some((q) => quotaValue(draft.quotas[q.key]) !== quotaValue(state.quotas[q.column]));
+  const quotaChanged = QUOTA_FIELDS.some((q) => quotaValue(draft.quotas[q.key]) !== quotaValue(state.quotas[q.column]));
   if (quotaChanged) body.quotas = { ...draft.quotas };
 
   const baseVmKeys = new Set(state.vms.map(vmIdentityKey));
@@ -130,26 +125,26 @@ export function describeUserChanges(state, draft, { allVMs = [], allVLANs = [], 
   for (const k of changedRaw) {
     const masked = draft.roleId !== '';
     changes.push({
-      kind: 'field', label: `${permLabel(k)} (per-user${masked ? ', masked by role' : ''})`,
+      kind: 'field', label: `${permLabel(k)} (their own${masked ? ', the role decides instead' : ''})`,
       from: state.permissions[k] ? 'on' : 'off', to: draft.permissions[k] ? 'on' : 'off',
       danger: !!draft.permissions[k] && isDangerPerm(k),
     });
   }
   if (draft.require2fa !== !!state.require_2fa) {
     changes.push({
-      kind: 'field', label: 'Enforce 2FA', from: state.require_2fa ? 'on' : 'off', to: draft.require2fa ? 'on' : 'off',
+      kind: 'field', label: 'Two-factor sign-in required', from: state.require_2fa ? 'yes' : 'no', to: draft.require2fa ? 'yes' : 'no',
       danger: !draft.require2fa,
     });
   }
   const beforeRole = roles.find((r) => String(r.id) === baseRole);
   const afterRole = roles.find((r) => String(r.id) === draft.roleId);
-  for (const q of QUOTA_KEYS) {
+  for (const q of QUOTA_FIELDS) {
     const rawFrom = quotaValue(state.quotas[q.column]);
     const rawTo = quotaValue(draft.quotas[q.key]);
     const from = rawFrom ?? quotaValue(beforeRole?.[q.column]);
     const to = rawTo ?? quotaValue(afterRole?.[q.column]);
     if (from !== to || rawFrom !== rawTo) {
-      const fmt = (v) => (v === null ? 'unlimited' : `${v}${q.unit}`);
+      const fmt = (v) => (v === null ? 'no limit' : `${v}${q.unit}`);
       changes.push({ kind: 'field', label: q.label, from: fmt(from), to: fmt(to) });
     }
   }
@@ -163,11 +158,11 @@ export function describeUserChanges(state, draft, { allVMs = [], allVLANs = [], 
     changes.push({ kind: 'revoke', label: `VM ${vmLabel({ ...a, name: vm?.name })}` });
   }
   const baseVlans = new Set(state.vlan_ids);
-  const vlanName = (id) => {
+  const networkName = (id) => {
     const v = allVLANs.find((x) => x.id === id);
-    return v ? `VLAN ${v.name} (tag ${v.tag})` : `VLAN #${id}`;
+    return v ? `Network ${v.name} (tag ${v.tag})` : `Network #${id}`;
   };
-  for (const id of [...draft.vlanIds].filter((x) => !baseVlans.has(x))) changes.push({ kind: 'grant', label: vlanName(id) });
-  for (const id of state.vlan_ids.filter((x) => !draft.vlanIds.has(x))) changes.push({ kind: 'revoke', label: vlanName(id) });
+  for (const id of [...draft.vlanIds].filter((x) => !baseVlans.has(x))) changes.push({ kind: 'grant', label: networkName(id) });
+  for (const id of state.vlan_ids.filter((x) => !draft.vlanIds.has(x))) changes.push({ kind: 'revoke', label: networkName(id) });
   return changes;
 }

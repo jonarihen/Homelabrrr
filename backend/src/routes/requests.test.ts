@@ -248,7 +248,7 @@ test('a port forward is made through the same checks as by hand, and belongs to 
   // Able to see the VM, but the network is not theirs: by hand they could not either.
   const notTheirs = await approve(id, { firewallId: ids.firewall, externalPort: 25565 });
   assert.equal(notTheirs.status, 403, JSON.stringify(notTheirs.body));
-  assert.deepEqual([(await stored(id)).state, /isn't assigned to you/.test((await stored(id)).problem)], ['open', true]);
+  assert.deepEqual([(await stored(id)).state, /is not assigned to you/.test((await stored(id)).problem)], ['open', true]);
   assert.equal((await audit('request_approve_failed')).outcome, 'failed');
   await testDb.db.update(users).set({ see_all_vms: false }).where(eq(users.id, ids.forwarder!));
 

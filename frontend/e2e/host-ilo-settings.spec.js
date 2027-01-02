@@ -34,7 +34,7 @@ async function mockApi(page, { connections = [] } = {}) {
 test('the node row points to Edit Host instead of carrying its own iLO form', async ({ page }) => {
   await mockApi(page);
   await page.goto('/admin/hosts');
-  await expect(page.getByText('not configured — add it under Edit Host').first()).toBeVisible();
+  await expect(page.getByText('Connect it where you edit the host to measure power').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Configure' })).toHaveCount(0);
   await expect(page.getByLabel('Management host')).toHaveCount(0);
 });
@@ -44,8 +44,8 @@ test('Edit Host configures an iLO per node and keeps it editable after saving', 
   await page.goto('/admin/hosts');
   await page.getByRole('button', { name: 'Edit host lab' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Host' });
-  await expect(dialog.getByText('Hardware / iLO', { exact: true })).toBeVisible();
-  const pve01 = dialog.locator('div.rounded-xl', { has: page.getByText('pve01', { exact: true }) });
+  await dialog.getByRole('tab', { name: 'Hardware (iLO)' }).click();
+  const pve01 = dialog.getByRole('group', { name: 'pve01' });
   await expect(dialog.getByLabel('Management host')).toHaveCount(2);
   await pve01.getByLabel('Management host').fill('10.0.40.11');
   await pve01.getByLabel('Username').fill('monitor');
@@ -80,6 +80,6 @@ test('Edit Host configures an iLO per node and keeps it editable after saving', 
 test('a failed read-only test shows why the iLO could not be reached', async ({ page }) => {
   await mockApi(page, { connections: [saved] });
   await page.goto('/admin/hosts');
-  await page.getByRole('button', { name: 'Test read-only connection' }).first().click();
-  await expect(page.getByRole('alert').filter({ hasText: 'ECONNREFUSED' })).toContainText('Connection test failed: Unreachable — connection refused');
+  await page.getByRole('button', { name: 'Test iLO' }).first().click();
+  await expect(page.getByRole('alert').filter({ hasText: 'ECONNREFUSED' })).toContainText('Connection test failed: Unreachable, connection refused');
 });

@@ -13,7 +13,7 @@ import InstallApp from './InstallApp.jsx';
 import { activateModal } from '../utils/modalFocus.js';
 
 // Rows big enough for a thumb on touch screens.
-const navItem = 'group flex items-center gap-2.5 pr-3 pointer-coarse:min-h-11 border-l-2 font-mono text-[11px] pointer-coarse:text-xs uppercase tracking-[0.08em] text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors';
+const navItem = 'group flex items-center gap-2.5 border-l-2 pr-3 text-[13px] text-gray-400 transition-colors hover:bg-gray-800 hover:text-gray-100 pointer-coarse:min-h-11 pointer-coarse:text-sm';
 const ICONS = {
   install: 'M12 3v11m0 0l-4-4m4 4l4-4M4 17v4h16v-4',
   terminal: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5',
@@ -115,8 +115,6 @@ export default function Layout({ children }) {
   };
 
   return (
-    // No bg on the shell — body paints the page color and the AARIS grid sits
-    // behind it; an opaque wrapper here would blank the grid on every page.
     <div ref={shellRef} className="flex flex-col lg:flex-row h-dvh overflow-hidden">
       <a href="#main" onClick={(event) => { event.preventDefault(); mainRef.current.focus(); }}
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:bg-gray-950 focus:px-4 focus:py-2 focus:text-sm focus:text-gray-100">
@@ -135,7 +133,7 @@ export default function Layout({ children }) {
         >
           <Icon d="M4 6h16M4 12h16M4 18h16" />
         </button>
-        <span className="aaris-display text-gray-100 text-sm leading-none">Homelabrrr</span>
+        <span className="text-sm font-bold text-gray-100">Homelabrrr</span>
         <span className="flex-1" />
         {workspace && <RestoreWorkspace workspace={workspace} compact />}
         {openSearch && (
@@ -170,10 +168,8 @@ export default function Layout({ children }) {
               </svg>
             </div>
             <div className="min-w-0">
-              <span className="aaris-display text-gray-100 text-sm block leading-none">Homelabrrr</span>
-              <p className="flex items-center gap-1.5 mt-1.5 font-mono text-[11px] uppercase tracking-[0.1em] text-gray-500 truncate">
-                <span className="aaris-led aaris-led--ok" />{user?.username}
-              </p>
+              <span className="block text-sm font-bold leading-4 text-gray-100">Homelabrrr</span>
+              <p className="mt-0.5 truncate text-xs text-gray-400">{user?.username}</p>
             </div>
           </div>
         </div>
@@ -198,7 +194,7 @@ export default function Layout({ children }) {
               so a section gate can no longer drift away from its links and
               swallow a page the user was granted. */}
           {sections.length > 0 && (
-            <p className="px-3 pt-4 pb-1.5 font-mono text-[11px] text-gray-500 uppercase tracking-[0.18em]">Admin</p>
+            <p className="px-4 pb-1 pt-4 text-xs text-gray-500">Administration</p>
           )}
           {sections.map((section) => (section.links.length === 1
             // Nothing to fold away: a delegated user's only page stays one click away.
@@ -224,17 +220,17 @@ export default function Layout({ children }) {
             className={`${navItem} pl-3 py-1.5 ${inactiveNav}`}
           >
             <DiscordIcon />
-            <span className="flex-1">Discord / Status</span>
+            <span className="flex-1">Discord and status</span>
             <span aria-hidden="true" className="text-gray-600 group-hover:text-orange-500 transition-colors">↗</span>
           </a>
           <ChangelogPanel className={`${navItem} w-full pl-3 py-1.5 text-left ${inactiveNav}`} />
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-1.5 pointer-coarse:min-h-11 border-l-2 border-transparent font-mono text-[11px] pointer-coarse:text-xs uppercase tracking-[0.08em] text-gray-500 hover:text-red-400 hover:border-l-red-500 hover:bg-red-500/5 transition-colors"
+            className={`${navItem} w-full pl-3 py-1.5 text-left ${inactiveNav}`}
           >
             <Icon d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-            Logout
+            Sign out
           </button>
         </div>
       </aside>
@@ -257,11 +253,11 @@ function RestoreWorkspace({ workspace, compact }) {
         (compact ? 'h-9 pointer-coarse:h-11 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
       <Icon d={ICONS.terminal} />
       <span className="min-w-0 flex-1">
-        {!compact && <span className="block font-mono text-[11px] uppercase tracking-[0.08em]">Restore SSH</span>}
+        {!compact && <span className="block text-xs">Back to the SSH workspace</span>}
         <span className="block truncate text-xs font-medium text-gray-100">{name}</span>
         {!compact && notice && notice !== 'New output' && <span className="block text-xs text-red-300">{notice}</span>}
       </span>
-      {notice && <span aria-hidden="true" className={'h-2 w-2 shrink-0 rounded-full ' + (notice === 'New output' ? 'bg-sky-400' : 'bg-red-400')} />}
+      {notice && <span aria-hidden="true" className={'h-2 w-2 shrink-0 rounded-full ' + (notice === 'New output' ? 'bg-orange-400' : 'bg-red-400')} />}
       <Icon d="M5 19 19 5M7 5h12v12" />
     </button>
   );

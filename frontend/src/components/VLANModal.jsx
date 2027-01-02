@@ -1,10 +1,15 @@
 import { useState, useEffect } from 'react';
 import AskButton from './requests/AskButton.jsx';
+import { Empty, Loading } from './Callout.jsx';
+import ErrorCallout from './ErrorCallout.jsx';
+import Field, { Checkbox, Radio, Select } from './Field.jsx';
 import Modal from './Modal.jsx';
+import { Button, Fact } from './sections.jsx';
 import api from '../api.js';
 import { routeNode } from '../utils/nodeRef.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 
+/** Moves a network card of a VM to another network: choose, then look at what changes. */
 export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved }) {
   const vmNode = routeNode(vm);
   const { user } = useAuth();
@@ -30,16 +35,16 @@ export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved 
       const netStr = cfgRes.data[netInterface] || '';
       const tagMatch = netStr.match(/tag=(\d+)/);
       if (tagMatch) setSelectedTag(tagMatch[1]);
-    }).catch(e => setError(e.response?.data?.error || 'Failed to load')).finally(() => setLoading(false));
+    }).catch(e => setError(e.response?.data?.error || 'The networks could not be loaded. Close this and try again.')).finally(() => setLoading(false));
   }, [vmNode, vm.vmid, netInterface]);
 
-  // Detect available net interfaces from config
-  const netInterfaces = config
-    ? Object.keys(config).filter(k => /^net\d+$/.test(k))
-    : ['net0'];
-
+  const netInterfaces = Object.keys(config || {}).filter(k => /^net\d+$/.test(k));
   const currentNetStr = config?.[netIface] || '';
-  const currentTag = currentNetStr.match(/tag=(\d+)/)?.[1] || 'Untagged';
+  const currentTag = currentNetStr.match(/tag=(\d+)/)?.[1] || '';
+  const named = (tag) => {
+    const known = vlans.find(v => String(v.tag) === String(tag));
+    return !tag ? 'without a tag' : known ? `${known.name} (VLAN ${tag})` : `VLAN ${tag}`;
+  };
 
   const apply = async () => {
     setSaving(true);
@@ -55,140 +60,60 @@ export default function VLANModal({ vm, netInterface = 'net0', onClose, onSaved 
       onSaved?.();
       onClose();
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to apply');
+      setError(e.response?.data?.error || 'The network could not be changed. Try again.');
       setStep('form');
     } finally {
       setSaving(false);
     }
   };
 
+  const title = `Change the network of ${vm.name || `VM ${vm.vmid}`}`;
+
+  if (step === 'confirm') {
+    return (
+      <Modal title={title} onClose={onClose} actions={<>
+        <Button onClick={() => setStep('form')}>Back</Button>
+        <Button kind="primary" onClick={apply} busy={saving}>{reboot ? 'Apply and reboot' : 'Apply'}</Button>
+      </>}>
+        <dl>
+          <Fact label="Network card" mono>{netIface}</Fact>
+          <Fact label="Now">{named(currentTag)}</Fact>
+          <Fact label="After this">{named(selectedTag)}</Fact>
+        </dl>
+        <p className="text-sm text-gray-400">The VM moves right away: open connections break off, and it needs an address in the new network.</p>
+        <Checkbox checked={reboot} onChange={e => setReboot(e.target.checked)} label="Reboot the VM afterwards" hint="Recommended. Otherwise the system inside may keep its old address until its network is restarted." />
+      </Modal>
+    );
+  }
+
   return (
-    <Modal title={`Change VLAN — ${vm.name || `VM ${vm.vmid}`}`} onClose={onClose} size="sm">
-      <div className="p-5 space-y-4">
-        {loading ? (
-          <p className="text-gray-400 text-sm text-center py-4">Loading...</p>
-        ) : step === 'form' ? (
-          <>
-            {/* Net interface selector */}
-            <div>
-              <label className="block text-xs text-gray-400 mb-1">Network Interface</label>
-              <select
-                value={netIface}
-                onChange={e => setNetIface(e.target.value)}
-                className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-              >
-                {netInterfaces.map(i => <option key={i} value={i}>{i}</option>)}
-              </select>
-              <p className="text-xs text-gray-500 mt-1">Current: {currentNetStr || '—'}</p>
-            </div>
+    <Modal title={title} onClose={onClose} actions={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button kind="primary" onClick={() => setStep('confirm')} disabled={loading || vlans.length === 0 || (!isAdmin && selectedTag === '')}>Continue</Button>
+    </>}>
+      {loading ? <Loading label="Loading the networks…" /> : !config ? <ErrorCallout error={error} /> : <>
+        <Field label="Network card" hint={currentNetStr && <span className="break-all font-mono">{currentNetStr}</span>}>
+          <Select value={netIface} onChange={e => setNetIface(e.target.value)}>
+            {netInterfaces.map(i => <option key={i} value={i}>{i}</option>)}
+          </Select>
+        </Field>
 
-            {/* VLAN selector */}
-            <div>
-              <label className="block text-xs text-gray-400 mb-1">VLAN Tag</label>
-              {vlans.length === 0 ? (
-                <div className="space-y-3 border border-gray-700 p-3 text-sm text-gray-300">
-                  <p>You have no network to choose from.</p>
-                  <AskButton kind="access" wanted={{ what: 'network' }}>Ask for a network</AskButton>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {/* Untagged drops the VM onto the native network — admin-only.
-                      The backend enforces this too (see utils/vlanAccess.js). */}
-                  {isAdmin && (
-                    <label className="flex items-center gap-3 p-2.5 rounded-lg bg-gray-800 border border-gray-700 cursor-pointer hover:border-blue-500 transition-colors">
-                      <input
-                        type="radio"
-                        name="vlan"
-                        value=""
-                        checked={selectedTag === ''}
-                        onChange={() => setSelectedTag('')}
-                        className="accent-blue-500"
-                      />
-                      <span className="text-sm text-gray-300">Untagged (remove VLAN)</span>
-                    </label>
-                  )}
-                  {vlans.map(v => (
-                    <label
-                      key={v.id}
-                      className="flex items-center gap-3 p-2.5 rounded-lg bg-gray-800 border border-gray-700 cursor-pointer hover:border-blue-500 transition-colors"
-                    >
-                      <input
-                        type="radio"
-                        name="vlan"
-                        value={v.tag}
-                        checked={selectedTag === String(v.tag)}
-                        onChange={() => setSelectedTag(String(v.tag))}
-                        className="accent-blue-500"
-                      />
-                      <div>
-                        <span className="text-sm text-white">{v.name}</span>
-                        <span className="text-xs text-gray-500 ml-2">Tag {v.tag}</span>
-                        {v.description && <p className="text-xs text-gray-500">{v.description}</p>}
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
-
-            <button
-              onClick={() => setStep('confirm')}
-              disabled={vlans.length === 0 || (!isAdmin && selectedTag === '')}
-              className="w-full btn-primary disabled:opacity-40 rounded-lg py-2.5 text-sm font-medium"
-            >
-              Continue
-            </button>
-          </>
+        {vlans.length === 0 ? (
+          <Empty title="You have no network to choose from" action={<AskButton kind="access" wanted={{ what: 'network' }}>Ask for a network</AskButton>} />
         ) : (
-          /* Confirm step */
-          <div className="space-y-4">
-            <div className="bg-gray-800 rounded-lg p-4 text-sm space-y-1">
-              <p className="text-gray-400">Interface: <span className="text-white">{netIface}</span></p>
-              <p className="text-gray-400">
-                VLAN: <span className="text-white line-through mr-2">{currentTag}</span>
-                <span className="text-green-400">{selectedTag === '' ? 'Untagged' : `Tag ${selectedTag}`}</span>
-              </p>
-            </div>
-
-            <p className="text-sm text-gray-300">
-              The network config will be updated now. The guest OS may need the network interface
-              restarted to pick up the change.
-            </p>
-
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={reboot}
-                onChange={e => setReboot(e.target.checked)}
-                className="mt-0.5 accent-blue-500"
-              />
-              <span className="text-sm text-gray-300">
-                Reboot VM after applying (recommended for guest to pick up the new VLAN)
-              </span>
-            </label>
-
-            {error && <p role="alert" className="text-xs text-red-400 bg-red-900/20 rounded p-2">{error}</p>}
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => setStep('form')}
-                className="flex-1 bg-gray-700 hover:bg-gray-600 text-white rounded-lg py-2.5 text-sm transition-colors"
-              >
-                Back
-              </button>
-              <button
-                onClick={apply}
-                disabled={saving}
-                className="flex-1 btn-primary rounded-lg py-2.5 text-sm font-medium"
-              >
-                {saving ? 'Applying...' : reboot ? 'Apply & Reboot' : 'Apply'}
-              </button>
-            </div>
-          </div>
+          <fieldset className="space-y-3">
+            <legend className="mb-2 text-xs text-gray-400">Network</legend>
+            {vlans.map(v => (
+              <Radio key={v.id} name="vlan" value={v.tag} checked={selectedTag === String(v.tag)} onChange={() => setSelectedTag(String(v.tag))}
+                label={<>{v.name} <span className="text-gray-400">VLAN {v.tag}</span></>} hint={v.description} />
+            ))}
+            {/* Untagged drops the VM onto the native network — admin-only.
+                The backend enforces this too (see utils/vlanAccess.js). */}
+            {isAdmin && <Radio name="vlan" value="" checked={selectedTag === ''} onChange={() => setSelectedTag('')} label="Without a tag" hint="The VM joins whatever network the host itself is in." />}
+          </fieldset>
         )}
-      </div>
+        <ErrorCallout error={error} />
+      </>}
     </Modal>
   );
 }

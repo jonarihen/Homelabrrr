@@ -33,7 +33,7 @@ test('a node can be drained, and its figures do not cover each other', async ({ 
       ],
     },
   });
-  for (const name of ['Drain', 'End maintenance', 'Edit host rack-a', 'Delete host rack-a']) {
+  for (const name of ['Maintenance on pve1', 'End maintenance on pve2', 'Edit host rack-a', 'Delete host rack-a']) {
     const button = page.getByRole('button', { name, exact: true });
     await expect(button).toBeVisible({ timeout: 15_000 });
     expect(await reachable(button), name).toBe(true);
@@ -41,7 +41,7 @@ test('a node can be drained, and its figures do not cover each other', async ({ 
   const uptime = await page.getByText('up 41d 2h').boundingBox();
   const cpu = await page.getByText('CPU', { exact: true }).first().boundingBox();
   expect(cpu.y).toBeGreaterThanOrEqual(uptime.y + uptime.height);
-  await page.getByRole('button', { name: 'Drain' }).click();
+  await page.getByRole('button', { name: 'Maintenance on pve1' }).click();
   await expect(page.getByRole('dialog')).toContainText('pve1');
 });
 
@@ -49,7 +49,7 @@ const vm = { vmid: 104, name: 'web-01', node: 'pve1', nodeRef: '1~pve1', hostId:
 const tables = [
   { path: '/admin/users', name: 'maja', button: 'Delete', mocks: { '/admin/users': [{ id: 5, username: 'maja', is_admin: false, role_name: 'Network helper', vm_count: 2, twoFactorEnabled: true, created_at: '2026-01-01T00:00:00Z' }], '/admin/roles': { roles: [], permissionKeys: [] }, '/admin/user-usage': { 5: { cores: 4, memoryGb: 8, diskGb: 96, vmCount: 2 } } } },
   { path: '/admin/assignments', name: 'web-01', button: 'Unassign', mocks: { '/admin/vms': [vm], '/admin/tag-sync/status': {} } },
-  { path: '/admin/vlans', name: '30', button: 'Delete', mocks: { '/admin/vlans': [{ id: 3, tag: 30, name: 'media-players', mode: 'standard', subnet: { network: '192.0.2.0/24' }, firewallSync: [{ firewallId: 1, firewallName: 'edge-fw', subnet: '192.0.2.0/24' }] }], '/admin/firewalls': [{ id: 1, name: 'edge-fw' }] } },
+  { path: '/admin/vlans', name: 'media-players', button: 'Delete', mocks: { '/admin/vlans': [{ id: 3, tag: 30, name: 'media-players', mode: 'standard', subnet: { network: '192.0.2.0/24' }, firewallSync: [{ firewallId: 1, firewallName: 'edge-fw', subnet: '192.0.2.0/24' }] }], '/admin/firewalls': [{ id: 1, name: 'edge-fw' }] } },
   { path: '/admin/roles', name: 'Network helper', button: 'Delete', mocks: { '/admin/roles': { roles: [{ id: 2, name: 'Network helper', description: 'Looks after VLANs', builtIn: false, permissions: ['can_manage_vlans'], userCount: 1 }], permissionKeys: [] } } },
   { path: '/admin/leases', name: 'web-01', button: 'Exempt', mocks: { '/admin/leases': { settings: { defaultDays: 90, graceDays: 7 }, leases: [{ vmid: 104, name: 'web-01', owner: 'maja', node: 'pve1', nodeRef: '1~pve1', renewalCount: 2, exempt: false, expiresAt: '2027-03-01T00:00:00Z', state: 'active' }] } } },
   { path: '/admin/port-forwarding', name: 'maja-web-01-http', button: 'Delete', mocks: { '/admin/firewalls': [{ id: 1, name: 'edge-fw', external_ip: '203.0.113.10' }], '/admin/firewalls/1/vips': [{ name: 'maja-web-01-http', protocol: 'tcp', extport: 8080, mappedip: '192.0.2.10', mappedport: 80, managed: true }], '/admin/firewalls/1/vm-targets': { targets: [] } } },
@@ -77,6 +77,7 @@ test('the type and name of a workflow step can be read and changed', async ({ pa
     '/workflows': [workflow],
     '/workflows/7': { ...workflow, steps: [1, 2].map((n) => ({ step_key: `vlan_interface_${n}`, action: 'create_vlan', params: {}, enabled: 1 })) },
   });
+  await page.getByRole('button', { name: 'Edit step 1, Create VLAN interface' }).click({ timeout: 15_000 });
   for (const label of ['Step action', 'Step key']) {
     const field = page.getByLabel(label).first();
     await expect(field).toBeVisible({ timeout: 15_000 });
@@ -86,5 +87,8 @@ test('the type and name of a workflow step can be read and changed', async ({ pa
   expect(await reachable(down)).toBe(true);
   expect(await reachable(page.getByRole('button', { name: 'Remove step' }).first())).toBe(true);
   await down.click();
-  await expect(page.getByLabel('Step key').first()).toHaveValue('vlan_interface_2');
+  // It moves as it is, open, and the keyboard with it.
+  await expect(page.getByRole('button', { name: 'Close step 2, Create VLAN interface' })).toBeVisible();
+  await expect(page.getByLabel('Step key')).toHaveValue('vlan_interface_1');
+  await expect(page.getByRole('button', { name: 'Move up' }).nth(1)).toBeFocused();
 });

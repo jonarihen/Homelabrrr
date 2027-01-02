@@ -5,7 +5,7 @@
 // generic 'Expired' fallback stays reachable.
 function expiredText(days) {
   if (days === 0) return 'Expired today';
-  if (days < 0) return `Expired ${Math.abs(days)}d ago`;
+  if (days < 0) return `Expired ${-days} ${days === -1 ? 'day' : 'days'} ago`;
   return 'Expired';
 }
 

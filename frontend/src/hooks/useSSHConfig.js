@@ -30,13 +30,13 @@ export default function useSSHConfig(node, vmid) {
       setSshSaved(true);
       setTimeout(() => setSshSaved(false), 2000);
     } catch (e) {
-      setSshSavingError(e.response?.data?.error || 'Failed to save SSH config');
+      setSshSavingError(e.response?.data?.error || 'Could not save the SSH connection. Try again.');
     }
   }, [node, vmid, sshCfg]);
 
   const scanSshFingerprint = useCallback(async () => {
     if (!sshCfg.host) {
-      setSshSavingError('Enter the SSH host/IP before scanning');
+      setSshSavingError('Enter the address first.');
       return;
     }
 
@@ -49,7 +49,7 @@ export default function useSSHConfig(node, vmid) {
       });
       setSshCfg(c => ({ ...c, hostFingerprint: data.hostFingerprint || '' }));
     } catch (e) {
-      setSshSavingError(e.response?.data?.error || 'Failed to scan SSH fingerprint');
+      setSshSavingError(e.response?.data?.error || 'Could not read the key of the server. Check the address and the port.');
     } finally {
       setScanningFingerprint(false);
     }

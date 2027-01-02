@@ -1,208 +1,98 @@
 import { useState } from 'react';
 import api from '../api.js';
-import { routeNode } from '../utils/nodeRef.js';
-import ErrorCallout from './ErrorCallout.jsx';
-import Modal from './Modal.jsx';
+import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import { diskLabel, diskRemoveBlocker } from '../utils/diskLabel.js';
-import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import { routeNode } from '../utils/nodeRef.js';
+import Callout from './Callout.jsx';
+import ErrorCallout from './ErrorCallout.jsx';
+import Field, { Input } from './Field.jsx';
+import Modal from './Modal.jsx';
+import { Button, Row, Rows } from './sections.jsx';
+import { Segmented } from './Tabs.jsx';
 
+const SIZES = [1, 2, 4, 8, 16, 32].map((value) => ({ value, label: value }));
 
 export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
-  // Display value only; an untouched field submits the exact MB (see saveCpuMem).
-  const initialGb = vm.maxmem ? Math.round(vm.maxmem / 1024 ** 3 * 100) / 100 : 2;
-  const vmNode = routeNode(vm);
   const confirm = useConfirm();
-  const [tab, setTab] = useState('cpu-mem');
-  const [cores, setCores] = useState(vm.maxcpu || vm.cpus || 2);
-  // Memory is edited in GB to match the deploy forms; the API still takes MB.
-  const [memory, setMemory] = useState(initialGb);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-
-  const [diskSaving, setDiskSaving] = useState(false);
-
+  const toast = useToast();
+  const base = `/vms/${routeNode(vm)}/${vm.vmid}`;
+  const name = vm.name || `VM ${vm.vmid}`;
   const isRunning = vm.status === 'running';
+  // Shown rounded; an untouched field keeps the exact number of MB.
+  const nowCores = vm.maxcpu || vm.cpus;
+  const nowMb = vm.maxmem ? Math.round(vm.maxmem / 1024 ** 2) : null;
+  const nowGb = vm.maxmem ? Math.round(vm.maxmem / 1024 ** 3 * 100) / 100 : 2;
+  const [cores, setCores] = useState(nowCores || 2);
+  const [memory, setMemory] = useState(nowGb);
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState('');
+  const [error, setError] = useState(null);
 
-  const saveCpuMem = async () => {
+  const memoryMb = Number(memory) === nowGb && nowMb ? nowMb : Math.round(Number(memory) * 1024);
+  const changes = { ...(Number(cores) !== nowCores && { cores: Number(cores) }), ...(memoryMb !== nowMb && { memory: memoryMb }) };
+
+  const save = async () => {
     setSaving(true);
-    setError('');
-    setSuccess('');
+    setError(null);
     try {
-      const body = {};
-      const currentCores = vm.maxcpu || vm.cpus;
-      const currentMemMb = vm.maxmem ? Math.round(vm.maxmem / 1024 / 1024) : null;
-
-      const memoryMb = parseFloat(memory) === initialGb && currentMemMb ? currentMemMb : Math.round(parseFloat(memory) * 1024);
-      if (!(memoryMb > 0)) {
-        setError('Enter a valid memory size');
-        setSaving(false);
-        return;
-      }
-
-      if (parseInt(cores) !== currentCores) body.cores = parseInt(cores);
-      if (memoryMb !== currentMemMb) body.memory = memoryMb;
-
-      if (!body.cores && !body.memory) {
-        setError('No changes to save');
-        setSaving(false);
-        return;
-      }
-
-      await api.put(`/vms/${vmNode}/${vm.vmid}/hardware`, body);
-      setSuccess(isRunning ? 'Saved. Changes take effect after VM reboot.' : 'Hardware updated successfully.');
+      await api.put(`${base}/hardware`, changes);
+      toast.success(isRunning ? `Saved. ${name} uses it after the next reboot.` : `${name} has its new hardware.`);
       onSaved?.();
-    } catch (e) {
-      setError(e);
-    } finally {
+      onClose();
+    } catch (err) {
+      setError(err);
       setSaving(false);
     }
   };
 
-  const removeDisk = async (d) => {
+  const removeDisk = async (disk) => {
     if (!await confirm({
-      title: `Remove ${diskLabel(d)}?`,
-      message: `${d.name} (${d.storage}) will be detached and its volume permanently deleted, with all data on it. This cannot be undone.`,
-      confirmLabel: `Delete ${d.name}`,
+      title: `Remove disk ${disk.name}?`,
+      message: `${diskLabel(disk)} is taken off ${name} and deleted, with all data on it. This cannot be undone.`,
+      confirmLabel: 'Delete disk',
       danger: true,
     })) return;
-    setDiskSaving(true);
-    setError('');
-    setSuccess('');
+    setRemoving(disk.name);
+    setError(null);
     try {
-      await api.delete(`/vms/${vmNode}/${vm.vmid}/disks/${d.name}`);
-      setSuccess(`Disk ${d.name} removed and deleted`);
+      await api.delete(`${base}/disks/${disk.name}`);
+      toast.success(`Disk ${disk.name} of ${name} is deleted.`);
       onSaved?.();
-    } catch (e) {
-      setError(e);
-    } finally {
-      setDiskSaving(false);
-    }
+    } catch (err) { setError(err); }
+    finally { setRemoving(''); }
   };
 
   return (
-    <Modal title={`Edit Hardware — ${vm.name || `VM ${vm.vmid}`}`} onClose={onClose}>
-
-        {/* Tabs */}
-        <div className="flex gap-1 px-5 pt-4">
-          <button
-            onClick={() => setTab('cpu-mem')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              tab === 'cpu-mem' ? 'bg-blue-600 text-gray-950' : 'text-gray-400 hover:text-white hover:bg-gray-800'
-            }`}
-          >CPU &amp; Memory</button>
-          <button
-            onClick={() => setTab('disk')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-              tab === 'disk' ? 'bg-blue-600 text-gray-950' : 'text-gray-400 hover:text-white hover:bg-gray-800'
-            }`}
-          >Remove a disk</button>
+    <Modal
+      title={`Hardware of ${name}`} onClose={onClose} onSubmit={save}
+      actions={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={saving} disabled={!Object.keys(changes).length}>Save</Button></>}
+    >
+      {isRunning && <Callout>{name} is running. A new processor or memory size applies after the next reboot.</Callout>}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Processor cores"><Input type="number" required min="1" max="128" value={cores} onChange={(e) => setCores(e.target.value)} /></Field>
+        <div>
+          <Field label="Memory in GB"><Input type="number" required min="0.5" step="any" value={memory} onChange={(e) => setMemory(e.target.value)} /></Field>
+          <Segmented label="Common sizes in GB" options={SIZES} value={Number(memory)} onChange={setMemory} className="mt-2 w-full [&>button]:flex-1 [&>button]:px-0" />
         </div>
+      </div>
 
-        {/* Body */}
-        <div className="px-5 py-4 space-y-4">
-          {tab === 'cpu-mem' && (
-            <>
-              {isRunning && (
-                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-900/20 border border-yellow-700/30">
-                  <svg className="w-4 h-4 text-yellow-500 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                  </svg>
-                  <p className="text-xs text-yellow-400">VM is running. CPU/memory changes apply on next reboot.</p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1.5">CPU Cores</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="128"
-                    value={cores}
-                    onChange={(e) => setCores(e.target.value)}
-                    className="input"
-                  />
-                  <p className="text-[11px] text-gray-500 mt-1">Topology auto-calculated to match host</p>
-                </div>
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1.5">Memory (GB)</label>
-                  <input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    value={memory}
-                    onChange={(e) => setMemory(e.target.value)}
-                    className="input"
-                  />
-                  <p className="text-[11px] text-gray-500 mt-1">
-                    {Math.round(parseFloat(memory) * 1024) || 0} MB
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick memory presets */}
-              <div className="flex flex-wrap gap-1.5">
-                {[512, 1024, 2048, 4096, 8192, 16384, 32768].map((mb) => (
-                  <button
-                    key={mb}
-                    type="button"
-                    onClick={() => setMemory(mb / 1024)}
-                    className={`text-[11px] px-2 py-1 rounded-md border transition-colors ${
-                      parseFloat(memory) === mb / 1024
-                        ? 'border-blue-500 bg-blue-500/15 text-blue-300'
-                        : 'border-gray-700 text-gray-500 hover:text-white hover:border-gray-600'
-                    }`}
-                  >
-                    {mb >= 1024 ? `${mb / 1024}G` : `${mb}M`}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                onClick={saveCpuMem}
-                disabled={saving}
-                className="w-full btn-primary rounded-lg py-2.5 text-sm font-medium"
-              >
-                {saving ? 'Saving...' : 'Save CPU & Memory'}
-              </button>
-            </>
-          )}
-
-          {tab === 'disk' && (
-            <>
-              {disks.length === 0 ? (
-                <p className="text-gray-500 text-sm text-center py-4">No disks found</p>
-              ) : (
-                <div>
-                  <ul className="space-y-1.5">
-                    {disks.map((d) => {
-                      const blocker = diskRemoveBlocker(d, { vmid: vm.vmid, isRunning, canRemove: !!vm.canDelete });
-                      return (
-                        <li key={d.name} className="flex items-center justify-between gap-3 bg-gray-900/50 rounded-lg px-3 py-2">
-                          <span className="text-xs text-gray-300 truncate" title={`${d.name} ${d.storage}`}>{diskLabel(d)}</span>
-                          <span title={blocker || undefined}>
-                            <button
-                              type="button"
-                              onClick={() => removeDisk(d)}
-                              disabled={!!blocker || diskSaving}
-                              aria-label={`Remove ${d.name}`}
-                              className="text-[11px] px-2 py-1 rounded-md border border-red-700/50 text-red-400 hover:bg-red-900/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-                            >Remove</button>
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="text-[11px] text-gray-500 mt-1">The VM must be stopped and have no snapshots.</p>
-                </div>
-              )}
-            </>
-          )}
-
-          <ErrorCallout error={error} fallback="Could not change the hardware. Try again." />
-          {success && <p className="text-xs text-green-400 bg-green-900/20 rounded-lg p-2.5">{success}</p>}
+      {disks.length > 0 && (
+        <div>
+          <h3 className="mb-1.5 text-xs text-gray-400">Disks</h3>
+          <Rows>
+            {disks.map((disk) => {
+              const blocker = diskRemoveBlocker(disk, { vmid: vm.vmid, isRunning, canRemove: !!vm.canDelete });
+              return (
+                <Row key={disk.name} title={diskLabel(disk)} about={blocker}>
+                  {!blocker && <Button size="small" kind="danger" aria-label={`Remove ${disk.name}`} onClick={() => removeDisk(disk)} busy={removing === disk.name} disabled={!!removing}>Remove</Button>}
+                </Row>
+              );
+            })}
+          </Rows>
+          <p className="mt-1.5 text-xs text-gray-400">A disk can only be removed while the VM is off and has no snapshots.</p>
         </div>
+      )}
+      <ErrorCallout error={error} fallback="Could not change the hardware. Try again." />
     </Modal>
   );
 }

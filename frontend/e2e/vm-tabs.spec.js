@@ -97,7 +97,7 @@ test('the page only says that nothing leads to the VM when the portal can tell',
 
 test('the VLAN is changed on the card it was asked for', async ({ page }) => {
   const seen = await openVm(page, '/networking');
-  await page.getByRole('button', { name: 'Change VLAN' }).nth(1).click();
+  await page.getByRole('button', { name: 'Change network' }).nth(1).click();
   await expect(page.getByRole('radio', { name: /lab/ })).toBeChecked();
   await page.getByRole('radio', { name: /servers/ }).check();
   await page.getByRole('button', { name: 'Continue' }).click();

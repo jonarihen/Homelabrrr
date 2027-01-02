@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../api.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { makeCan } from '../utils/navSections.js';
+import Callout, { Empty, Loading } from './Callout.jsx';
+import ErrorCallout from './ErrorCallout.jsx';
+import Field, { Input, Select } from './Field.jsx';
 import { Button, Fact, Panel, Section, TextLink } from './sections.jsx';
 
 export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', onSshHostUpdate, onChangeVlan }) {
@@ -15,7 +18,7 @@ export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', o
       setInterfaces(response.data.interfaces || []);
       setError('');
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to load IP management');
+      setError(e.response?.data?.error || 'Could not load the interfaces. Try Refresh.');
     } finally {
       setLoading(false);
     }
@@ -28,13 +31,8 @@ export default function VMIPManagementPanel({ node, vmid, currentSshHost = '', o
 
   return (
     <Section title="Interfaces" about="The VM's network cards, their VLAN, and the address the firewall gives them." actions={<Button onClick={load}>Refresh</Button>}>
-
-      {loading ? (
-        <div className="h-44 animate-pulse border border-gray-800 bg-gray-900" />
-      ) : error ? (
-        <p role="alert" className="border border-red-800/40 bg-red-900/20 p-4 text-sm text-red-300">{error}</p>
-      ) : interfaces.length === 0 ? (
-        <Panel><p className="text-sm text-gray-400">This VM has no network card.</p></Panel>
+      {loading ? <Loading label="Loading the interfaces…" rows={4} /> : error ? <ErrorCallout error={error} /> : interfaces.length === 0 ? (
+        <Empty title="This VM has no network card" />
       ) : interfaces.map((network) => (
         <IPInterfaceCard
           key={network.name}
@@ -103,7 +101,7 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
         : 'Reservation saved');
       await onReload?.();
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to save reservation');
+      setError(e.response?.data?.error || 'Could not save the reservation. Try again.');
     } finally {
       setSaving(false);
     }
@@ -123,7 +121,7 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
       setSuccess('Reservation removed');
       await onReload?.();
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to remove reservation');
+      setError(e.response?.data?.error || 'Could not remove the reservation. Try again.');
     } finally {
       setSaving(false);
     }
@@ -131,9 +129,9 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
 
   const currentIp = selectedScope?.effectiveIp || '';
   const currentIpLabel = selectedScope?.reservation?.ip
-    ? 'Reserved'
+    ? 'reserved'
     : selectedScope?.currentLease?.ip
-      ? 'Leased'
+      ? 'leased'
       : '';
   const sshMismatch = currentSshHost && currentIp && currentSshHost !== currentIp;
 
@@ -143,57 +141,44 @@ function IPInterfaceCard({ network, node, vmid, currentSshHost, onReload, onSshH
   const managed = network.status === 'managed' && selectedScope && !selectedScope.error;
 
   return (
-    <Panel>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-mono text-sm text-gray-100">{network.name}</h3>
-        {onChangeVlan && <Button onClick={() => onChangeVlan(network.name)}>Change VLAN</Button>}
-      </div>
+    <Panel title={<span className="font-mono">{network.name}</span>} actions={onChangeVlan && <Button size="small" onClick={() => onChangeVlan(network.name)}>Change network</Button>}>
       <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
         <dl>
           <Fact label="VLAN">{canOpenVlan ? <TextLink to={`/admin/vlans?network=${network.vlan.id}`}>{vlan}</TextLink> : vlan}</Fact>
-          {managed && <Fact label="Address">{currentIp ? <><span className="select-all font-mono">{currentIp}</span>{currentIpLabel && <span className="text-gray-400"> ({currentIpLabel.toLowerCase()})</span>}</> : 'None from the firewall yet'}</Fact>}
-          {managed && <Fact label="Subnet"><span className="font-mono">{selectedScope.subnet}</span></Fact>}
-          {managed && <Fact label="Gateway">{selectedScope.gateway && <span className="font-mono">{selectedScope.gateway}</span>}</Fact>}
-          {managed && <Fact label="DHCP range">{selectedScope.rangeStart && selectedScope.rangeEnd && <span className="font-mono">{selectedScope.rangeStart} – {selectedScope.rangeEnd}</span>}</Fact>}
+          {managed && <Fact label="Address">{currentIp ? <><span className="select-all font-mono">{currentIp}</span>{currentIpLabel && <span className="text-gray-400"> ({currentIpLabel})</span>}</> : 'None from the firewall yet'}</Fact>}
+          {managed && <Fact label="Subnet" mono>{selectedScope.subnet}</Fact>}
+          {managed && <Fact label="Gateway" mono>{selectedScope.gateway}</Fact>}
+          {managed && <Fact label="DHCP range" mono>{selectedScope.rangeStart && selectedScope.rangeEnd && `${selectedScope.rangeStart} – ${selectedScope.rangeEnd}`}</Fact>}
           {managed && <Fact label="Name in DHCP">{selectedScope.currentLease?.hostname}</Fact>}
-          <Fact label="MAC address"><span className="select-all font-mono">{network.mac || 'None'}</span></Fact>
+          <Fact label="MAC address" mono><span className="select-all">{network.mac || 'None'}</span></Fact>
           <Fact label="Bridge and model">{[network.bridge, network.model || network.guestName].filter(Boolean).join(', ')}</Fact>
         </dl>
 
         {network.status !== 'managed' ? (
-          <p className="text-xs text-gray-400">{network.message}</p>
+          <p className="text-[13px] text-gray-400">{network.message}</p>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {scopes.length > 1 && (
-              <label className="block text-xs text-gray-400">
-                Firewall
-                <select value={selectedFirewallId} onChange={(e) => setSelectedFirewallId(e.target.value)} className="input mt-1.5">
+              <Field label="Firewall">
+                <Select value={selectedFirewallId} onChange={(e) => setSelectedFirewallId(e.target.value)}>
                   {scopes.map((scope) => <option key={scope.firewallId} value={scope.firewallId}>{scope.firewallName} ({scope.interfaceName})</option>)}
-                </select>
-              </label>
+                </Select>
+              </Field>
             )}
-            {!managed ? (
-              <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{selectedScope?.error || 'No DHCP scope was found.'}</p>
-            ) : (
+            {!managed ? <ErrorCallout error={selectedScope?.error || 'No DHCP scope was found.'} /> : (
               <>
                 <p className="text-xs text-gray-400">Reserve an address, so the VM always gets the same one.</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="block text-xs text-gray-400">
-                    Reserved address
-                    <input type="text" value={reservationIp} onChange={(e) => setReservationIp(e.target.value)} placeholder={selectedScope.currentLease?.ip || '10.10.x.x'} className="input mt-1.5" />
-                  </label>
-                  <label className="block text-xs text-gray-400">
-                    Description
-                    <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" className="input mt-1.5" />
-                  </label>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Reserved address"><Input mono value={reservationIp} onChange={(e) => setReservationIp(e.target.value)} placeholder={selectedScope.currentLease?.ip || '10.10.x.x'} /></Field>
+                  <Field label="Description" optional><Input value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
                 </div>
-                {sshMismatch && <p className="border border-yellow-600/40 bg-yellow-900/10 p-2.5 text-xs text-yellow-300">The SSH connection points at {currentSshHost}. Saving moves it to the reserved address.</p>}
+                {sshMismatch && <Callout tone="warning">The SSH connection points at {currentSshHost}. Saving moves it to the reserved address.</Callout>}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button kind="primary" onClick={saveReservation} disabled={saving || !reservationIp.trim()}>{saving ? 'Saving…' : selectedScope.reservation ? 'Update reservation' : 'Reserve address'}</Button>
-                  {selectedScope.reservation && <Button onClick={removeReservation} disabled={saving}>Remove reservation</Button>}
+                  <Button onClick={saveReservation} busy={saving} disabled={!reservationIp.trim()}>{selectedScope.reservation ? 'Update reservation' : 'Reserve address'}</Button>
+                  {selectedScope.reservation && <Button kind="quiet" onClick={removeReservation} disabled={saving}>Remove reservation</Button>}
                   <span role="status" className="text-xs text-green-400">{success}</span>
                 </div>
-                {error && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{error}</p>}
+                <ErrorCallout error={error} />
               </>
             )}
           </div>

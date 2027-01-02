@@ -61,7 +61,7 @@ test('a command is saved out of the terminal, found again and run without the mo
   await expect(dialog.getByLabel('Search your commands')).toBeFocused();
   await dialog.getByRole('button', { name: 'Save the last command' }).click();
   await expect(dialog.getByLabel('Command')).toHaveValue('sudo apt update');
-  await expect(dialog.getByText('Leave passwords and tokens out.')).toBeVisible();
+  await expect(dialog.getByText(/Leave passwords and tokens out/)).toBeVisible();
   await dialog.getByLabel('Name').fill('Logs');
   await dialog.getByRole('button', { name: 'Save command' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('You already have a command with that name');

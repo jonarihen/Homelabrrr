@@ -110,7 +110,7 @@ test('an administrator sets up Proton Mail and sends a test', async ({ page }) =
   await page.getByLabel('Sender address').fill('portal@example.com');
   await page.getByLabel('Send mail').check();
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Saved.')).toBeVisible();
+  await expect(page.getByText('Mail server saved.')).toBeVisible();
   expect(state.calls).toEqual([['PUT', '/notifications/mail', { enabled: true, host: 'smtp.protonmail.ch', port: 587, security: 'starttls', username: 'portal@example.com', fromAddress: 'portal@example.com', fromName: 'Homelabrrr', password: 'token' }]]);
   await expect(page.getByLabel('Password or token')).toHaveValue('');
   await expect(page.getByLabel('Password or token')).toHaveAttribute('placeholder', /Saved/);
@@ -127,6 +127,7 @@ test('an administrator sets up Proton Mail and sends a test', async ({ page }) =
 test('undelivered mail is visible to administrators, also on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await open(page, '/admin/notifications', { isAdmin: true, server: { host: 'smtp.example.com', outbox: { queued: 3, sent: 9, failed: 1, lastError: 'Connection timeout' } } });
-  await expect(page.getByText(/3 waiting to be sent, 1 not delivered/)).toContainText('Connection timeout');
+  await expect(page.getByText(/3 waiting to be sent, 1 not delivered/)).toBeVisible();
+  await expect(page.getByText('Last problem: Connection timeout')).toBeVisible();
   expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(375);
 });

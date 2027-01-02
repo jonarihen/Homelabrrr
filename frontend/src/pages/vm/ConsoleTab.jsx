@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import SSHSessionPanel from '../../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../../components/VNCSessionPanel.jsx';
-import { Button, Panel, Row, Rows } from '../../components/sections.jsx';
+import { Empty } from '../../components/Callout.jsx';
+import { Button, Row, Rows } from '../../components/sections.jsx';
+import { Segmented } from '../../components/Tabs.jsx';
 import useUnsavedChangesGuard, { CLOSE_CONSOLE, UNSAVED_FILE } from '../../hooks/useUnsavedChangesGuard.js';
 import { CONNECTING, CONNECTION_LOST, isConnected } from '../../utils/consoleStatus.js';
 import { usePhone } from '../../utils/touchDevice.js';
 
 const KINDS = [
   { key: 'vnc', label: 'VNC', about: 'The VM\'s own screen and keyboard. Works without a network.' },
-  { key: 'ssh', label: 'SSH', about: 'A shell over the network' },
+  { key: 'ssh', label: 'SSH', about: 'A terminal over the network.' },
 ];
 
 // The console inside the page. A session stays open while you look at other
@@ -36,10 +38,7 @@ export default function ConsoleTab({ vm, base, visible, running, onStart, busy, 
 
   if (!running) {
     return (
-      <Panel className={visible ? '' : 'hidden'}>
-        <p className="text-sm text-gray-300">The VM is not running, so there is nothing to connect to.</p>
-        <Button kind="primary" onClick={onStart} disabled={busy} className="mt-3">Start VM</Button>
-      </Panel>
+      <Empty title="The VM is off" className={visible ? '' : 'hidden'} action={<Button onClick={onStart} disabled={busy}>Start VM</Button>}>There is nothing to connect to until it runs.</Empty>
     );
   }
   // Between the page around it and an on-screen keyboard there would be a few
@@ -57,15 +56,14 @@ export default function ConsoleTab({ vm, base, visible, running, onStart, busy, 
   return (
     <div className={`h-[calc(100dvh-13rem)] min-h-96 flex-col border border-gray-800 ${visible ? 'flex' : 'hidden'}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-800 bg-gray-900 px-3 py-1.5">
-        <div role="group" aria-label="Kind of console" className="flex bg-gray-800/50 p-0.5">
-          {KINDS.map((item) => (
-            <button key={item.key} type="button" aria-pressed={kind === item.key} title={item.about} onClick={() => { setKind(item.key); onView(item.key); }} className={`px-3 py-1 text-xs transition-colors ${kind === item.key ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>{item.label}</button>
-          ))}
-        </div>
+        <Segmented
+          label="Kind of console" value={kind} onChange={(key) => { setKind(key); onView(key); }}
+          options={KINDS.map((item) => ({ value: item.key, label: item.label, hint: item.about }))}
+        />
         <span className="hidden text-xs text-gray-400 md:inline">{KINDS.find((item) => item.key === kind).about}</span>
         <div className="flex-1" />
-        <button type="button" onClick={() => onWindow(kind, true)} title="Opens another console, which stays open while you use the rest of the portal" className="text-xs text-gray-400 hover:text-white">Open as window</button>
-        <a href={page(kind)} target="_blank" rel="noopener noreferrer" className="text-xs text-gray-400 hover:text-white">Open in new tab</a>
+        <Button kind="quiet" size="small" onClick={() => onWindow(kind, true)} title="Opens another console, which stays open while you use the rest of the portal">Open as window</Button>
+        <Button kind="quiet" size="small" href={page(kind)} target="_blank" rel="noopener noreferrer">Open in new tab</Button>
       </div>
       <div className="relative min-h-0 flex-1">
         {KINDS.map((item) => opened[item.key] && (

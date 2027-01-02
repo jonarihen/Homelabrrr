@@ -100,3 +100,10 @@ test('the limits it would take survive, also when the result is normalized once 
   assert.deepEqual(once.needs, needs);
   assert.deepEqual(normalizeApiError(once).needs, needs);
 });
+
+test('when the portal itself does not answer, its source code is not shown', () => {
+  const nginx = { isAxiosError: true, message: 'Request failed with status code 502', response: { status: 502, data: '<html>\r\n<head><title>502 Bad Gateway</title></head>' } };
+  for (const error of [nginx, { isAxiosError: true, message: 'Network Error' }]) {
+    assert.deepEqual(normalizeApiError(error, 'The members could not be loaded.'), { title: 'The members could not be loaded.', detail: 'The portal does not answer right now. Try again in a moment.', action: '', href: '' });
+  }
+});

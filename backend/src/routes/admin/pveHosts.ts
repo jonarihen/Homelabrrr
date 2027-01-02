@@ -17,7 +17,7 @@ import { ALLOW_INSECURE_UPSTREAM_TLS, pHosts } from './shared.ts';
 
 const router = Router();
 
-// ─── PVE Hosts ──────────────────────────────────────────────────────────────
+// ─── Proxmox hosts ──────────────────────────────────────────────────────────────
 
 router.get('/pve-hosts', pHosts, async (req, res) => {
   const hosts = (await getHosts()).map(h => ({
@@ -36,7 +36,7 @@ router.get('/pve-hosts/:id/status', pHosts, async (req, res) => {
   if (!host) return res.status(404).json({ error: 'Host not found' });
   const status = await getHostStatus(host);
   // Annotate each node with its maintenance state (amber, not down) so the
-  // PVE Hosts page can render the drain and offer the per-node toggle.
+  // Proxmox hosts page can render the drain and offer the per-node toggle.
   const maint = await listMaintenance();
   if (Array.isArray(status.nodes)) {
     status.nodes = status.nodes.map((n) => {

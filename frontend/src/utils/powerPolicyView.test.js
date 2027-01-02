@@ -29,14 +29,15 @@ test('status lines separate drift hold, pending verification, backoff and errors
   const lines = controlStatusLines({ driftHold: true, driftHoldUntil: null, pendingTarget: 'high', failureCount: 2,
     nextAttemptAt: '2026-10-12T16:02:00Z', lastError: 'read_failed', actionInFlight: false }, now);
   assert.equal(lines.length, 4);
-  assert.match(lines[0].text, /until you resume/);
+  assert.match(lines[0].text, /until you resume it/);
   assert.match(lines[1].text, /unverified/);
-  assert.match(lines[2].text, /2 consecutive/);
+  assert.match(lines[2].text, /2 problems in a row/);
   assert.equal(controlStatusLines({ nextAttemptAt: '2026-10-12T15:00:00Z' }, now).length, 0);
 });
 
 test('labels', () => {
-  assert.equal(modeLabel('dynamic'), 'Dynamic / Balanced');
-  assert.equal(outcomeLabel('external_drift:low'), 'External change to Static Low Power');
+  assert.equal(modeLabel('dynamic'), 'Dynamic');
+  assert.equal(outcomeLabel('external_drift:low'), 'Changed on the iLO to Low');
+  assert.equal(modeLabel(null), 'No automatic change');
   assert.equal(outcomeLabel(null), 'None yet');
 });

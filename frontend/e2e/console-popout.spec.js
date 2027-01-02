@@ -41,7 +41,7 @@ for (const type of ['VNC', 'SSH']) {
     expect(await page.evaluate(() => window.popupAttempts)).toEqual([['about:blank', '_blank']]);
     await expect(page.getByRole('button', { name: 'Open in new tab', exact: true })).toBeHidden();
     await expect(page.getByText('1 minimized', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: `${type.toLowerCase()} ${type} — ${vm.name}`, exact: true }).click();
+    await page.getByRole('button', { name: `${type === 'SSH' ? 'SSH to' : 'VNC of'} ${vm.name}`, exact: true }).click();
     await expect(page.getByRole('button', { name: 'Open in new tab', exact: true })).toBeVisible();
     await popup.close();
   });
@@ -70,7 +70,7 @@ for (const type of ['VNC', 'SSH']) {
 
     await page.getByRole('button', { name: 'Minimize', exact: true }).click();
     await expect(page.getByText('1 minimized', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: `${type.toLowerCase()} ${type} — ${vm.name}`, exact: true }).click();
+    await page.getByRole('button', { name: `${type === 'SSH' ? 'SSH to' : 'VNC of'} ${vm.name}`, exact: true }).click();
     await expect(page.getByRole('alert')).toBeVisible();
     await page.evaluate(() => { window.blockPopup = false; });
     await page.getByRole('button', { name: 'Open in new tab', exact: true }).click();

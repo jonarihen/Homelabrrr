@@ -1,13 +1,13 @@
 // Wording and small derivations for the guest agent panel (pure, unit-tested).
 
 export const AGENT_STATES = {
-  disabled: { label: 'Off', led: 'off' },
-  stopped: { label: 'On, VM stopped', led: 'off' },
-  restart_required: { label: 'Restart needed', led: 'warning' },
-  starting: { label: 'Starting', led: 'warning' },
-  not_responding: { label: 'Not responding', led: 'warning' },
-  forbidden: { label: 'No access', led: 'error' },
-  running: { label: 'Running', led: 'ok' },
+  disabled: { label: 'Off', tone: 'off' },
+  stopped: { label: 'On, VM stopped', tone: 'off' },
+  restart_required: { label: 'Restart needed', tone: 'warning' },
+  starting: { label: 'Starting', tone: 'busy' },
+  not_responding: { label: 'Not responding', tone: 'warning' },
+  forbidden: { label: 'No access', tone: 'danger' },
+  running: { label: 'Running', tone: 'ok' },
 };
 
 export const INSTALL_STEPS = [

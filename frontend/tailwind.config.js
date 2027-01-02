@@ -1,128 +1,60 @@
 /** @type {import('tailwindcss').Config} */
 
-// ── AARIS design-language palette (see aaris-design-language.md §4) ───────────
-// The app was authored against stock Tailwind color names (gray/blue/red/…).
-// Rather than hand-edit ~1300 utility classes across 30 files, we remap those
-// stock names onto the AARIS tokens here, so every existing component adopts
-// the operator-console look at once: near-black surfaces, a single orange
-// action accent, and green/amber/red reserved strictly for status.
+// The class names are Tailwind's own; what they look like is in aaris-tokens.css.
+// Three greys for text, two for lines and four for surfaces: a number that is not
+// one of them falls on the nearest. `gray` therefore means something else for
+// text, lines and backgrounds, see the three maps below.
+const v = (name) => `var(--${name})`;
+const ramp = (steps) => Object.fromEntries(Object.entries(steps).flatMap(([keys, value]) => keys.split(' ').map((key) => [key, value])));
+const names = (list, value) => Object.fromEntries(list.split(' ').map((name) => [name, value]));
+// A tint over whatever is behind it, for the background of a state.
+const tint = (name, percent) => `color-mix(in oklab, var(--${name}) ${percent}%, transparent)`;
 
-// Neutral ramp — cool near-black surfaces up to a soft off-white ink.
-const neutral = {
-  50:  '#f2f4f6',
-  100: '#e9ecef', // --ink
-  200: '#c7ccd3',
-  300: '#a2a9b3',
-  400: '#8b939e', // --muted
-  500: '#646c77',
-  600: '#4d545e', // --dim
-  700: '#232830', // --line
-  800: '#171b21', // raised hover surface / soft border
-  900: '#12151a', // --bg-raise (cards, panels)
-  950: '#0e1014', // --bg (page)
-};
+const neutrals = 'gray slate zinc neutral stone';
+const accents = 'orange blue indigo violet purple fuchsia sky cyan teal';
+const surfaces = ramp({ '50 100 200': v('ink'), 300: v('ink-2'), '400 500': v('ink-3'), 600: v('line-strong'), 700: v('hover'), 800: v('raised'), 900: v('surface'), 950: v('bg') });
+const lines = ramp({ '50 100 200': v('ink'), 300: v('ink-2'), '400 500': v('ink-3'), '600 700': v('line-strong'), '800 900 950': v('line') });
+const inks = ramp({ '50 100 200': v('ink'), '300 400': v('ink-2'), '500 600 700 800': v('ink-3'), '900 950': v('bg') });
 
-// Accent ramp — orange is the one and only action color. Every "brand/action"
-// family the app used (blue/indigo/violet/purple/sky/cyan/teal) folds to this
-// so the UI stays low-noise: orange reads as a signal light, not decoration.
-const accent = {
-  50:  '#fff2ec',
-  100: '#ffe1d3',
-  200: '#ffc4a3',
-  300: '#ffab82',
-  400: '#ff8a55', // links / icons on dark
-  500: '#ff7a44', // --accent-hover (button hover fill)
-  600: '#ff5a1f', // --accent (primary fill, active states)
-  700: '#e04a12',
-  800: '#b83c0f',
-  900: '#7a280a',
-  950: '#3a1305',
-};
+const state = (name, text = name) => ramp({ '50 100 200 300 400': v(text), '500 600': v(name), 700: tint(name, 70), 800: tint(name, 40), 900: tint(name, 22), 950: tint(name, 12) });
+const accent = ramp({ '50 100 200 300 400': v('accent-text'), 500: v('accent-hover'), 600: v('accent'), 700: tint('accent', 70), 800: tint('accent', 40), 900: tint('accent', 22), 950: tint('accent', 12) });
+const readable = (text) => ramp({ '50 100 200 300 400 500 600 700 800 900 950': v(text) });
 
-// Status ramps — kept as distinct hues because AARIS uses them for LEDs/state.
-const danger = {
-  50: '#fdecec', 100: '#f9d0d1', 200: '#f4a1a3', 300: '#ee7a7d',
-  400: '#e5484d', 500: '#e5484d', 600: '#d13438', 700: '#a62a2d',
-  800: '#5c1a1c', 900: '#3a1416', 950: '#220c0d',
+const states = {
+  ...names('green emerald lime', state('ok')),
+  ...names('amber yellow', state('warning')),
+  ...names('red rose', state('danger', 'danger-text')),
 };
-const ok = {
-  50: '#e7fbef', 100: '#c4f4d6', 200: '#8fe9b6', 300: '#63e29c',
-  400: '#3fd97f', 500: '#3fd97f', 600: '#2fb968', 700: '#248f50',
-  800: '#164d2e', 900: '#0f3320', 950: '#081a10',
-};
-const warning = {
-  50: '#fff6e6', 100: '#ffe9bf', 200: '#ffd47a', 300: '#ffc352',
-  400: '#ffb224', 500: '#ffb224', 600: '#e09a12', 700: '#a8730d',
-  800: '#5c400a', 900: '#3a2906', 950: '#1f1603',
-};
+const lineColors = names(neutrals, lines);
 
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
       colors: {
-        white: '#e9ecef',   // AARIS: never pure white
-        black: '#0e1014',   // AARIS: never pure black
-        // neutrals
-        gray: neutral,
-        slate: neutral,
-        zinc: neutral,
-        neutral,
-        stone: neutral,
-        // action → orange accent
-        blue: accent,
-        indigo: accent,
-        violet: accent,
-        purple: accent,
-        fuchsia: accent,
-        sky: accent,
-        cyan: accent,
-        teal: accent,
-        orange: accent,
-        amber: warning,
-        yellow: warning,
-        green: ok,
-        emerald: ok,
-        lime: ok,
-        red: danger,
-        rose: danger,
-        // named AARIS tokens for hand-written components
-        ink: '#e9ecef',
-        muted: '#8b939e',
-        dim: '#4d545e',
-        line: '#232830',
-        'line-soft': '#1a1e25',
-        raise: '#12151a',
-        accent: accent[600],
+        white: v('ink'), // never pure white
+        black: v('bg'), // never pure black
+        ...names(neutrals, surfaces),
+        ...names(accents, accent),
+        ...states,
       },
-      fontFamily: {
-        sans: ['Archivo', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+      textColor: {
+        ...names(neutrals, inks),
+        ...names(accents, readable('accent-text')),
+        ...names('green emerald lime', readable('ok')),
+        ...names('amber yellow', readable('warning')),
+        ...names('red rose', readable('danger-text')),
       },
-      borderRadius: {
-        // Machined look — square everything except genuinely round things
-        // (spinners, LED dots, avatars keep `rounded-full`).
-        none: '0',
-        sm: '0',
-        DEFAULT: '0',
-        md: '0',
-        lg: '0',
-        xl: '0',
-        '2xl': '0',
-        '3xl': '0',
-        full: '9999px',
-      },
-      boxShadow: {
-        // AARIS: thin borders over heavy shadows.
-        none: 'none',
-        sm: 'none',
-        DEFAULT: 'none',
-        md: 'none',
-        lg: 'none',
-        xl: 'none',
-        '2xl': 'none',
-        inner: 'none',
-      },
+      placeholderColor: names(neutrals, inks),
+      borderColor: lineColors,
+      divideColor: lineColors,
+      ringColor: lineColors,
+      outlineColor: lineColors,
+      fontFamily: { sans: [v('font-sans')], mono: [v('font-mono')] },
+      // Square. Only what is really round, such as a spinner, says `rounded-full`.
+      borderRadius: { ...names('none sm DEFAULT md lg xl 2xl 3xl', '0'), full: '9999px' },
+      // Lines instead of shadows.
+      boxShadow: names('none sm DEFAULT md lg xl 2xl inner', 'none'),
     },
   },
   plugins: [],

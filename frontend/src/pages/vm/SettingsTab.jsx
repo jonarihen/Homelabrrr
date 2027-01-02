@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AGENT_STATES } from '../../utils/guestAgentView.js';
 import AskButton from '../../components/requests/AskButton.jsx';
 import { Button, Row, Rows, Section } from '../../components/sections.jsx';
+import Status, { Tag } from '../../components/Status.jsx';
 import { routeNode } from '../../utils/nodeRef.js';
 import { canGrow } from '../../utils/diskLabel.js';
 import { fmt } from './format.js';
@@ -10,7 +11,7 @@ import GrowDiskModal from './GrowDiskModal.jsx';
 export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardware, onDiskGrown, onAgent, canResetLogin, onResetLogin, onDelete }) {
   const [growing, setGrowing] = useState(null); // the disk
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {vm.canDelete === false && (
         <Rows>
           <Row title="This VM is not assigned to you" about="You can look at it, but its owner decides about it.">
@@ -24,10 +25,10 @@ export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardw
         actions={canEditHardware ? <Button onClick={onHardware}>Change hardware</Button> : <AskButton kind="right" wanted={{ right: 'can_edit_vm_hardware' }}>Ask for it</AskButton>}
       >
         <Rows>
-          <Row title="Processor and memory"><span className="font-mono text-xs text-gray-200">{vm.maxcpu || vm.cpus || '—'} vCPU, {vm.maxmem ? fmt(vm.maxmem) : '—'}</span></Row>
+          <Row title="Processor and memory"><span className="font-mono text-[13px] text-gray-100">{vm.maxcpu || vm.cpus || '—'} vCPU, {vm.maxmem ? fmt(vm.maxmem) : '—'}</span></Row>
           {disks.map((disk) => (
-            <Row key={disk.name} title={<>Disk <span className="font-mono">{disk.name}</span>{disk.boot && <span className="ml-2 font-mono text-[10px] uppercase tracking-wide text-gray-400">boot</span>}</>} about={<span className="break-all font-mono">{disk.storage}</span>}>
-              <span className="font-mono text-xs text-gray-200">{disk.size}</span>
+            <Row key={disk.name} title={<>Disk <span className="font-mono">{disk.name}</span>{disk.boot && <Tag className="ml-2">boot</Tag>}</>} about={<span className="break-all font-mono">{disk.storage}</span>}>
+              <span className="font-mono text-[13px] text-gray-100">{disk.size}</span>
               {vm.canGrowDisk && canGrow(disk) && <Button onClick={() => setGrowing(disk)} aria-label={`Grow disk ${disk.name}`}>Grow</Button>}
             </Row>
           ))}
@@ -36,11 +37,11 @@ export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardw
       {growing && <GrowDiskModal vm={vm} disk={growing} onClose={() => setGrowing(null)} onSaved={onDiskGrown} />}
 
       {(agent?.settings || canResetLogin) && (
-        <Section title="Guest">
+        <Section title="Inside the VM">
           <Rows>
             {agent?.settings && (
               <Row title="Guest agent" about="Lets the host read disk space and addresses, and take consistent backups.">
-                <span className="font-mono text-xs text-gray-300">{AGENT_STATES[agent.state]?.label}</span>
+                <Status tone={AGENT_STATES[agent.state]?.tone}>{AGENT_STATES[agent.state]?.label}</Status>
                 {agent.canConfigure && <Button onClick={onAgent}>Settings</Button>}
               </Row>
             )}

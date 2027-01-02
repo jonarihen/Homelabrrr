@@ -6,6 +6,7 @@ import { lastCommand } from '../../utils/terminalCommands.js';
 import { findLinks, safeUrl } from '../../utils/terminalLinks.js';
 import { isTouch, keyboardOpen } from '../../utils/touchDevice.js';
 import { keySequence, modifyText } from '../../utils/touchKeys.js';
+import { TextButton } from '../sections.jsx';
 import { attachTouchGestures, attachTouchTyping } from './touchTerminal.js';
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -60,7 +61,7 @@ function readLines(buffer) {
   return lines;
 }
 
-const pickButton = 'min-h-11 border-r border-gray-800 px-4 last:border-r-0 active:bg-gray-800';
+const pickButton = 'min-h-11 border-r border-gray-700 px-4 last:border-r-0 active:bg-gray-700';
 const count = (text) => { const lines = text.split('\n').length; return `${lines.toLocaleString('en')} ${lines === 1 ? 'line' : 'lines'}`; };
 const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
 
@@ -679,14 +680,14 @@ export default function TerminalView({ ref, connection, channel, session, settin
     <div className={`absolute inset-0 ${active ? '' : 'invisible'}`} style={{ background }}>
       {/* The margin is padding of the terminal, so a selection can start in it. */}
       <div ref={boxRef} className="absolute inset-0 overflow-hidden [&>.xterm]:h-full [&>.xterm]:p-1 [&_.xterm-viewport]:!bg-transparent" />
-{picking && ['start', 'end'].map((end) => (
+      {picking && ['start', 'end'].map((end) => (
         <span key={end} ref={(element) => { handles.current[end] = element; }} aria-hidden="true" data-grip={end}
           className={`invisible absolute z-10 h-11 w-11 touch-none ${end === 'start' ? '-translate-x-full pl-5' : 'pr-5'}`}>
-          <span className={`block h-5 w-5 bg-orange-600 ${end === 'start' ? 'ml-1 rounded-b-full rounded-tl-full' : 'rounded-b-full rounded-tr-full'}`} />
+          <span className={`block h-5 w-5 bg-orange-600 ${end === 'start' ? 'ml-1' : ''}`} />
         </span>
       ))}
       {picking && (
-        <div role="toolbar" aria-label="Selection" onMouseDown={(event) => event.preventDefault()} className={`absolute inset-x-0 z-10 mx-auto flex w-max border border-gray-700 bg-gray-950 text-sm text-gray-100 ${picking === 'top' ? 'top-2' : 'bottom-2'}`}>
+        <div role="toolbar" aria-label="Selection" onMouseDown={(event) => event.preventDefault()} className={`absolute inset-x-0 z-10 mx-auto flex w-max border border-gray-700 bg-gray-800 text-sm text-gray-100 ${picking === 'top' ? 'top-2' : 'bottom-2'}`}>
           <button type="button" className={pickButton} onClick={() => { const text = termRef.current.getSelection(); if (text) copyText(text); endPicking(); }}>Copy</button>
           <button type="button" className={pickButton} onClick={paste}>Paste</button>
           <button type="button" className={pickButton} onClick={() => termRef.current.selectAll()}>All</button>
@@ -695,24 +696,24 @@ export default function TerminalView({ ref, connection, channel, session, settin
       )}
       {scrolled && !picking && (
         // It can come up under the mouse, which goes on scrolling.
-        <div role="status" onWheel={({ nativeEvent }) => termRef.current.element.dispatchEvent(new WheelEvent('wheel', nativeEvent))} className="absolute inset-x-0 bottom-10 z-10 mx-auto flex w-max items-center border border-gray-700 bg-gray-950 text-xs text-gray-300">
+        <div role="status" onWheel={({ nativeEvent }) => termRef.current.element.dispatchEvent(new WheelEvent('wheel', nativeEvent))} className="absolute inset-x-0 bottom-10 z-10 mx-auto flex w-max items-center border border-gray-700 bg-gray-800 text-[13px] text-gray-100">
           <span className="px-3">Scrolled back</span>
           {/* Not taking the focus keeps a phone's keyboard open. */}
-          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { leaveScroll(); focusTerminal(); }} title="Keys are tmux commands until then" className="border-l border-gray-800 px-3 py-1.5 text-orange-400 hover:text-orange-300 pointer-coarse:min-h-11">Jump to the end</button>
+          <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { leaveScroll(); focusTerminal(); }} title="Keys are tmux commands until then" className="border-l border-gray-700 px-3 py-1.5 text-orange-400 hover:bg-gray-700 pointer-coarse:min-h-11">Jump to the end</button>
         </div>
       )}
       {flash && <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-2 border-yellow-500" />}
       {hovered && (
-        <p className="pointer-events-none absolute bottom-0 left-0 max-w-full truncate border border-gray-700 bg-gray-950 px-2 py-1 font-mono text-[11px] text-gray-300">
+        <p className="pointer-events-none absolute bottom-0 left-0 max-w-full truncate border border-gray-700 bg-gray-800 px-2 py-1 font-mono text-xs text-gray-100">
           {settings.linkClick === 'ctrl' ? `${IS_MAC ? 'Cmd' : 'Ctrl'}+click: ` : ''}{hovered}
         </p>
       )}
-      <p id={wayOutId} className={wayOut && !chip ? 'pointer-events-none absolute bottom-2 right-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-300' : 'sr-only'}>Ctrl+Shift+F leaves the terminal, Esc comes back</p>
+      <p id={wayOutId} className={wayOut && !chip ? 'pointer-events-none absolute bottom-2 right-3 border border-gray-700 bg-gray-800 px-3 py-1.5 text-[13px] text-gray-100' : 'sr-only'}>Ctrl+Shift+F leaves the terminal, Esc comes back</p>
       {chip && (
-        <div role="status" className="absolute bottom-2 right-3 flex items-center gap-3 border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs text-gray-200">
+        <div role="status" className="absolute bottom-2 right-3 flex items-center gap-3 border border-gray-700 bg-gray-800 px-3 py-1.5 text-[13px] text-gray-100">
           {chip.text}
-          {chip.copy && <button type="button" onClick={() => copyText(chip.copy)} className="text-orange-400 hover:text-orange-300">Copy</button>}
-          {chip.write && onWrite && <button type="button" onClick={() => { setChip(null); onWrite(); }} className="text-orange-400 hover:text-orange-300">Paste by hand</button>}
+          {chip.copy && <TextButton onClick={() => copyText(chip.copy)}>Copy</TextButton>}
+          {chip.write && onWrite && <TextButton onClick={() => { setChip(null); onWrite(); }}>Paste by hand</TextButton>}
           {chip.copy && <button type="button" onClick={() => setChip(null)} className="text-gray-400 hover:text-white">Dismiss</button>}
         </div>
       )}

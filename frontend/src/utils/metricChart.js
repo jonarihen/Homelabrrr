@@ -3,11 +3,11 @@
 import { niceScale } from './timeChart.js';
 
 export const METRIC_RANGES = [
-  { key: 'hour', label: '1h', name: 'last hour', refreshMs: 60_000 },
-  { key: 'day', label: '24h', name: 'last 24 hours', refreshMs: 300_000 },
-  { key: 'week', label: '7d', name: 'last 7 days', refreshMs: 900_000 },
-  { key: 'month', label: '30d', name: 'last 30 days', refreshMs: 1_800_000 },
-  { key: 'year', label: '1y', name: 'last year', refreshMs: 3_600_000 },
+  { key: 'hour', label: '1 hour', name: 'last hour', refreshMs: 60_000 },
+  { key: 'day', label: '24 hours', name: 'last 24 hours', refreshMs: 300_000 },
+  { key: 'week', label: '7 days', name: 'last 7 days', refreshMs: 900_000 },
+  { key: 'month', label: '30 days', name: 'last 30 days', refreshMs: 1_800_000 },
+  { key: 'year', label: '1 year', name: 'last year', refreshMs: 3_600_000 },
 ];
 
 const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);

@@ -3,6 +3,8 @@ import { useConsoleSettings } from '../../contexts/ConsoleSettingsContext.jsx';
 import useCreateSshKey from '../../hooks/useCreateSshKey.js';
 import { isUsableKey, unusableKeyReason, NO_PUBLIC_KEY_LABEL } from '../../utils/cloudInitCredentials.js';
 import { firstChoice } from '../../utils/sshKeys.js';
+import Callout from '../Callout.jsx';
+import { Checkbox } from '../Field.jsx';
 import { Button } from '../sections.jsx';
 
 /**
@@ -33,20 +35,14 @@ export default function KeyChoice({ keys, onKeys, chosen, onChoose, forOther }) 
         // hiding the key somebody is looking for.
         const reason = unusableKeyReason(key);
         return (
-          <label key={key.id} className={`flex items-start gap-2.5 py-1 text-sm pointer-coarse:min-h-11 pointer-coarse:items-center ${reason ? 'cursor-not-allowed text-gray-500' : 'cursor-pointer text-gray-200'}`}>
-            <input type="checkbox" checked={!reason && chosen.includes(key.id)} disabled={!!reason} onChange={() => toggle(key.id)} className="mt-0.5 accent-orange-600 disabled:opacity-40 pointer-coarse:mt-0" />
-            <span className="min-w-0 break-words">
-              {key.name}
-              {reason && <span className="mt-0.5 block text-xs text-yellow-500">{NO_PUBLIC_KEY_LABEL}. {reason}</span>}
-            </span>
-          </label>
+          <Checkbox key={key.id} className="py-1" label={<span className="break-words">{key.name}</span>} checked={!reason && chosen.includes(key.id)} disabled={!!reason} onChange={() => toggle(key.id)}
+            hint={reason && <span className="text-yellow-400">{NO_PUBLIC_KEY_LABEL}. {reason}</span>} />
         );
       })}
       {!usable && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-gray-700 p-3">
-          <p className="min-w-0 flex-1 basis-48 text-xs text-gray-300">You have no key{keys.length ? ' that can be put on a VM' : ''} yet. The portal can make one and keep it for you.</p>
-          <Button onClick={create} disabled={creating}>{creating ? 'Creating…' : 'Create a key for me'}</Button>
-        </div>
+        <Callout actions={<Button onClick={create} busy={creating}>Create a key for me</Button>}>
+          You have no key{keys.length ? ' that can be put on a VM' : ''} yet. The portal can make one and keep it for you.
+        </Callout>
       )}
     </fieldset>
   );

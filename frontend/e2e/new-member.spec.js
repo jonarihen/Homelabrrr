@@ -22,8 +22,8 @@ for (const right of ['canProvision', 'canCreateVms']) {
     await expect(page.getByText('You can create one yourself.')).toBeVisible();
     await expect(page.getByText(/administrator/)).toHaveCount(0);
     await page.goto('/dashboard');
-    await expect(page.getByRole('button', { name: 'New VM' })).toBeVisible();
-    await page.getByRole('button', { name: 'Create your first VM' }).click();
+    await expect(page.getByRole('main').getByRole('link', { name: 'New VM' })).toHaveCount(0); // one way at a time
+    await page.getByRole('link', { name: 'Create your first VM' }).click();
     await expect(page).toHaveURL(/\/provision$/);
   });
 }
@@ -41,17 +41,17 @@ test('a member without rights learns whom to ask and what to do meanwhile', asyn
 test('the form names the lease, and a portal without one says nothing', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-02T12:00:00Z'));
   const quota = { usage: {}, limits: {}, lease: { defaultDays: 30, graceDays: 7 } };
-  await setup(page, { user: { canProvision: true }, answers: { '/provision/quota': quota, '/provision/images': [image] } });
+  await setup(page, { user: { canProvision: true }, answers: { '/provision/quota': quota, '/provision/images': [image], '/vms/my-vlans': [{ id: 4, name: 'shop', tag: 1002 }] } });
   await page.goto('/provision');
   await page.getByText('Debian 13').click();
-  const note = page.getByText('Lease: 30 days, until 1 February 2027');
+  const note = page.getByText('Lease: 30 days, until 1 Feb 2027');
   await expect(note).toBeVisible();
   await expect(page.getByText(/is shut down, not deleted.*Another 7 days later, an administrator may remove it/)).toBeVisible();
 
   quota.lease.defaultDays = 0;
   await page.reload();
   await page.getByText('Debian 13').click();
-  await expect(page.getByRole('button', { name: 'Deploy VM' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create VM' })).toBeVisible();
   await expect(page.getByText(/^Lease:/)).toHaveCount(0);
 });
 
@@ -68,7 +68,7 @@ test('a maintenance notice names the VMs of the reader on that node', async ({ p
   await page.goto('/welcome');
   await expect(page.getByText('Your VMs web-01 and cache-01 are on this node.')).toBeVisible();
   await expect(page.getByText(/on this node/)).toHaveCount(1);
-  await page.getByRole('link', { name: 'cache-01' }).click();
+  await page.getByRole('link', { name: 'cache-01', exact: true }).click();
   await expect(page).toHaveURL(/\/vm\/1~pve1\/103$/);
 });
 

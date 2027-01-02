@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import Field, { Input } from './Field.jsx';
 
 // Suggestions only; any valid IANA name can be typed.
 const COMMON = [
@@ -10,10 +11,9 @@ const COMMON = [
 export default function TimezoneField({ value, onChange }) {
   const id = useId();
   return (
-    <label className="block text-xs text-gray-400">
-      Timezone
-      <input list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Europe/Copenhagen" className="input mt-1.5" />
+    <Field label="Time zone">
+      <Input list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Europe/Copenhagen" />
       <datalist id={id}>{COMMON.map((zone) => <option key={zone} value={zone} />)}</datalist>
-    </label>
+    </Field>
   );
 }

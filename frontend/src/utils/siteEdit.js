@@ -56,6 +56,18 @@ export function siteStatusGroup(site) {
   return IN_FLIGHT.includes(status) ? 'publishing' : status;
 }
 
+// A tone and a word for each of those groups. Held and in conflict are no failures:
+// the route waits until somebody changes something outside the portal.
+export const SITE_STATES = {
+  live: ['ok', 'Live'],
+  publishing: ['busy', 'Publishing'],
+  warning: ['warning', 'Needs a look'],
+  blocked: ['warning', 'Held'],
+  conflict: ['warning', 'Conflict'],
+  error: ['danger', 'Failed'],
+};
+export const siteState = (site) => SITE_STATES[siteStatusGroup(site)] || ['off', site.status];
+
 // Site count per status group, in first-seen order. The selected group keeps
 // its chip (at 0) after its last site moves on, so an empty list explains itself.
 export function siteStatusCounts(sites, selected = 'all') {

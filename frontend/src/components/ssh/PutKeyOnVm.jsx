@@ -4,9 +4,11 @@ import { imageDefaultUser } from '../../utils/cloudInitCredentials.js';
 import { routeNode } from '../../utils/nodeRef.js';
 import { powerOutcome } from '../../utils/powerAction.js';
 import { allowKeyCommand } from '../../utils/sshKeys.js';
-import { Button } from '../sections.jsx';
+import Callout from '../Callout.jsx';
 import CopyLine from '../CopyLine.jsx';
-import Field from '../Field.jsx';
+import ErrorCallout from '../ErrorCallout.jsx';
+import Field, { Input } from '../Field.jsx';
+import { Button } from '../sections.jsx';
 
 const LOOK_MS = 3000;
 // The portal reads a server key at most ten times a minute.
@@ -98,34 +100,33 @@ export default function PutKeyOnVm({ vm, sshKey, username, host, port, onDone, o
       </div>
     );
   }
-  const alert = error && <p role="alert" className="border border-red-800/40 bg-red-900/20 p-2 text-xs text-red-300">{error}</p>;
   if (access.canReset) {
     return (
-      <form onSubmit={put} className="space-y-3 text-sm text-gray-300">
+      <form onSubmit={put} className="space-y-3 text-sm text-gray-400">
         <p>{name} only lets you in when it knows your key. The portal can put <b className="break-words font-medium text-gray-100">{sshKey.name}</b> on it{access.ciuser && <>, for the user <span className="font-mono text-gray-100">{access.ciuser}</span></>}.</p>
         {!access.ciuser && (
           <Field label="User the VM was made with">
-            <input value={user} onChange={(event) => setUser(event.target.value.trim())} required placeholder="ubuntu, debian, fedora…" autoComplete="off" autoCapitalize="none" spellCheck="false" className="input font-mono" />
+            <Input mono value={user} onChange={(event) => setUser(event.target.value.trim())} required placeholder="ubuntu, debian, fedora…" autoComplete="off" autoCapitalize="none" spellCheck="false" />
           </Field>
         )}
-        <p className="border-l-2 border-yellow-500 pl-3 text-xs">
+        <Callout tone="warning">
           {access.running ? `This restarts ${name}: everything that runs in it stops for a minute or two.` : `This starts ${name}.`} Keys that are on it stay. A password that was changed inside the VM goes back to the one set in the portal.
-        </p>
-        {alert}
-        <button type="submit" className="btn-primary min-h-10 w-full px-3 py-2 text-sm font-medium">{access.running ? 'Put the key on it and restart' : 'Put the key on it and start'}</button>
+        </Callout>
+        <ErrorCallout error={error} />
+        <Button type="submit" kind="primary" className="w-full">{access.running ? 'Put the key on it and restart' : 'Put the key on it and start'}</Button>
         <Button className="w-full" onClick={onBack}>Not now</Button>
       </form>
     );
   }
   return (
-    <div className="space-y-3 text-sm text-gray-300">
+    <div className="space-y-3 text-sm text-gray-400">
       <p>{name} only lets you in when it knows your key. {access.cloudInit ? 'Only its owner can have the portal put one on it.' : 'It has no cloud-init drive, so the portal cannot put one on it.'}</p>
       {sshKey.public_key ? <>
         <p>Sign in through VNC with the password, paste this line and press Enter:</p>
         <CopyLine text={allowKeyCommand(sshKey.public_key)} label="Copy the line" />
-        <a href={`/vnc/${base}?name=${encodeURIComponent(name)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white pointer-coarse:min-h-10">Open VNC ↗</a>
+        <Button href={`/vnc/${base}?name=${encodeURIComponent(name)}`} target="_blank" rel="noopener noreferrer">Open VNC ↗</Button>
       </> : <p>This key has no public half stored, so there is nothing to put on the VM. Use another one.</p>}
-      <button type="button" onClick={onBack} className="btn-primary min-h-10 w-full px-3 py-2 text-sm font-medium">Continue</button>
+      <Button kind="primary" onClick={onBack} className="w-full">Continue</Button>
     </div>
   );
 }

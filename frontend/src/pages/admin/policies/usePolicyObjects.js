@@ -1,47 +1,27 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../../api.js';
 
-// Active tab plus the address/service object lists and their add forms. Kept
-// above the tabs so an open form and its error survive switching tabs.
-export default function usePolicyObjects({ selectedFw, canManageObjects }) {
-  const [activeTab, setActiveTab] = useState('rules');
-  const [addressObjects, setAddressObjects] = useState([]);
-  const [serviceObjects, setServiceObjects] = useState([]);
-  const [objectsLoading, setObjectsLoading] = useState(false);
-  const [showAddrForm, setShowAddrForm] = useState(false);
-  const [showSvcForm, setShowSvcForm] = useState(false);
-  const [addrForm, setAddrForm] = useState({ name: '', subnet: '', comment: '' });
-  const [svcForm, setSvcForm] = useState({ name: '', tcpPortrange: '', udpPortrange: '', comment: '' });
-  const [objectError, setObjectError] = useState('');
+const NOTHING = { addressObjects: [], serviceObjects: [], objectsError: '', objectsLoading: true }; // not asked yet
+
+// The firewall's named addresses and services, read when `open`.
+export default function usePolicyObjects({ selectedFw, open }) {
+  const [loaded, setLoaded] = useState({}); // by firewall, as in usePoliciesData
 
   const loadObjects = useCallback(() => {
     if (!selectedFw) return;
-    setObjectsLoading(true);
+    const keep = (what) => setLoaded((all) => ({ ...all, [selectedFw]: { ...NOTHING, ...all[selectedFw], ...what } }));
+    keep({ objectsLoading: true });
     Promise.all([
       api.get(`/admin/objects/addresses?firewallId=${selectedFw}`),
       api.get(`/admin/objects/services?firewallId=${selectedFw}`),
     ]).then(([addrRes, svcRes]) => {
-      setAddressObjects(addrRes.data || []);
-      setServiceObjects(svcRes.data || []);
+      keep({ addressObjects: addrRes.data || [], serviceObjects: svcRes.data || [], objectsError: '', objectsLoading: false });
     }).catch((err) => {
-      console.error('Failed to load objects:', err);
-    }).finally(() => setObjectsLoading(false));
+      keep({ objectsError: err.response?.data?.error || 'The firewall did not answer. Reload the page to try again.', objectsLoading: false });
+    });
   }, [selectedFw]);
 
-  useEffect(() => {
-    if (!canManageObjects && activeTab !== 'rules') setActiveTab('rules');
-  }, [activeTab, canManageObjects]);
+  useEffect(() => { if (open) loadObjects(); }, [open, loadObjects]);
 
-  useEffect(() => {
-    if (!canManageObjects) return;
-    if ((activeTab === 'addresses' || activeTab === 'services') && selectedFw) loadObjects();
-  }, [activeTab, canManageObjects, selectedFw, loadObjects]);
-
-  return {
-    activeTab, setActiveTab,
-    addressObjects, serviceObjects, objectsLoading, loadObjects,
-    showAddrForm, setShowAddrForm, addrForm, setAddrForm,
-    showSvcForm, setShowSvcForm, svcForm, setSvcForm,
-    objectError, setObjectError,
-  };
+  return { ...(loaded[selectedFw] || NOTHING), loadObjects };
 }

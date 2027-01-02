@@ -149,3 +149,9 @@ test('enterMaintenance rejects a missing node and normalizes bad until values', 
   assert.equal(row.until, null);
   await maint.exitMaintenanceById(row.id, REQ);
 });
+
+test('an end time is worded in the time of the lab, not of the container', () => {
+  assert.equal(maint.formatUntil('2030-07-11T16:00:00Z'), '11 Jul 18:00');
+  assert.equal(maint.formatUntil('2030-01-11T23:30:00Z'), '12 Jan 00:30');
+  assert.equal(maint.formatUntil(null), '');
+});

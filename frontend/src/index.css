@@ -1,30 +1,17 @@
 @import "tailwindcss";
-/* One token source: the repo-root AARIS tokens (also used by aaris.css). */
+/* The values: aaris-tokens.css. What they are for: aaris-design-language.md. */
 @import "../../aaris-tokens.css";
 
-/* Tailwind 4 prefers a CSS-first `@theme`, but the AARIS palette remap in
-   tailwind.config.js is what lets ~1300 stock utility classes across the app
-   render as the operator console. `@config` keeps that file authoritative. */
+/* Maps Tailwind's class names onto the values. */
 @config "../tailwind.config.js";
 
-/* Tailwind 4's Preflight renders placeholders as currentColor at 50% opacity;
-   Tailwind 3 used gray-400, which the remap above resolves to --muted. Only 29
-   of the app's 127 placeholder inputs name a colour themselves, so restore the
-   old default rather than let the other ~98 drift. Utilities outrank `base`,
-   so placeholder-gray-600 and friends still win where they are spelled out. */
 @layer base {
+  /* Tailwind would use half of the text colour. */
   input::placeholder,
   textarea::placeholder {
-    color: var(--muted);
+    color: var(--ink-3);
   }
 }
-
-/* ============================================================================
-   AARIS DESIGN LANGUAGE — global layer
-   Dark, square, thin-bordered, orange-accent operator console.
-   Palette tokens are also remapped onto Tailwind color names in
-   tailwind.config.js so existing utility classes adopt this look.
-   ========================================================================== */
 
 * { box-sizing: border-box; }
 
@@ -39,66 +26,24 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Subtle technical grid that ties every page together (doc §6). It sits behind
-   the app; opaque panels naturally mask it, and it shows through open space
-   such as the sign-in screen. z-index must stay negative: at 0 the fixed
-   pseudo-element paints on top of all non-positioned content and the grid
-   lines cut across buttons and text. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image:
-    linear-gradient(var(--line-soft) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line-soft) 1px, transparent 1px);
-  background-size: var(--grid) var(--grid);
-  opacity: 0.4;
-}
-
 ::selection { background: var(--accent); color: var(--bg); }
 
-/* Visible, on-brand keyboard focus (doc §14) */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.btn-primary:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
+/* A page that opens moves the focus to its heading, for screen readers. Nothing can be
+   done there, so it needs no frame. */
+h1[tabindex="-1"]:focus-visible { outline: none; }
 
-/* Custom scrollbar in AARIS neutrals */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
-::-webkit-scrollbar-thumb { background: var(--line); }
-::-webkit-scrollbar-thumb:hover { background: var(--dim); }
-* { scrollbar-color: var(--line) var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--line-strong); }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+* { scrollbar-color: var(--line-strong) var(--bg); }
 
-/* ── Reusable AARIS helpers used by hand-authored components ──────────────── */
-
-/* Heavy uppercase technical heading (doc §5) */
-.aaris-display {
-  font-family: var(--font-sans);
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-  line-height: 1;
-}
-
-/* Machine-readable monospace label (doc §5) */
-.aaris-meta {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-/* Square status LED (doc §10). Status is conveyed by shape+label, not color
-   alone, per the accessibility rules. */
+/* The square light next to the word for a state. Never without the word. */
 .aaris-led {
   width: 8px;
   height: 8px;
@@ -108,27 +53,27 @@ body::before {
 .aaris-led--ok      { background: var(--ok); }
 .aaris-led--warning { background: var(--warning); }
 .aaris-led--error   { background: var(--danger); }
-.aaris-led--off     { background: var(--line); }
+.aaris-led--off     { background: var(--ink-3); }
 .aaris-led--pulse   { animation: aaris-pulse 1.6s var(--ease, ease-in-out) infinite; }
 
-/* ── Shared controls ──────────────────────────────────────────────────────── */
+/* ── Controls (components/Field.jsx) ──────────────────────────────────────── */
 @layer components {
-  /* Primary action: dark ink on the orange accent. White on #ff5a1f is ~2.6:1
-     and fails WCAG AA; --bg on it clears it comfortably. */
-  .btn-primary {
-    @apply bg-blue-600 hover:bg-blue-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
-    color: var(--bg);
-  }
-
-  /* Standard form input/select/textarea (pairs with components/Field.jsx). */
   .input {
-    @apply w-full bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors;
+    @apply block min-h-9 w-full border border-gray-700 bg-gray-800 px-3 py-1.5 text-sm text-gray-100 transition-colors focus:border-orange-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60;
     color-scheme: dark; /* the browser's own date and time icons */
   }
+  .input[aria-invalid='true'] { border-color: var(--danger); }
+
+  .check { @apply h-4 w-4 shrink-0 cursor-[inherit]; accent-color: var(--accent); color-scheme: dark; }
+
+  .switch { @apply relative inline-block h-5 w-9 shrink-0 cursor-pointer appearance-none border border-gray-600 bg-gray-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); transition: translate 120ms, background-color 120ms; }
+  .switch:checked { border-color: var(--accent); background: var(--accent); }
+  .switch:checked::before { translate: 16px 0; background: var(--bg); }
 }
 
 /* The row a link asked for (hooks/useLinkedRow.js). */
-[data-linked] { background: var(--line-soft); box-shadow: inset 3px 0 0 var(--accent); }
+[data-linked] { background: var(--line); box-shadow: inset 3px 0 0 var(--accent); }
 
 /* ── Fingers ──────────────────────────────────────────────────────────────── */
 @media (pointer: coarse) {
@@ -139,7 +84,8 @@ body::before {
   /* Room for a fingertip. Buttons in running text, and those that set a height
      of their own, keep it. */
   main button:not([class*='h-'], [role='switch'], p button), main summary { min-height: 2.5rem; }
-  input:is([type='checkbox'], [type='radio']) { width: 1.25rem !important; height: 1.25rem !important; }
+  input:is([type='checkbox'], [type='radio']):not(.switch) { width: 1.25rem !important; height: 1.25rem !important; }
+  .input { min-height: 2.75rem; }
 }
 /* Pulling down at the top of a terminal must not reload the page: that would end
    every session in it. Fingers there belong to the terminal. */
@@ -149,21 +95,6 @@ html:has(.xterm), html:has(.xterm) body { overscroll-behavior: none; }
 @keyframes aaris-pulse {
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.35; }
-}
-
-/* A table that scrolls sideways on a small screen keeps its first column in
-   place: it says which row the buttons at the other end belong to. */
-@media (width < 64rem) {
-  .name-stays > * > tr > :first-child:not([colspan]) {
-    position: sticky;
-    left: 0;
-    z-index: 1;
-    min-width: 7rem;
-    max-width: 40vw;
-    overflow-wrap: break-word;
-    background: var(--bg-raise);
-    box-shadow: 1px 0 0 var(--line);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -181,4 +112,4 @@ html:has(.xterm), html:has(.xterm) body { overscroll-behavior: none; }
 .notice-body strong { color: var(--ink); }
 .notice-body ul { list-style: disc; padding-left: 1.4rem; }
 .notice-body ol { list-style: decimal; padding-left: 1.4rem; }
-.notice-body a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.notice-body a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }

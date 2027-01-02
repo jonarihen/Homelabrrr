@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../../api.js';
 import { METRIC_RANGES, metricPoints, rangeText, sampleStep, sampleTime, stepText } from '../../utils/metricChart.js';
+import Callout from '../../components/Callout.jsx';
+import { Button, Section } from '../../components/sections.jsx';
+import Table from '../../components/Table.jsx';
+import { Segmented } from '../../components/Tabs.jsx';
 import MetricChart from './MetricChart.jsx';
 import { fmt, fmtRate } from './format.js';
 
-// Validated as a colour-blind-safe pair on the panel background; green and
-// amber are left to status.
-const FIRST = 'var(--accent)';
-const SECOND = '#3987e5';
+// Told apart by how light they are, which works for everybody. Orange is for
+// what can be pressed; green, amber and red are states.
+const FIRST = 'var(--ink)';
+const SECOND = 'var(--ink-3)';
 
 const percent = (value) => `${value.toFixed(1)}%`;
 const GRAPHS = {
@@ -17,9 +21,9 @@ const GRAPHS = {
   disk: [{ field: 'diskread', label: 'Read', color: FIRST }, { field: 'diskwrite', label: 'Write', color: SECOND }],
 };
 const COLUMNS = [
-  ['CPU', 'cpu', percent], ['Memory', 'mem', percent],
-  ['Net in', 'netin', fmtRate], ['Net out', 'netout', fmtRate],
-  ['Disk read', 'diskread', fmtRate], ['Disk write', 'diskwrite', fmtRate],
+  { key: 'at', title: 'Time', render: (point) => sampleTime(point.at) },
+  ...[['cpu', 'CPU', percent], ['mem', 'Memory', percent], ['netin', 'Network in', fmtRate], ['netout', 'Network out', fmtRate], ['diskread', 'Disk read', fmtRate], ['diskwrite', 'Disk write', fmtRate]]
+    .map(([key, title, format]) => ({ key, title, align: 'right', mono: true, render: (point) => (point[key] === null ? '—' : format(point[key])) })),
 ];
 
 const memoryDetail = (sample) => (sample.memBytes !== null && sample.memTotal ? `${fmt(sample.memBytes)} of ${fmt(sample.memTotal)}` : '');
@@ -45,82 +49,39 @@ export default function PerformanceSection({ node, vmid, vm }) {
   }, [node, vmid, timeframe, range.refreshMs, attempt]);
 
   const points = useMemo(() => metricPoints(data?.rows), [data]);
+  const latestFirst = useMemo(() => [...points].reverse(), [points]);
   const step = useMemo(() => sampleStep(points), [points]);
   const loading = data?.key !== timeframe;
   const shared = { points, step, cursor, onCursor: setCursor };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="aaris-display text-sm text-gray-100">Performance</h2>
-          <p className="mt-1.5 text-xs text-gray-400">
-            {points.length > 1
-              ? `${rangeText(points[0].at, points[points.length - 1].at)}, one sample per ${stepText(step)}. Point at a graph to read exact values.`
-              : `Usage over the ${range.name}.`}
-          </p>
-        </div>
-        <div role="group" aria-label="Time range" className="flex gap-1 bg-gray-800/50 p-0.5">
-          {METRIC_RANGES.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              aria-pressed={timeframe === item.key}
-              aria-label={`Show the ${item.name}`}
-              onClick={() => { setTimeframe(item.key); setCursor(null); }}
-              className={`text-xs px-3 py-1.5 transition-colors ${timeframe === item.key ? 'bg-blue-600 text-gray-950' : 'text-gray-400 hover:text-white'}`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
+    <Section
+      title="Performance"
+      about={points.length > 1
+        ? `${rangeText(points[0].at, points[points.length - 1].at)}, one sample per ${stepText(step)}. Point at a graph to read exact values.`
+        : `Usage over the ${range.name}.`}
+      actions={<Segmented label="Time range" options={METRIC_RANGES.map((item) => ({ value: item.key, label: item.label }))} value={timeframe} onChange={(key) => { setTimeframe(key); setCursor(null); }} />}
+    >
       {data === null ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {[1, 2, 3, 4].map((i) => <div key={i} className="bg-gray-800/50 h-72 animate-pulse" />)}
+        <div role="status" aria-label="Loading the graphs" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[1, 2, 3, 4].map((i) => <div key={i} className="h-76 border border-gray-800 bg-gray-900 motion-safe:animate-pulse" />)}
         </div>
       ) : data.failed && !loading ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3 border border-gray-800 bg-gray-900 p-4 text-sm text-gray-300">
-          Could not load the performance data.
-          <button type="button" onClick={() => setAttempt((n) => n + 1)} className="border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-orange-600">Retry</button>
-        </div>
+        <Callout tone="danger" role="alert" title="Could not load the graphs" actions={<Button size="small" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>} />
       ) : (
-        <>
-          <div aria-busy={loading} className={`grid grid-cols-1 lg:grid-cols-2 gap-4 transition-opacity ${loading ? 'opacity-50' : ''}`}>
+        <div aria-busy={loading} className={`space-y-4 transition-opacity ${loading ? 'opacity-50' : ''}`}>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <MetricChart title="CPU" note={vm.maxcpu || vm.cpus ? `of ${vm.maxcpu || vm.cpus} vCPU` : ''} series={GRAPHS.cpu} axis="percent" format={percent} {...shared} />
             <MetricChart title="Memory" note={vm.maxmem ? `of ${fmt(vm.maxmem)}` : ''} series={GRAPHS.memory} axis="share" format={percent} detail={memoryDetail} {...shared} />
             <MetricChart title="Network" note={`${fmt(vm.netin)} in, ${fmt(vm.netout)} out since start`} series={GRAPHS.network} axis="rate" format={fmtRate} {...shared} />
             <MetricChart title="Disk" note={`${fmt(vm.diskread)} read, ${fmt(vm.diskwrite)} written since start`} series={GRAPHS.disk} axis="rate" format={fmtRate} {...shared} />
           </div>
-
-          {points.length > 0 && (
-            <details open={tableOpen} onToggle={(e) => setTableOpen(e.currentTarget.open)} className="border border-gray-800 bg-gray-900">
-              <summary className="cursor-pointer px-4 py-2.5 text-xs text-gray-300 hover:text-white">Show the values as a table</summary>
-              {tableOpen && (
-                <div className="max-h-80 overflow-auto border-t border-gray-800">
-                  <table className="w-full min-w-[40rem] font-mono text-xs tabular-nums">
-                    <thead className="sticky top-0 bg-gray-900 text-gray-400">
-                      <tr>
-                        <th scope="col" className="px-4 py-2 text-left font-normal">Time</th>
-                        {COLUMNS.map(([label]) => <th key={label} scope="col" className="px-4 py-2 text-right font-normal">{label}</th>)}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...points].reverse().map((point) => (
-                        <tr key={point.at} className="border-t border-gray-800 text-gray-200">
-                          <th scope="row" className="whitespace-nowrap px-4 py-1.5 text-left font-normal text-gray-400">{sampleTime(point.at)}</th>
-                          {COLUMNS.map(([label, field, format]) => <td key={label} className="px-4 py-1.5 text-right">{point[field] === null ? '—' : format(point[field])}</td>)}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </details>
-          )}
-        </>
+          {points.length > 0 && <>
+            <Button size="small" aria-expanded={tableOpen} onClick={() => setTableOpen((open) => !open)}>{tableOpen ? 'Hide the table' : 'Show the values as a table'}</Button>
+            {tableOpen && <Table label="Values" columns={COLUMNS} rows={latestFirst} rowKey="at" scrolls />}
+          </>}
+        </div>
       )}
-    </div>
+    </Section>
   );
 }

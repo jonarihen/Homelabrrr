@@ -1,16 +1,38 @@
 import { useEffect, useState } from 'react';
 import api from '../../api.js';
+import Callout, { Loading } from '../../components/Callout.jsx';
+import TimeSeriesChart from '../../components/energy/TimeSeriesChart.jsx';
+import ErrorCallout from '../../components/ErrorCallout.jsx';
+import Fold from '../../components/Fold.jsx';
+import { Button, Fact, Panel } from '../../components/sections.jsx';
+import Stat from '../../components/Stat.jsx';
+import Status from '../../components/Status.jsx';
+import { markerPositions, modeLabel, quantity } from '../../utils/energyView.js';
 import { formatFan, formatTemperature, healthAvailability } from '../../utils/hardwareHealth.js';
-import { buildPowerChart, formatAge, formatWatts, telemetryState } from '../../utils/hardwareView.js';
+import { formatAge, formatWatts, powerPoints, sensorTroubles, telemetryState } from '../../utils/hardwareView.js';
 
-const STATE_CLASS = { online: 'text-green-400', degraded: 'text-yellow-300', stale: 'text-yellow-300', offline: 'text-red-400', unsupported: 'text-gray-400', disabled: 'text-gray-400', no_data: 'text-gray-400', loading: 'text-gray-500' };
-const STATE_LED = { online: 'aaris-led--ok', degraded: 'aaris-led--warning', stale: 'aaris-led--warning', offline: 'aaris-led--error', unsupported: 'aaris-led--off', disabled: 'aaris-led--off', no_data: 'aaris-led--off', loading: 'aaris-led--off' };
-const MODE_COLOR = { high: '#f87171', dynamic: '#facc15', low: '#60a5fa' };
-const CHART = { width: 300, height: 85 };
-const BTN = 'shrink-0 border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-gray-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
-const LABEL = 'text-[11px] uppercase tracking-wider text-gray-500';
-const clock = (value) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const TONES = { online: 'ok', degraded: 'warning', stale: 'warning', offline: 'danger' };
 
+// Energy of a period, and how much of the time was measured: missing readings are never counted as zero.
+function Energy({ label, kwh, covered, expected }) {
+  return <Stat label={label} value={kwh == null ? 'Unknown' : `${quantity(Number(kwh), 2)} kWh`} hint={kwh == null ? 'Nothing measured' : `${Math.round(100 * Number(covered || 0) / Math.max(1, Number(expected || 1)))}% of the time measured`} />;
+}
+
+function Sensors({ title, availability, items, format, children }) {
+  return (
+    <div>
+      <h4 className="text-[13px] font-medium text-gray-100">{title}</h4>
+      <p className="mb-1 text-xs text-gray-400">{availability}</p>
+      <dl>
+        {(items || []).map((item, index) => <Fact key={`${item.name}-${index}`} label={item.name}>{format(item)}</Fact>)}
+        {children}
+      </dl>
+    </div>
+  );
+}
+const withHealth = (text, item) => (item.health ? `${text}, ${item.health}` : text);
+
+/** What the iLO of a server measures: watts, its power mode and its sensors over the last day. */
 export default function HardwareTelemetryView({ connection, onConnectionChange }) {
   const [telemetry, setTelemetry] = useState(null);
   const [error, setError] = useState('');
@@ -20,7 +42,7 @@ export default function HardwareTelemetryView({ connection, onConnectionChange }
     let live = true;
     const load = () => api.get(`/admin/hardware-connections/${connection.id}/telemetry?hours=24`)
       .then(({ data }) => { if (live) { setTelemetry(data); setError(''); } })
-      .catch(() => { if (live) setError('Hardware history unavailable'); });
+      .catch(() => { if (live) setError('The readings could not be loaded. They are asked for again every minute.'); });
     load();
     const timer = setInterval(load, 60_000);
     return () => { live = false; clearInterval(timer); };
@@ -30,67 +52,62 @@ export default function HardwareTelemetryView({ connection, onConnectionChange }
     try {
       const { data } = await api.put(`/admin/hardware-connections/${connection.id}/collection`, { enabled: !connection.collection_enabled, configVersion: connection.config_version });
       onConnectionChange(data);
-    } catch (err) { setError(err.response?.data?.error || 'Could not change collection'); }
+    } catch (err) { setError(err.response?.data?.error || 'Collecting could not be switched. Try again.'); }
     finally { setBusy(false); }
   }
-  const chart = buildPowerChart(telemetry, CHART);
-  const panel = telemetryState(connection, telemetry);
-  const stats = telemetry?.stats;
-  const summary = telemetry?.summary;
-  const latest = telemetry?.latest;
-  const health = latest?.health;
+
   const capabilities = connection.capabilities || {};
-  const formatKwh = (value, covered, expected) => value == null ? 'No covered interval' : `${Number(value).toFixed(3)} kWh · ${Math.round(100 * Number(covered || 0) / Math.max(1, Number(expected || 1)))}% coverage`;
-  const listItems = (items, format, more) => <>
-    {items?.slice(0, 4).map((item, index) => <div key={`${item.name}-${index}`} className="text-gray-300">{item.name}: {format(item)}</div>)}
-    {items?.length > 4 && <div className="text-gray-500">+{items.length - 4} {more}</div>}
-  </>;
-  return <section className="space-y-4 border border-gray-800 bg-gray-900 p-4">
+  const collecting = connection.collection_enabled;
+  const measures = capabilities.monitoring === 'supported';
+  const blocked = collecting ? '' : !connection.system_uuid || connection.last_status !== 'online' ? 'Test the iLO before you turn this on.' : !measures ? 'This iLO does not report the watts it draws.' : '';
+  const panel = telemetryState(connection, telemetry);
+  const { latest, stats, summary, range } = telemetry || {};
+  const health = latest?.health;
+  const troubles = latest && !latest.stale ? sensorTroubles(health) : [];
+  const changes = markerPositions((telemetry?.modeChanges || []).map((change) => ({ ...change, previousMode: change.previous_mode })), range?.start, range?.end);
+  const change = (marker) => `${modeLabel(marker.previousMode)} to ${modeLabel(marker.mode)}`;
+  const redundancy = health?.powerRedundancy?.health || health?.powerRedundancy?.state || (capabilities.powerRedundancy === 'unsupported' ? 'Not supported' : 'Not available');
+  return <section className="space-y-3" aria-label="Measurements">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <h3 className="font-mono text-xs uppercase tracking-widest text-orange-400">Power telemetry</h3>
-        {!connection.system_uuid && <span className="text-xs text-gray-500">Test the connection before enabling</span>}
-        {connection.system_uuid && connection.capabilities?.monitoring !== 'supported' && <span className="text-xs text-gray-500">Actual input watt metric unavailable</span>}
+        <h3 className="text-sm font-medium text-gray-100">Measurements</h3>
+        {(telemetry || !error) && <p data-state={panel.state}><Status tone={TONES[panel.state]}>{panel.text}</Status></p>}
       </div>
-      <button disabled={busy || (!connection.collection_enabled && (!connection.system_uuid || connection.last_status !== 'online' || connection.capabilities?.monitoring !== 'supported'))} onClick={toggle} className={BTN}>{connection.collection_enabled ? 'Stop collection' : 'Enable collection'}</button>
+      <div className="flex flex-wrap items-center gap-3">
+        {blocked && <span className="text-xs text-gray-400">{blocked}</span>}
+        <Button size="small" busy={busy} disabled={!!blocked} onClick={toggle}>{collecting ? 'Stop collecting' : 'Start collecting'}</Button>
+      </div>
     </div>
-    {error && <p role="alert" className="bg-red-900/20 p-2 text-xs text-red-400">{error}</p>}
-    {(telemetry || !error) && <div className="flex items-center gap-2 text-sm"><span className={`aaris-led ${STATE_LED[panel.state]}`} aria-hidden="true" /><p className={STATE_CLASS[panel.state]} data-state={panel.state}>{panel.text}</p></div>}
-    {!telemetry && !error && <div aria-hidden="true" className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse border border-gray-800 bg-gray-800/40" />)}</div>
-      <div className="h-24 animate-pulse border border-gray-800 bg-gray-800/40" />
-    </div>}
+    <ErrorCallout error={error} />
+    {troubles.length > 0 && <Callout tone="warning" title="A sensor reports a problem">{troubles.join(', ')}</Callout>}
+    {!telemetry && !error && <Loading label="Loading the readings…" />}
     {telemetry && <>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="border border-gray-800 bg-gray-800/40 p-3"><span className={LABEL}>Current input</span><div className="mt-1 font-mono text-lg text-gray-100">{telemetry.latest ? `${Number(telemetry.latest.watts).toFixed(0)} W` : 'No measurement'}</div><span className="text-xs text-gray-500">{telemetry.latest ? `${telemetry.latest.stale ? 'Stale · ' : ''}${formatAge(telemetry.latest.ageSeconds)} old` : 'Unknown, not zero'}</span></div>
-        <div className="border border-gray-800 bg-gray-800/40 p-3"><span className={LABEL}>Actual regulator</span><div className="mt-1 font-mono text-lg text-gray-100">{telemetry.latest?.mode || 'Unknown'}</div><span className="text-xs text-gray-500">Observed mode</span></div>
-        <div className="border border-gray-800 bg-gray-800/40 p-3"><span className={LABEL}>Collection</span><div className="mt-1 font-mono text-lg text-gray-100">{connection.collection_enabled ? telemetry.lastErrorCode ? 'Degraded' : 'Enabled' : 'Disabled'}</div><span className="text-xs text-gray-500">{telemetry.lastErrorCode || 'No reported error'}</span></div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Power now" value={latest ? formatWatts(latest.watts) : 'Unknown'} hint={latest ? `${latest.stale ? 'Stale, ' : ''}${formatAge(latest.ageSeconds)} ago` : 'No reading, which is not zero'} />
+        <Stat label="Mode now" value={latest?.mode ? modeLabel(latest.mode) : 'Unknown'} hint="Read from the iLO" />
+        <Energy label="Energy today" kwh={summary?.today_kwh} covered={summary?.today_covered_seconds} expected={summary?.today_expected_seconds} />
+        <Energy label="Energy this month" kwh={summary?.month_kwh} covered={summary?.month_covered_seconds} expected={summary?.month_expected_seconds} />
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="border border-gray-800 bg-gray-800/40 p-3"><span className={LABEL}>Last 24 hours · input watts</span>{stats?.samples ? <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-sm text-gray-100"><span>min {formatWatts(stats.min_watts)}</span><span>mean {formatWatts(stats.mean_watts)}</span><span>max {formatWatts(stats.max_watts)}</span><span className="text-gray-500">{stats.samples} readings</span></div> : <div className="mt-1 text-sm text-gray-500">No readings in range</div>}</div>
-        <div className="border border-gray-800 bg-gray-800/40 p-3 text-sm text-gray-200"><span className={LABEL}>Today</span><div className="mt-1">{formatKwh(summary?.today_kwh, summary?.today_covered_seconds, summary?.today_expected_seconds)}</div></div>
-        <div className="border border-gray-800 bg-gray-800/40 p-3 text-sm text-gray-200"><span className={LABEL}>Month</span><div className="mt-1">{formatKwh(summary?.month_kwh, summary?.month_covered_seconds, summary?.month_expected_seconds)}</div></div>
-      </div>
-      <div className="border border-gray-800 bg-gray-800/40 p-3">
-        <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400"><span className={LABEL}>Thermal / cooling / power supplies</span>{latest && <span>· {latest.stale ? 'Stale' : 'Observed'} {latest.ageSeconds}s ago</span>}{health?.limited && <span>· Sensor list limited</span>}</div>
-        <div className="grid gap-4 text-xs sm:grid-cols-3">
-          <div className="space-y-0.5"><div className="mb-1 text-orange-400">Temperatures · {healthAvailability(latest, capabilities.temperatures, health?.temperatures)}</div>{listItems(health?.temperatures, (item) => <>{formatTemperature(item)}{item.health && ` · ${item.health}`}</>, 'more sensors')}</div>
-          <div className="space-y-0.5"><div className="mb-1 text-orange-400">Fans · {healthAvailability(latest, capabilities.fans, health?.fans)}</div>{listItems(health?.fans, (item) => <>{formatFan(item)}{item.health && ` · ${item.health}`}</>, 'more fans')}</div>
-          <div className="space-y-0.5"><div className="mb-1 text-orange-400">Power supplies · {healthAvailability(latest, capabilities.powerSupplies, health?.powerSupplies)}</div>{listItems(health?.powerSupplies, (item) => item.health || item.state || 'Status unavailable', 'more supplies')}<div className="pt-1 text-gray-400">Redundancy: {health?.powerRedundancy?.health || health?.powerRedundancy?.state || (capabilities.powerRedundancy === 'unsupported' ? 'Unsupported' : 'Unavailable')}</div></div>
-        </div>
-      </div>
-      <div className="border border-gray-800 bg-gray-800/40 p-3">
-        <div className="mb-2 flex flex-wrap justify-between gap-2 text-xs text-gray-500"><span>Input power · last 24 hours · watts (line = mean, band = min–max, gaps = no readings)</span>{chart.yMax != null && <span className="font-mono">peak {formatWatts(chart.yMax)}</span>}</div>
-        {chart.segments.length ? <>
-          <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} role="img" aria-label="Server power history in watts with regulator mode changes" className="h-24 w-full" preserveAspectRatio="none">
-            {chart.bands.map((d, i) => <path key={`band-${i}`} d={d} fill="var(--accent, #ff5a1f)" fillOpacity="0.15" stroke="none" />)}
-            {chart.markers.map((m) => <line key={`mode-${m.at}`} x1={m.x} x2={m.x} y1="0" y2={CHART.height} stroke={MODE_COLOR[m.mode] || '#9ca3af'} strokeDasharray="2 2" vectorEffect="non-scaling-stroke"><title>{`${m.previousMode} → ${m.mode} at ${new Date(m.at).toLocaleString()}`}</title></line>)}
-            {chart.segments.map((d, i) => <path key={`line-${i}`} d={d} fill="none" stroke="var(--accent, #ff5a1f)" strokeWidth="2" vectorEffect="non-scaling-stroke" />)}
-          </svg>
-          <div className="mt-1 flex justify-between font-mono text-xs text-gray-500"><span>{clock(telemetry.range.start)}</span><span>{clock(telemetry.range.end)}</span></div>
-          {chart.markers.length > 0 && <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">{chart.markers.slice(-6).map((m) => <span key={`label-${m.at}`}><span style={{ color: MODE_COLOR[m.mode] || '#9ca3af' }}>▏</span>{clock(m.at)} {m.previousMode} → {m.mode}</span>)}</div>}
-        </> : <p className="text-sm text-gray-500">{panel.state === 'unsupported' ? 'Watt history unavailable on this iLO' : 'No readings in range'}</p>}
-      </div>
+      <Panel className="min-w-0">
+        <TimeSeriesChart points={powerPoints(telemetry)} field="watts" from={range?.start} through={range?.end} binSeconds={range?.binSeconds}
+          headline={stats?.samples ? { label: 'Average of the last 24 hours', value: formatWatts(stats.mean_watts), hint: `Between ${formatWatts(stats.min_watts)} and ${formatWatts(stats.max_watts)}, ${quantity(Number(stats.samples), 0)} readings` } : null}
+          label="Server power over the last 24 hours" empty={panel.state === 'unsupported' ? 'This iLO keeps no record of its power.' : 'No readings in the last 24 hours.'}
+          formatValue={formatWatts} detail={(point) => `Average of the interval, between ${formatWatts(point.low)} and ${formatWatts(point.high)}`}
+          markers={changes} markerText={change} />
+        {changes.length > 0 && <p className="mt-2 text-xs text-gray-400">Dashed lines mark a change of the power mode. The pale band runs from the lowest to the highest reading.</p>}
+      </Panel>
+      <Fold title="Temperatures, fans and power supplies">
+        <Panel>
+          <p className="mb-3 text-xs text-gray-400">{latest ? `${latest.stale ? 'Stale, read' : 'Read'} ${formatAge(latest.ageSeconds)} ago` : 'No reading yet'}{health?.limited ? '. The list of sensors is cut short.' : ''}</p>
+          <div className="grid gap-x-8 gap-y-5 md:grid-cols-3">
+            <Sensors title="Temperatures" availability={healthAvailability(latest, capabilities.temperatures, health?.temperatures)} items={health?.temperatures} format={(item) => withHealth(formatTemperature(item), item)} />
+            <Sensors title="Fans" availability={healthAvailability(latest, capabilities.fans, health?.fans)} items={health?.fans} format={(item) => withHealth(formatFan(item), item)} />
+            <Sensors title="Power supplies" availability={healthAvailability(latest, capabilities.powerSupplies, health?.powerSupplies)} items={health?.powerSupplies} format={(item) => item.health || item.state || 'Unknown'}>
+              <Fact label="Redundancy">{redundancy}</Fact>
+            </Sensors>
+          </div>
+        </Panel>
+      </Fold>
     </>}
   </section>;
 }

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import ErrorCallout from '../components/ErrorCallout.jsx';
 import SSHSessionPanel from '../components/SSHSessionPanel.jsx';
 import VNCSessionPanel from '../components/VNCSessionPanel.jsx';
+import { Button, IconButton } from '../components/sections.jsx';
 import { useAuth } from './AuthContext.jsx';
 import { useConfirm } from './FeedbackContext.jsx';
 import { UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
@@ -368,7 +369,7 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
       onMouseDown={() => onFocus(session.id)}
     >
       <div
-        className="flex items-center justify-between gap-3 border-b border-gray-700 bg-gray-950 py-1.5 pl-3 pr-1.5 cursor-move shrink-0 touch-none focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500"
+        className="flex shrink-0 cursor-move touch-none items-center justify-between gap-3 border-b border-gray-800 bg-gray-900 py-1 pl-3 pr-1 -outline-offset-2"
         onPointerDown={startDrag}
         onKeyDown={handleMoveKey}
         onFocus={() => onFocus(session.id)}
@@ -377,28 +378,14 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
         aria-roledescription="movable window"
         aria-label={`Move ${consoleTitle(session)} window (arrow keys, Shift for larger steps)`}
       >
-        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-white">
-          <SessionTypeBadge type={session.type} compact />
-          <span className="truncate">{consoleTitle(session)}</span>
-          <span className="shrink-0 font-mono text-[11px] font-normal text-gray-400">{displayNode(session.vm.node)}/{session.vm.vmid}</span>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-sm font-semibold text-gray-100">{consoleTitle(session)}</span>
+          <span className="shrink-0 font-mono text-xs text-gray-400">{displayNode(session.vm.node)}/{session.vm.vmid}</span>
         </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <WindowAction
-            label="Minimize"
-            onClick={() => onMinimize(session.id)}
-            icon={<path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14" />}
-          />
-          <WindowAction
-            label="Open in new tab"
-            onClick={() => onPopOut(session.id)}
-            icon={<path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />}
-          />
-          <WindowAction
-            label="Close"
-            onClick={() => onClose(session.id)}
-            icon={<path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />}
-          />
+        <div className="flex shrink-0 items-center">
+          <IconButton label="Minimize" icon="M5 12h14" onClick={() => onMinimize(session.id)} />
+          <IconButton label="Open in new tab" icon="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" onClick={() => onPopOut(session.id)} />
+          <IconButton label="Close" icon="M6 18L18 6M6 6l12 12" onClick={() => onClose(session.id)} />
         </div>
       </div>
 
@@ -418,116 +405,37 @@ function ConsoleSessionWindow({ session, zIndex, onFocus, onMinimize, onClose, o
 function ConsoleSessionDock({ sessions, restoreSession, closeSession, liveCount, tileSessions }) {
   return (
     <div className="pointer-events-auto fixed bottom-4 left-4 right-4 lg:left-[15.5rem] lg:right-auto lg:max-w-[calc(100vw-17rem)]">
-      <div className="inline-flex max-w-full flex-col gap-3 border border-gray-800 bg-gray-950 px-4 py-3">
-        <div className="flex items-center justify-between gap-6">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-gray-500">Console Dock</p>
-            <p className="text-sm text-gray-300">
-              {sessions.length > 0 ? `${sessions.length} minimized` : ''}
-              {sessions.length > 0 && liveCount > 0 ? ' \u2022 ' : ''}
-              {liveCount > 0 ? `${liveCount} live` : ''}
-            </p>
-          </div>
-
+      <section aria-label="Open consoles" className="inline-flex max-w-full flex-col gap-2 border border-gray-700 bg-gray-800 p-2">
+        <div className="flex items-center justify-between gap-6 pl-2">
+          <p className="text-[13px] text-gray-400">{[sessions.length > 0 && `${sessions.length} minimized`, liveCount > 0 && `${liveCount} open`].filter(Boolean).join(', ')}</p>
           {liveCount >= 2 && (
-            <div className="flex items-center gap-1">
-              <TileButton label="Grid" onClick={() => tileSessions('grid')} icon={
-                <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>
-              } />
-              <TileButton label="Side by side" onClick={() => tileSessions('horizontal')} icon={
-                <><rect x="3" y="3" width="8" height="18" rx="1" /><rect x="13" y="3" width="8" height="18" rx="1" /></>
-              } />
-              <TileButton label="Stacked" onClick={() => tileSessions('vertical')} icon={
-                <><rect x="3" y="3" width="18" height="8" rx="1" /><rect x="3" y="13" width="18" height="8" rx="1" /></>
-              } />
+            <div className="flex items-center">
+              {TILES.map(([mode, label, icon]) => <IconButton key={mode} label={label} icon={icon} onClick={() => tileSessions(mode)} />)}
             </div>
           )}
         </div>
-
         {sessions.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {sessions.map((session) => (
-              <div
-                key={session.id}
-                className="flex items-center gap-2 border border-gray-800 bg-gray-900/90 px-3 py-2"
-              >
-                <button
-                  type="button"
-                  onClick={() => restoreSession(session.id)}
-                  className="flex min-w-0 items-center gap-2 text-left text-sm text-gray-200 hover:text-white transition-colors"
-                >
-                  <SessionTypeBadge type={session.type} compact />
-                  <span className="truncate max-w-[12rem]">{consoleTitle(session)}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => closeSession(session.id)}
-                  className="p-1 text-gray-500 hover:bg-red-500/10 hover:text-red-300 transition-colors"
-                  aria-label={`Close ${consoleTitle(session)}`}
-                >
-                  <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+              <div key={session.id} className="flex min-w-0 items-center border border-gray-700 bg-gray-900">
+                <Button kind="quiet" onClick={() => restoreSession(session.id)}><span className="max-w-[12rem] truncate">{consoleTitle(session)}</span></Button>
+                <IconButton label={`Close ${consoleTitle(session)}`} icon="M6 18L18 6M6 6l12 12" onClick={() => closeSession(session.id)} />
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }
 
-function TileButton({ label, onClick, icon }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="p-1.5 text-gray-500 hover:bg-gray-800 hover:text-white transition-colors"
-      aria-label={label}
-      title={label}
-    >
-      <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-        {icon}
-      </svg>
-    </button>
-  );
-}
-
-function SessionTypeBadge({ type, compact = false }) {
-  const styles = type === 'ssh'
-    ? 'bg-blue-500/15 text-blue-300 border-blue-500/20'
-    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/20';
-
-  return (
-    <span className={`inline-flex items-center border px-2 ${compact ? 'py-0.5 text-[11px]' : 'py-1 text-[11px]'} font-semibold uppercase tracking-wide ${styles}`}>
-      {type}
-    </span>
-  );
-}
-
-function WindowAction({ label, onClick, icon }) {
-  return (
-    <button
-      type="button"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className="p-2 text-gray-500 hover:bg-gray-800 hover:text-white transition-colors"
-      aria-label={label}
-      title={label}
-    >
-      <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-        {icon}
-      </svg>
-    </button>
-  );
-}
+const TILES = [
+  ['grid', 'Grid', 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+  ['horizontal', 'Side by side', 'M3 3h8v18H3zM13 3h8v18h-8z'],
+  ['vertical', 'Stacked', 'M3 3h18v8H3zM3 13h18v8H3z'],
+];
 
 function consoleTitle(session) {
-  const base = `${session.type.toUpperCase()} — ${session.vm.name || `VM ${session.vm.vmid}`}`;
+  const base = `${session.type === 'ssh' ? 'SSH to' : 'VNC of'} ${session.vm.name || `VM ${session.vm.vmid}`}`;
   return session.instance > 1 ? `${base} #${session.instance}` : base;
 }

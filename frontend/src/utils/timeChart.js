@@ -62,8 +62,9 @@ export function binLabel(from, to) {
 
 // Marks for one series of binned points (`zero: false` fits the value axis to
 // the data instead of starting at zero). Points more than 1.5 bins apart are
-// not connected, so missing coverage stays a visible gap. Null when there is
-// no trend to draw (fewer than two valid points).
+// not connected, so missing coverage stays a visible gap. Points with a `low`
+// and a `high` also get a band between the two. Null when there is no trend to
+// draw (fewer than two valid points).
 export function buildTimeChart(points, field, from, through, binSeconds, { width = 640, height = 220, margin = { top: 12, right: 12, bottom: 26, left: 46 }, zero = true, hourly = false, step = false } = {}) {
   const start = Date.parse(from);
   const end = Date.parse(through);
@@ -73,7 +74,8 @@ export function buildTimeChart(points, field, from, through, binSeconds, { width
     .filter((item) => Number.isFinite(item.at) && Number.isFinite(item.value)).sort((a, b) => a.at - b.at);
   if (valid.length < (step ? 1 : 2)) return null;
   const plot = { left: margin.left, right: width - margin.right, top: margin.top, bottom: height - margin.bottom };
-  const values = valid.map((item) => item.value);
+  const number = (value, other) => (Number.isFinite(value) ? value : other);
+  const values = valid.flatMap(({ point, value }) => [value, number(point.low, value), number(point.high, value)]);
   const scale = zero ? { min: 0, ...niceScale(Math.max(...values)) } : niceRange(Math.min(...values), Math.max(...values));
   const x = (at) => plot.left + Math.max(0, Math.min(1, (at - start) / (end - start))) * (plot.right - plot.left);
   const y = (value) => plot.bottom - (Math.max(scale.min, value) - scale.min) / (scale.max - scale.min) * (plot.bottom - plot.top);
@@ -92,7 +94,10 @@ export function buildTimeChart(points, field, from, through, binSeconds, { width
     else groups.push([mark]);
   }
   const stepPath = (group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.left.toFixed(1)},${mark.y.toFixed(1)} L${mark.right.toFixed(1)},${mark.y.toFixed(1)}`).join(' ');
+  const edge = (list, field) => list.map((mark) => `${mark.x.toFixed(1)},${y(number(mark.point[field], mark.value)).toFixed(1)}`);
+  const banded = valid.some(({ point }) => Number.isFinite(point.low) && Number.isFinite(point.high));
   return { plot, marks, min: scale.min, max: scale.max,
+    bands: banded && !step ? groups.filter((group) => group.length > 1).map((group) => `M${[...edge(group, 'high'), ...edge([...group].reverse(), 'low')].join(' L')} Z`) : [],
     segments: step
       ? groups.map(stepPath)
       : groups.filter((group) => group.length > 1).map((group) => group.map((mark, index) => `${index ? 'L' : 'M'}${mark.x.toFixed(1)},${mark.y.toFixed(1)}`).join(' ')),

@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import api from '../api.js';
 import { useToast } from '../contexts/FeedbackContext.jsx';
 import { checkedAgo, describeProblem } from '../utils/attention.js';
-import { Button, Row, Rows, Section } from './sections.jsx';
+import { Button, Row, Rows, Section, TextLink } from './sections.jsx';
 
 const SHOWN = 5;
-const linkStyle = 'flex items-center border border-gray-700 px-3 py-1.5 text-xs text-gray-200 pointer-coarse:min-h-10 transition-colors hover:border-orange-600 hover:text-white';
 
 /** One problem as a row: a light, what is wrong, what to do, and the way there. */
 export function ProblemRow({ problem, name, base, children }) {
@@ -14,13 +12,13 @@ export function ProblemRow({ problem, name, base, children }) {
   return (
     <Row
       title={<span className="flex items-baseline gap-2.5">
-        <span aria-hidden="true" className={`h-2 w-2 shrink-0 ${problem.urgent ? 'bg-red-500' : 'bg-amber-400'}`} />
-        <span className="min-w-0 wrap-anywhere">{name && <Link to={base} className="font-medium text-white hover:text-orange-400">{name}</Link>}{name && ': '}{text}</span>
+        <span aria-hidden="true" className={`h-2 w-2 shrink-0 ${problem.urgent ? 'bg-red-500' : 'bg-yellow-500'}`} />
+        <span className="min-w-0 wrap-anywhere">{name && <TextLink to={base}>{name}</TextLink>}{name && ': '}{text}</span>
       </span>}
       about={<span className="block pl-4.5">{next}</span>}
     >
       {children}
-      {(name || tab) && <Link to={tab ? `${base}/${tab}` : base} aria-label={name ? `${link}: ${name}` : undefined} className={linkStyle}>{link}</Link>}
+      {(name || tab) && <Button to={tab ? `${base}/${tab}` : base} aria-label={name ? `${link}: ${name}` : undefined}>{link}</Button>}
     </Row>
   );
 }
@@ -49,17 +47,15 @@ export default function NeedsAttention() {
   };
 
   return (
-    <div className="mb-5">
-      <Section title="Needs attention" about={state.checkedAt ? checkedAgo(state.checkedAt) : undefined}
-        actions={items.length > SHOWN && <Button aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : `Show all ${items.length}`}</Button>}>
-        <Rows>
-          {(all ? items : items.slice(0, SHOWN)).map((item) => (
-            <ProblemRow key={`${item.nodeRef}/${item.vmid}/${item.kind}`} problem={item} name={item.name} base={`/vm/${item.nodeRef}/${item.vmid}`}>
-              {item.kind === 'backup' && <Button onClick={() => noBackupNeeded(item)} aria-label={`No backup needed: ${item.name}`}>No backup needed</Button>}
-            </ProblemRow>
-          ))}
-        </Rows>
-      </Section>
-    </div>
+    <Section title="Needs attention" about={state.checkedAt ? checkedAgo(state.checkedAt) : undefined}
+      actions={items.length > SHOWN && <Button aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : `Show all ${items.length}`}</Button>}>
+      <Rows>
+        {(all ? items : items.slice(0, SHOWN)).map((item) => (
+          <ProblemRow key={`${item.nodeRef}/${item.vmid}/${item.kind}`} problem={item} name={item.name} base={`/vm/${item.nodeRef}/${item.vmid}`}>
+            {item.kind === 'backup' && <Button onClick={() => noBackupNeeded(item)} aria-label={`No backup needed: ${item.name}`}>No backup needed</Button>}
+          </ProblemRow>
+        ))}
+      </Rows>
+    </Section>
   );
 }
