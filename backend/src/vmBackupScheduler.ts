@@ -141,9 +141,11 @@ async function finish(row: Schedule, change: Change) {
 // Remembers what the run made, then lets go of what is more than wanted. An
 // archive is only forgotten when it is no longer listed, so a deletion that did
 // not work is tried again after the next run.
+//
+// The task and its archive stay where the VM was then; it may have moved since.
 async function tidy(row: Schedule, task: Task) {
   let volid: string | null;
-  try { volid = archiveFromLog(await getTaskLog(row.node, task.upid, { limit: 200 }) as any[] || [], task.storage!); }
+  try { volid = archiveFromLog(await getTaskLog(task.node, task.upid, { limit: 200 }) as any[] || [], task.storage!); }
   catch {
     if (Date.now() - (task.finished_at?.getTime() ?? 0) < LOG_PATIENCE_MS) return; // asked again at the next tick
     volid = null;
@@ -154,7 +156,7 @@ async function tidy(row: Schedule, task: Task) {
   let complete = true;
   const listed: any[] = await getVMBackups(row.node, row.vmid, db, { onIncomplete: () => { complete = false; } }).catch(() => { complete = false; return []; });
   const at = Number(listed.find((archive) => archive.volid === volid)?.ctime) || Number(task.started_epoch);
-  const { made, remove } = retention({ made: row.made, listed, newest: { hostId, storage: task.storage!, volid, at }, keep: row.keep, hostId, complete });
+  const { made, remove } = retention({ made: row.made, listed, newest: { hostId: await getHostIdForNode(task.node, row.vmid), storage: task.storage!, volid, at }, keep: row.keep, hostId, complete });
   if (!await finish(row, { last_result: 'ok', made })) return;
   let left = 0;
   for (const old of remove) if (!await discard(row, old, hostId)) left += 1;

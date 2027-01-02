@@ -38,7 +38,7 @@ function answer(method: string, path: string, body: string): unknown {
   if (hostAway) throw new Error('connect ETIMEDOUT');
   const seconds = Math.floor(Date.now() / 1000);
   if (path === '/cluster/resources') return vms;
-  if (path === '/nodes/pve1/storage') return [{ storage: 'nas', content: 'backup', active: 1, enabled: 1 }, { storage: 'pbs', content: 'backup', active: 1, enabled: 1 }, { storage: 'disks', content: 'images', active: 1, enabled: 1 }];
+  if (/^\/nodes\/pve[12]\/storage$/.test(path)) return [{ storage: 'nas', content: 'backup', active: 1, enabled: 1 }, { storage: 'pbs', content: 'backup', active: 1, enabled: 1 }, { storage: 'disks', content: 'images', active: 1, enabled: 1 }];
   if (path === '/storage') return [];
   if (path === '/nodes/pve1/vzdump') {
     if (refuse) throw new Error(refuse);
@@ -52,6 +52,7 @@ function answer(method: string, path: string, body: string): unknown {
   }
   const task = /\/tasks\/([^/]+)\/(status|log)/.exec(path);
   if (task) {
+    if (!path.startsWith('/nodes/pve1/')) throw new Error('no such task'); // only where it ran
     const found = tasks.get(decodeURIComponent(task[1]!))!;
     if (task[2] === 'log') return [{ n: 1, t: `INFO: starting new backup job` }, { n: 2, t: `INFO: creating vzdump archive '/mnt/pve/nas/dump/${found.archive}'` }];
     return found.result === null ? { status: 'running' } : { status: 'stopped', exitstatus: found.result };
@@ -196,6 +197,24 @@ test('only the newest ones it made stay; backups by hand are never touched', asy
   await run();
   assert.ok(deleted.includes(second!.volid));
   assert.equal(archives.length, 3);
+});
+
+test('a VM that moved to another node right after its backup loses neither the run nor the clean-up', async () => {
+  const id = await due();
+  const run = async () => { await again(id); await tick(60); end(); await tick(); };
+  await run();
+  await run();
+  const [first] = archives;
+  await again(id);
+  await tick(60);
+  end();
+  vms[0]!.node = 'pve2';
+  await testDb.db.update(vmBackupSchedules).set({ node: '1~pve2' });
+  await testDb.db.update(vmAssignments).set({ node: '1~pve2' });
+  await tick();
+  const row = await read(id);
+  assert.deepEqual([row.last_result, row.last_error, row.made.length], ['ok', '', 3]);
+  assert.deepEqual(deleted, [first!.volid]);
 });
 
 test('a failed run deletes nothing and tells the owner once, whoever set it up', async () => {
