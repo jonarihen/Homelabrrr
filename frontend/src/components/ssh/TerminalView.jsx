@@ -1,7 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import '@xterm/xterm/css/xterm.css';
 import { terminalOptions, THEMES, TOUCH_FONT_SIZE } from '../../utils/consoleSettings.js';
-import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, isPastedText, paneAt, paneText, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, edgeScroll, guessPanes, isNanoTitle, isPastedText, paneAt, paneText, statusRows, wheelKeys, wheelLines } from '../../utils/terminalInput.js';
 import { lastCommand } from '../../utils/terminalCommands.js';
 import { findLinks, safeUrl } from '../../utils/terminalLinks.js';
 import { isTouch, keyboardOpen } from '../../utils/touchDevice.js';
@@ -602,11 +602,16 @@ export default function TerminalView({ ref, connection, channel, session, settin
     connection.resize(channel, term.cols, term.rows);
     const shown = () => {
       const buffer = term.buffer.active;
-      return paneText(Array.from({ length: term.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) || ''), live.current.session);
+      return paneText(Array.from({ length: term.rows }, (_, y) => buffer.getLine(buffer.baseY + y)?.translateToString(true) || ''), status);
     };
+    let status = null;
     let attached = 0;
     const mute = connection.listen(channel, (bytes) => {
-      attached ||= Date.now();
+      if (!attached) {
+        attached = Date.now();
+        const { session: id } = live.current;
+        if (id) connection.tmux('layout', { session: id }).then(({ panes = [] }) => { status = statusRows(panes, term.rows); }).catch(() => {});
+      }
       // Notify once per hidden interval without putting output into React state.
       const quiet = () => live.current.active || notified.current || !live.current.onActivity;
       const drawing = live.current.session && !connection.resumed.includes(channel) && Date.now() - attached < ATTACH_MS;

@@ -69,7 +69,7 @@ async function setup(page, options = {}) {
         if (options.exitDuringRestore && msg.action === 'list') send({ type: 'closed', ch: 'main' });
         const created = msg.action === 'create' ? '$20' : undefined;
         if (created) sessions.push({ id: created, name: msg.name });
-        send({ type: 'tmux', id: msg.id, installed: true, sessions, created });
+        send({ type: 'tmux', id: msg.id, installed: true, sessions, created, panes: msg.action === 'layout' ? options.panes : undefined });
       }
       if (msg.type === 'close') send({ type: 'closed', ch: msg.ch });
       if (msg.type === 'open') send({ type: 'opened', ch: msg.ch });
@@ -358,6 +358,26 @@ test('the clock in tmux is no new output, a line above it is', async ({ page }) 
   await page.waitForTimeout(300);
   await expect(deploy).not.toHaveAttribute('aria-description');
   print('\r\nbuild finished\r\n');
+  await expect(deploy).toHaveAccessibleDescription('New output');
+});
+
+test('with the tmux status line on top, only the line there is no output', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1, 'deploy')], panes: [{ left: 0, top: 1, right: 79, bottom: 999 }] });
+  await expect.poll(() => seen.messages.find((m) => m.type === 'open')).toBeTruthy();
+  const { ch } = seen.messages.find((m) => m.type === 'open');
+  const print = (text) => seen.sockets[0].send({ type: 'data', ch, data: Buffer.from(text).toString('base64') });
+  const deploy = tab(page, 'deploy');
+  await expect(deploy).toHaveAttribute('aria-selected', 'true');
+  print('\x1b[?1049h\x1b[H\x1b[2Jweb 10:00');
+  await expect(page.locator('.xterm-rows:visible')).toContainText('10:00');
+  await expect.poll(() => seen.messages.some((m) => m.action === 'layout')).toBe(true);
+  await tab(page, 'Shell').click();
+  await page.waitForTimeout(1600); // what comes right after attaching does not count
+  print('\x1b[Hweb 10:01');
+  print('\x1b[Hweb 10:02');
+  await page.waitForTimeout(300);
+  await expect(deploy).not.toHaveAttribute('aria-description');
+  print('\x1b[999;1H40%');
   await expect(deploy).toHaveAccessibleDescription('New output');
 });
 
