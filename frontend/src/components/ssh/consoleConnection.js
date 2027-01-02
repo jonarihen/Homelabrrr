@@ -48,11 +48,11 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
     if (target.input) post({ type: 'data', ch: id, data: stringToBase64Utf8(target.input) });
     target.input = '';
   };
-  const setStatus = (next, message = '') => {
+  const setStatus = (next, message = '', code = '') => {
     // The first bad news explains the rest: a socket always closes after an error.
     if (ended || status === CONNECTION_ERROR || status === CONNECTION_LOST || status === DISCONNECTED) return;
     status = next;
-    onStatus(next, message);
+    onStatus(next, message, code);
   };
   const postSize = (id) => {
     const { size } = channel(id);
@@ -96,7 +96,7 @@ export function openConsoleConnection(token, { onStatus, onClosed, from }) {
       // The size sent on open can arrive before the backend listens for it.
       if (!msg.resumed) postSize('main');
     } else if (msg.type === 'error') {
-      setStatus(CONNECTION_ERROR, msg.error || 'The connection failed');
+      setStatus(CONNECTION_ERROR, msg.error || 'The connection failed', msg.code);
     }
   };
   const lost = () => {

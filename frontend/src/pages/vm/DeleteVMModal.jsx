@@ -23,7 +23,8 @@ export default function DeleteVMModal({ vm, node, onClose }) {
       if (failed > 0) {
         toast.error(`VM deleted, but ${failed} backup(s) could not be removed. Check the Proxmox storage manually.`);
       }
-      navigate('/dashboard');
+      // A console that is still open in the page asks nothing any more.
+      navigate('/dashboard', { state: { deleted: true } });
     } catch (e) {
       setError(e.response?.data?.error || 'Failed to delete VM');
       setDeleting(false);

@@ -1,14 +1,12 @@
 import { useCallback, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
-import useUnsavedChangesGuard, { UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
+import useUnsavedChangesGuard, { CLOSE_CONSOLE, UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
 import useVmName from '../hooks/useVmName.js';
 import SSHSessionPanel from '../components/SSHSessionPanel.jsx';
 import { isConnected } from '../utils/consoleStatus.js';
 import { displayNode } from '../utils/nodeRef.js';
 import { usePhone, useUncovered } from '../utils/touchDevice.js';
-
-const LEAVE = { title: 'Close this console?', message: 'Its shells will close. tmux sessions keep running on the server.', confirmLabel: 'Close console' };
 
 export default function SSHPage() {
   const { node, vmid } = useParams();
@@ -21,7 +19,7 @@ export default function SSHPage() {
   const onStatus = useCallback((status) => setConnected(isConnected(status)), []);
   const [unsaved, setUnsaved] = useState(false);
   // On a phone, Back is a swipe from the edge: too easy to end a session with.
-  useUnsavedChangesGuard((phone && connected) || unsaved, unsaved ? UNSAVED_FILE : LEAVE);
+  useUnsavedChangesGuard((phone && connected) || unsaved, unsaved ? UNSAVED_FILE : CLOSE_CONSOLE);
   const [search] = useSearchParams();
 
   const vm = { node, vmid: Number(vmid), nodeRef: node, name: vmName };

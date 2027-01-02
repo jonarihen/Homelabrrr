@@ -5,6 +5,8 @@ import { useAuth } from '../contexts/AuthContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import api from '../api.js';
 import AccountSecuritySection from '../components/account/AccountSecuritySection.jsx';
+import ApiGuide, { SCOPE_LABELS, tryIt } from '../components/account/ApiGuide.jsx';
+import CopyLine from '../components/CopyLine.jsx';
 import NotificationsSection from '../components/account/NotificationsSection.jsx';
 import ConsoleSettingsForm from '../components/ssh/ConsoleSettingsForm.jsx';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
@@ -476,8 +478,7 @@ function ApiTokensSection() {
   const [name, setName] = useState('');
   const [expiry, setExpiry] = useState('');
   const [creating, setCreating] = useState(false);
-  const [newToken, setNewToken] = useState(''); // plaintext, shown once
-  const [copied, setCopied] = useState(false);
+  const [newToken, setNewToken] = useState(null); // { token, scopes }, with the plaintext, shown once
   const [msg, setMsg] = useState('');
   const [scopes, setScopes] = useState(['read']);
 
@@ -503,23 +504,13 @@ function ApiTokensSection() {
         expiresInDays: expiry === '' ? null : Number(expiry),
         scopes,
       });
-      setNewToken(data.token);
-      setCopied(false);
+      setNewToken(data);
       setName(''); setExpiry(''); setScopes(['read']);
       load();
     } catch (e) {
       setMsg('error:' + (e.response?.data?.error || 'Failed to create token'));
     } finally {
       setCreating(false);
-    }
-  };
-
-  const copyToken = async () => {
-    try {
-      await navigator.clipboard.writeText(newToken);
-      setCopied(true);
-    } catch {
-      setMsg('error:Copy failed — select the token and copy it manually');
     }
   };
 
@@ -559,21 +550,12 @@ function ApiTokensSection() {
 
       {/* One-time token reveal */}
       {newToken && (
-        <div className="bg-green-900/20 border border-green-800/40 rounded-xl p-4 space-y-2">
-          <p className="text-xs text-green-300 font-medium">Your new token — copy it now. You won't be able to see it again.</p>
-          <div className="flex items-stretch gap-2">
-            <code className="flex-1 font-mono text-[11px] text-green-200 bg-gray-950/60 rounded-lg p-2.5 break-all select-all">{newToken}</code>
-            <button
-              type="button"
-              onClick={copyToken}
-              className="shrink-0 px-3 text-xs bg-green-700 hover:bg-green-600 text-white rounded-lg transition-colors"
-            >
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <button type="button" onClick={() => setNewToken('')} className="text-xs text-gray-400 hover:text-gray-200">
-            I've saved it — dismiss
-          </button>
+        <div className="space-y-3 border border-green-800/40 bg-green-900/20 p-4">
+          <p role="status" className="text-sm font-medium text-green-300">Copy your new token now. It is not shown again.</p>
+          <CopyLine text={newToken.token} label="Copy the token" />
+          <p className="text-xs text-gray-300">Try it in a terminal. This lists your VMs:</p>
+          <CopyLine text={tryIt(newToken.token)} label="Copy the command" />
+          <button type="button" onClick={() => setNewToken(null)} className="text-xs text-gray-400 hover:text-gray-200 pointer-coarse:min-h-10">I have saved it, close this</button>
         </div>
       )}
 
@@ -614,14 +596,11 @@ function ApiTokensSection() {
         </div>
         <fieldset className="flex flex-wrap gap-3">
           <legend className="text-xs text-gray-500 mb-2">Scopes</legend>
-          {[
-            ['read', 'Read data'],
-            ['vm:operate', 'Operate VMs'],
-            ['infrastructure:write', 'Infrastructure writes'],
-            ...(user?.isAdmin ? [['admin', 'Admin API']] : []),
-          ].map(([value, label]) => <label key={value} className="text-xs text-gray-300 flex items-center gap-1.5"><input type="checkbox" checked={scopes.includes(value)} disabled={value === 'read'} onChange={(event) => setScopes((current) => event.target.checked ? [...current, value] : current.filter((scope) => scope !== value))} />{label}</label>)}
+          {Object.entries(SCOPE_LABELS).filter(([value]) => value !== 'admin' || user?.isAdmin).map(([value, label]) => <label key={value} className="text-xs text-gray-300 flex items-center gap-1.5"><input type="checkbox" checked={scopes.includes(value)} disabled={value === 'read'} onChange={(event) => setScopes((current) => event.target.checked ? [...current, value] : current.filter((scope) => scope !== value))} />{label}</label>)}
         </fieldset>
       </form>
+
+      <ApiGuide scopes={newToken?.scopes || scopes} />
 
       {msg && <p role={isError ? 'alert' : 'status'} aria-live={isError ? undefined : 'polite'} className={`text-xs ${isError ? 'text-red-400' : 'text-green-400'}`}>{isError ? msg.slice(6) : msg}</p>}
 

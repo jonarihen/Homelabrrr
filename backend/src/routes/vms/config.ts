@@ -8,6 +8,7 @@ import { logAudit } from '../../utils/audit.ts';
 import { checkVlanAssignment, parseVlanTag, parseNetInterface } from '../../utils/vlanAccess.ts';
 import { derivePublicKey } from '../../utils/sshPublicKey.ts';
 import { decryptSecret } from '../../utils/secrets.ts';
+import { addAuthorizedKey } from '../../utils/cloudInitCredentials.ts';
 import { validatePassword } from '../../utils/validation.ts';
 import { allowOp, serializeNodeIdentity } from './shared.ts';
 import { leaseBlocksStart } from '../../utils/leases.ts';
@@ -82,7 +83,7 @@ router.get('/:node/:vmid/cloudinit', async (req, res) => {
 
 router.post('/:node/:vmid/cloudinit-credentials', async (req, res) => {
   const { node, vmid } = req.params;
-  const { password, sshKeyId, sshKey, reboot } = req.body || {};
+  const { password, sshKeyId, sshKey, keepSshKeys, reboot } = req.body || {};
 
   // Strict ownership only — no fleet-wide permission grants credential resets,
   // mirroring VM deletion. Admins bypass.
@@ -143,7 +144,7 @@ router.post('/:node/:vmid/cloudinit-credentials', async (req, res) => {
     // the from-image provisioning flow does (a PVE quirk).
     const updates = {};
     if (newPassword) updates.cipassword = newPassword;
-    if (sshKeys) updates.sshkeys = encodeURIComponent(sshKeys);
+    if (sshKeys) updates.sshkeys = encodeURIComponent(keepSshKeys === true ? addAuthorizedKey(config.sshkeys, sshKeys) : sshKeys);
     await updateVMConfig(node, vmid, updates);
 
     // Best-effort inline reboot so the change takes effect immediately: reboot a

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
 import { NavLink, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -9,6 +9,7 @@ import ActionMenu from '../components/ActionMenu.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import useGuestAgent from '../hooks/useGuestAgent.js';
 import { useConsoleSessions } from '../contexts/ConsoleSessionsContext.jsx';
+import { OpenInWorkspace } from '../contexts/MinimizedWorkspace.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import api from '../api.js';
@@ -71,7 +72,9 @@ export default function VMPage() {
   const toast = useToast();
 
   const { openSshSession, openVncSession } = useConsoleSessions();
+  const openInWorkspace = useContext(OpenInWorkspace);
   const phone = usePhone();
+  const [consoleLive, setConsoleLive] = useState(false); // in the Console tab
 
   const [config, setConfig] = useState(null);
   const [vlanModal, setVlanModal] = useState(''); // the interface to change
@@ -244,9 +247,13 @@ export default function VMPage() {
     return `/${kind === 'files' ? 'ssh' : kind}/${routeNode(vm)}/${vm.vmid}${query.size ? `?${query}` : ''}`;
   };
 
-  // A phone has no room for windows, so there it is the page itself.
-  const openConsole = (kind) => {
-    if (phone) navigate(consolePage(kind));
+  // SSH to a VM of one's own goes to the workspace, which can be minimized. That
+  // leaves this page, so it is not for when a console is open here. The rest opens
+  // in a window; a phone has no room for those, so there it is a page.
+  const workspace = !!vm?.assigned && !consoleLive;
+  const openConsole = (kind, asWindow = false) => {
+    if (kind !== 'vnc' && workspace && !asWindow) openInWorkspace(vm, { files: kind === 'files' });
+    else if (phone) navigate(consolePage(kind));
     else if (kind === 'vnc') openVncSession(vm);
     else openSshSession(vm, { files: kind === 'files' });
   };
@@ -337,9 +344,9 @@ export default function VMPage() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {isRunning ? <>
-                <ConsoleButton label="SSH" onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
+                <ConsoleButton label="SSH" workspace={workspace} onWindow={() => openConsole('ssh')} page={consolePage('ssh')} />
                 <ConsoleButton label="VNC" onWindow={() => openConsole('vnc')} page={consolePage('vnc')} />
-                <ConsoleButton label="Files" onWindow={() => openConsole('files')} page={consolePage('files')} />
+                <ConsoleButton label="Files" workspace={workspace} onWindow={() => openConsole('files')} page={consolePage('files')} />
                 <ActionMenu label="Power" items={powerItems} className="inline-flex items-center gap-1.5 border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white" />
               </> : <Button kind="primary" onClick={() => action('start')} disabled={!!doing}>Start</Button>}
             </div>
@@ -369,7 +376,7 @@ export default function VMPage() {
           {/* Stays mounted, so a console survives a look at another tab. */}
           <ConsoleTab
             key={`${node}/${vmid}`} vm={vm} base={base} visible={tab === 'console'} running={isRunning} busy={!!doing} onStart={() => action('start')}
-            onWindow={openConsole} page={consolePage}
+            onWindow={openConsole} onLive={setConsoleLive} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
           {tab === 'networking' && <NetworkingTab vm={vm} node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
@@ -411,12 +418,12 @@ export default function VMPage() {
   );
 }
 
-// Opens the console as a window in the portal, or with the arrow in its own browser tab.
-function ConsoleButton({ label, onWindow, page }) {
+// Opens the console in the workspace or as a window in the portal, or with the arrow in its own browser tab.
+function ConsoleButton({ label, workspace, onWindow, page }) {
   if (usePhone()) return <Button onClick={onWindow}>{label}</Button>;
   return (
     <span className="flex">
-      <Button onClick={onWindow} title={`Open ${label} in a window`}>{label}</Button>
+      <Button onClick={onWindow} title={`Open ${label} in ${workspace ? 'your workspace' : 'a window'}`}>{label}</Button>
       <a href={page} target="_blank" rel="noopener noreferrer" aria-label={`Open ${label} in a new tab`} title={`Open ${label} in a new tab`} className="-ml-px flex items-center border border-gray-700 px-2 text-gray-400 transition-colors hover:border-orange-600 hover:text-white">
         <svg aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" /></svg>
       </a>

@@ -1,16 +1,17 @@
 import { PROVISION_TERMINAL, PROVISION_FAILED } from '../utils/provisionStatus';
-import { useState, useEffect, useId } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import PrereqCallout from '../components/PrereqCallout.jsx';
 import ErrorCallout from '../components/ErrorCallout.jsx';
 import AskButton from '../components/requests/AskButton.jsx';
+import KeyChoice from '../components/ssh/KeyChoice.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
 import { displayNode, routeNode } from '../utils/nodeRef.js';
 import { toPveVmName } from '../utils/vmName.js';
-import { isUsableKey, unusableKeyReason, cloudInitLoginMissing, imageDefaultUser, NO_LOGIN_MESSAGE, NO_PUBLIC_KEY_LABEL } from '../utils/cloudInitCredentials.js';
+import { cloudInitLoginMissing, imageDefaultUser, NO_LOGIN_MESSAGE } from '../utils/cloudInitCredentials.js';
 import { normalizeApiError } from '../utils/apiError.js';
 
 const inputCls = 'w-full bg-gray-800 border border-gray-700/50 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-all';
@@ -421,10 +422,8 @@ function VlanField({ vlans, isAdmin, value, onChange }) {
   );
 }
 
-function CloudInitFields({ ci, setCi, sshKeys, defaultUser }) {
-  const toggleKey = (id) => {
-    setCi(c => ({ ...c, keyIds: c.keyIds.includes(id) ? c.keyIds.filter(k => k !== id) : [...c.keyIds, id] }));
-  };
+function CloudInitFields({ ci, setCi, sshKeys, setSshKeys, forOther, defaultUser }) {
+  const chooseKeys = useCallback((keyIds) => setCi(c => ({ ...c, keyIds })), [setCi]);
   // A cloud image has no default password and a locked default user, so a deploy
   // with neither credential produces a VM nobody can log into. Same rule the API
   // enforces (utils/cloudInitCredentials.js).
@@ -453,46 +452,7 @@ function CloudInitFields({ ci, setCi, sshKeys, defaultUser }) {
         </div>
       </div>
 
-      <div>
-        <label className="block text-xs text-gray-400 mb-1.5 font-medium">SSH Keys</label>
-        {sshKeys.length > 0 ? (
-          <div className="space-y-1.5">
-            {sshKeys.map(k => {
-              // Keys with no stored public key are shown but not selectable —
-              // cloud-init installs the public half, so there is nothing to
-              // inject. Saying why beats hiding the key the user is looking for.
-              const reason = unusableKeyReason(k);
-              return (
-                <label
-                  key={k.id}
-                  className={`flex items-start gap-2.5 text-sm ${reason ? 'text-gray-600 cursor-not-allowed' : 'text-gray-300 cursor-pointer'}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={!reason && ci.keyIds.includes(k.id)}
-                    onChange={() => toggleKey(k.id)}
-                    disabled={!!reason}
-                    className="accent-orange-600 mt-0.5 disabled:opacity-40"
-                  />
-                  <span className="min-w-0">
-                    <span className="font-mono text-xs">{k.name}</span>
-                    {reason && (
-                      <span className="block text-[11px] text-amber-500/80 mt-0.5">
-                        {NO_PUBLIC_KEY_LABEL} — {reason}
-                      </span>
-                    )}
-                  </span>
-                </label>
-              );
-            })}
-            {sshKeys.some(k => !isUsableKey(k)) && (
-              <p className="text-[11px] text-gray-400 pt-0.5">Fix a key under SSH Keys to make it selectable here.</p>
-            )}
-          </div>
-        ) : (
-          <p className="text-xs text-gray-400">No SSH keys yet — add one under SSH Keys to get key-based login.</p>
-        )}
-      </div>
+      <KeyChoice keys={sshKeys} onKeys={setSshKeys} chosen={ci.keyIds} onChoose={chooseKeys} forOther={forOther} />
 
       {loginMissing && (
         <div className="flex gap-2.5 text-xs text-amber-300 bg-amber-900/20 border border-amber-800/40 rounded-xl p-3">
@@ -649,7 +609,7 @@ function CloudImageForm({ onStarted, lease }) {
         assignTo: form.assignTo || undefined,
         vlanTag: form.vlanTag || undefined,
         start: form.start,
-        ciUser: ci.user || undefined,
+        ciUser: ci.user || imageDefaultUser(selected) || undefined, // named, so the console suggests it later
         ciPassword: ci.password || undefined,
         sshKeyIds: ci.keyIds.length > 0 ? ci.keyIds : undefined,
         allowNoLogin: ci.allowNoLogin || undefined,
@@ -837,7 +797,7 @@ function CloudImageForm({ onStarted, lease }) {
 
           <VlanField vlans={vlans} isAdmin={!!user?.isAdmin} value={form.vlanTag} onChange={vlanTag => setForm(f => ({ ...f, vlanTag }))} />
 
-          <CloudInitFields ci={ci} setCi={setCi} sshKeys={sshKeys} defaultUser={imageDefaultUser(selected)} />
+          <CloudInitFields ci={ci} setCi={setCi} sshKeys={sshKeys} setSshKeys={setSshKeys} forOther={!!form.assignTo && Number(form.assignTo) !== user?.id} defaultUser={imageDefaultUser(selected)} />
 
           {user?.isAdmin && (
             <div>
@@ -1119,7 +1079,7 @@ function CloneForm({ onStarted, lease }) {
 
           <VlanField vlans={vlans} isAdmin={!!user?.isAdmin} value={form.vlanTag} onChange={vlanTag => setForm(f => ({ ...f, vlanTag }))} />
 
-          {!!selected.cloud_init && <CloudInitFields ci={ci} setCi={setCi} sshKeys={sshKeys} defaultUser={imageDefaultUser(selected)} />}
+          {!!selected.cloud_init && <CloudInitFields ci={ci} setCi={setCi} sshKeys={sshKeys} setSshKeys={setSshKeys} forOther={!!form.assignTo && Number(form.assignTo) !== user?.id} defaultUser={imageDefaultUser(selected)} />}
 
           {user?.isAdmin && (
             <div>

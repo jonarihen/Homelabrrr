@@ -11,11 +11,11 @@ import rateLimit from 'express-rate-limit';
 import { assertSafePrivateKey, isPassphraseProtected } from '../utils/sshKeyGuard.ts';
 import { db } from '../db/client.ts';
 import { sshKeys, vmSshConfigs, vmSshUserConfigs } from '../db/schema/index.ts';
-import { requireAuth } from '../middleware/auth.ts';
+import { requireAuth, requireInteractiveSession, requireRecentReauthentication } from '../middleware/auth.ts';
 import { userCanPerformVmOp, userOwnsVm } from '../utils/vmAccess.ts';
 import { normalizeSshHostFingerprint, scanSshHostFingerprint } from '../utils/sshHostKey.ts';
 import { decryptSecret, encryptSecret } from '../utils/secrets.ts';
-import { derivePublicKey } from '../utils/sshPublicKey.ts';
+import { createKeyPair, derivePublicKey } from '../utils/sshPublicKey.ts';
 import { logAudit } from '../utils/audit.ts';
 import { httpError, sendError } from '../utils/httpError.ts';
 import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTargetPolicy.ts';
@@ -73,6 +73,11 @@ const keyUploadLimiter = rateLimit({
   message: { error: 'Too many key uploads, please try again later.' },
 });
 
+async function assertRoomForKey(userId: number) {
+  const [{ c }] = await db.select({ c: count() }).from(sshKeys).where(eq(sshKeys.user_id, userId));
+  if (c >= MAX_KEYS_PER_USER) throw httpError(400, `You can store at most ${MAX_KEYS_PER_USER} SSH keys. Delete one first.`);
+}
+
 const router = Router();
 router.use(requireAuth);
 router.use('/workspaces', sshWorkspaces);
@@ -100,6 +105,7 @@ router.get('/keys', async (req, res) => {
       name: sshKeys.name,
       private_key: sshKeys.private_key,
       public_key: sshKeys.public_key,
+      created_here: sshKeys.created_here,
       created_at: sshKeys.created_at,
     })
     .from(sshKeys)
@@ -125,6 +131,7 @@ router.get('/keys', async (req, res) => {
       id: k.id,
       name: k.name,
       public_key: publicKey,
+      created_here: k.created_here,
       created_at: k.created_at,
       encrypted,
     });
@@ -143,10 +150,8 @@ router.post('/keys', keyUploadLimiter, async (req, res) => {
   if (!privateKey.includes('PRIVATE KEY') && !privateKey.includes('PuTTY-User-Key-File')) {
     return res.status(400).json({ error: 'Invalid key format (must be OpenSSH/PEM or PuTTY PPK)' });
   }
-  const [{ c: existingKeys }] = await db.select({ c: count() }).from(sshKeys).where(eq(sshKeys.user_id, req.session.userId));
-  if (existingKeys >= MAX_KEYS_PER_USER) {
-    return res.status(400).json({ error: `You can store at most ${MAX_KEYS_PER_USER} SSH keys — delete one first` });
-  }
+  try { await assertRoomForKey(req.session.userId!); }
+  catch (err) { return sendError(res, err); }
 
   let finalKey = privateKey;
   // Convert PPK to OpenSSH so ssh2 can always use it
@@ -189,6 +194,36 @@ router.post('/keys', keyUploadLimiter, async (req, res) => {
   } catch (err) {
     sendSshError(req, res, err);
   }
+});
+
+// A key pair made here. The private half stays encrypted on the server, like an
+// uploaded one, and the person never has to see it to use the console.
+router.post('/keys/create', keyUploadLimiter, async (req, res) => {
+  const userId = req.session.userId!;
+  try {
+    await assertRoomForKey(userId);
+    const taken = new Set((await db.select({ name: sshKeys.name }).from(sshKeys).where(eq(sshKeys.user_id, userId))).map((key) => key.name));
+    const base = `${req.session.username}@homelabrrr`;
+    let name = base;
+    for (let n = 2; taken.has(name); n += 1) name = `${base} ${n}`;
+    const { privateKey, publicKey } = createKeyPair(base);
+    const [key] = await db.insert(sshKeys)
+      .values({ user_id: userId, name, private_key: encryptSecret(privateKey), public_key: publicKey, created_here: true })
+      .returning({ id: sshKeys.id, name: sshKeys.name, public_key: sshKeys.public_key, created_here: sshKeys.created_here, created_at: sshKeys.created_at });
+    await logAudit(req, 'ssh_key_created', String(key.id), `name=${name}`);
+    res.status(201).json({ ...key, encrypted: false });
+  } catch (err) { sendError(res, err); }
+});
+
+// The only way a private key leaves the portal, and only for one it made itself.
+router.post('/keys/:id/private-key', requireInteractiveSession, requireRecentReauthentication, async (req, res) => {
+  const keyId = Number(req.params.id);
+  const [key] = Number.isInteger(keyId) ? await db.select({ name: sshKeys.name, private_key: sshKeys.private_key, created_here: sshKeys.created_here })
+    .from(sshKeys).where(and(eq(sshKeys.id, keyId), eq(sshKeys.user_id, req.session.userId!))).limit(1) : [];
+  if (!key) return res.status(404).json({ error: 'Key not found' });
+  if (!key.created_here) return res.status(403).json({ error: 'Only keys made in the portal can be downloaded. You already have the file of this one.' });
+  await logAudit(req, 'ssh_key_downloaded', String(keyId), `name=${key.name}`);
+  res.set('Cache-Control', 'no-store').json({ privateKey: decryptSecret(key.private_key) });
 });
 
 router.delete('/keys/:id', async (req, res) => {

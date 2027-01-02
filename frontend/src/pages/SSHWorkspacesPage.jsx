@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api.js';
 import Layout from '../components/Layout.jsx';
 import Modal from '../components/Modal.jsx';
 import ServerDirectory from '../components/ssh/ServerDirectory.jsx';
+import SshSignIn from '../components/ssh/SshSignIn.jsx';
 import Workspace from '../components/ssh/Workspace.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
-import { showServer } from '../utils/workspaceLayout.js';
+import { MAX_SERVERS, showServer } from '../utils/workspaceLayout.js';
 import { isValidVmRoute } from '../utils/apiPath.js';
+import { useUncovered } from '../utils/touchDevice.js';
 
 const base = '/ssh/workspaces';
 
@@ -34,14 +36,17 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     setDirectoryState(verify ? 'checking' : 'refreshing');
     try {
       const { data } = await api.get(base + '/servers', { signal });
-      if (signal.aborted) return;
-      setVms(data.filter((vm) => isValidVmRoute(vm.nodeRef, vm.vmid))
-        .sort((a, b) => Number(!!b.id) - Number(!!a.id) || a.name.localeCompare(b.name, undefined, { numeric: true })));
+      if (signal.aborted) return undefined;
+      const list = data.filter((vm) => isValidVmRoute(vm.nodeRef, vm.vmid))
+        .sort((a, b) => Number(!!b.id) - Number(!!a.id) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+      setVms(list);
       setDirectoryState('ready');
+      return list;
     } catch {
-      if (signal.aborted) return;
+      if (signal.aborted) return undefined;
       setDirectoryState(verify ? 'failed' : 'ready');
       if (!verify) toast.error('Could not load the SSH servers.');
+      return undefined;
     }
   }, [toast]);
 
@@ -68,30 +73,29 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   }, []);
 
   const run = async (action) => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
-    try { await action(); }
-    catch (err) { toast.error(err.response?.data?.error || 'Could not change the workspace.'); }
+    try { await action(); return true; }
+    catch (err) { toast.error(err.response?.data?.error || 'Could not change the workspace.'); return false; }
     finally { setBusy(false); }
   };
-  const create = (title, layout) => run(async () => {
+  const create = (title, layout, options) => run(async () => {
     const { data } = await api.post(base, { name: title, layout });
     saved(data);
     setName(null);
-    navigate('/ssh/' + data.id);
+    navigate('/ssh/' + data.id, options);
   });
+  const quickAccess = (id, options) => create('Quick access', showServer({ active: null, servers: [] }, id), options);
   const open = (id) => {
     // One click for a first or temporary connection. Never change a named
     // project's layout just because someone opened a server on the home page.
     const quick = projects.find((p) => p.name === 'Quick access');
-    const next = { id, tabs: [{ kind: 'shell' }], selected: 0, identity: null };
-    if (!quick) return create('Quick access', { active: id, servers: [next] });
-    return resume(quick, showServer(quick.layout, id));
+    return quick ? resume(quick, showServer(quick.layout, id)) : quickAccess(id);
   };
-  const resume = (project, layout) => run(async () => {
+  const resume = (project, layout, options) => run(async () => {
     const { data } = await api.put(base + '/' + project.id, { revision: project.revision, layout });
     saved(data);
-    navigate('/ssh/' + project.id);
+    navigate('/ssh/' + project.id, options);
   });
   const remove = async (project) => {
     if (!await confirm({ title: 'Delete ' + project.name + '?', message: 'This removes the layout and preset. Remote tmux sessions keep running.', confirmLabel: 'Delete', danger: true })) return;
@@ -102,14 +106,74 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   };
 
   const verified = directoryState === 'ready' || directoryState === 'refreshing';
+
+  // The SSH button of a VM leads here with the server to open: in the workspace
+  // that was minimized, or else in the last one.
+  const { state, pathname } = useLocation();
+  const wanted = minimized ? null : state?.open;
+  const handled = useRef(null);
+  const [setup, setSetup] = useState(null); // { vm, files }: nobody has signed in to it yet
+  const [asked, setAsked] = useState(null); // the server for a workspace that is open
+  const [login, setLogin] = useState(null);
+  const askedDone = useCallback(() => setAsked(null), []);
+  const loginUsed = useCallback(() => setLogin(null), []);
+  const uncovered = useUncovered();
+  const place = async (id, files) => {
+    // The address must not ask for it again after a reload.
+    const options = { replace: true, state: null };
+    setSetup(null);
+    setAsked({ id, files });
+    const last = projects.find(({ layout: { servers } }) => servers.length < MAX_SERVERS || servers.some((s) => s.id === id));
+    if (!current) {
+      if (await (last ? resume(last, showServer(last.layout, id), options) : quickAccess(id, options))) return;
+      setAsked(null);
+    }
+    navigate(pathname, options);
+  };
+  const openPlain = (nodeRef, vmid, files) => navigate(`/ssh/${nodeRef}/${vmid}${files ? '?view=files' : ''}`, { replace: true });
+  const openWanted = useEffectEvent(({ nodeRef, vmid, files }) => {
+    const vm = vms.find((item) => item.nodeRef === nodeRef && item.vmid === vmid);
+    // Workspaces are for one's own VMs. Any other has its console on a page.
+    if (!vm) openPlain(nodeRef, vmid, files);
+    else if (vm.id) place(vm.id, files);
+    else setSetup({ vm, files });
+  });
+  useEffect(() => {
+    if (!wanted || !projects || !vms || !verified || handled.current === wanted) return;
+    handled.current = wanted;
+    openWanted(wanted);
+  }, [wanted, projects, vms, verified]);
+  useEffect(() => { if (!wanted) setSetup(null); }, [wanted]);
+  const signedIn = async (details) => {
+    const { nodeRef, vmid } = setup.vm;
+    const list = await refresh();
+    if (!list) throw new Error('not loaded');
+    const id = list.find((vm) => vm.nodeRef === nodeRef && vm.vmid === vmid)?.id;
+    // Details from before there were several hosts can fit two VMs. A workspace has
+    // no id for those, but the console finds them.
+    if (!id) { openPlain(nodeRef, vmid, setup.files); return; }
+    setLogin({ id, ...details });
+    place(id, setup.files);
+  };
   const refreshing = directoryState === 'checking' || directoryState === 'refreshing';
   // Only an already mounted workspace may keep the previous directory while
   // checking access. Never expose those cached entries on the project list.
   if (error || (directoryState === 'failed' && (!vms || !current))) return <Layout><div role="alert" className="p-6 text-gray-300">{error || 'Could not load the SSH servers.'} <button type="button" className="text-orange-400" onClick={() => window.location.reload()}>Reload</button></div></Layout>;
-  if (!projects || !vms || (!current && !verified)) return <div role="status" className="p-6 text-sm text-gray-400">Loading SSH workspaces…</div>;
+  if (!projects || !vms || (!current && !verified) || (wanted && !current && !setup)) return <div role="status" className="p-6 text-sm text-gray-400">{wanted ? 'Opening the console…' : 'Loading SSH workspaces…'}</div>;
   const directory = { vms, refresh: () => refresh(!verified), refreshing, verified };
-  if (current) return <Workspace key={current.id} project={current} onSaved={saved} directory={directory}
-    minimized={minimized} onMinimize={(to) => onMinimize(current, to)} onNotice={onNotice} onLive={onLive} />;
+  // While somebody signs in to a new server, the workspace waits behind it.
+  const signIn = setup && (
+    <div className="flex h-dvh flex-col bg-gray-950" style={uncovered}>
+      <div className="flex min-h-9 shrink-0 items-center border-b border-gray-800 bg-gray-900 px-2 pointer-coarse:min-h-11">
+        <button type="button" onClick={() => navigate(-1)} className="inline-flex min-h-8 items-center gap-2 px-2 text-xs text-gray-300 hover:text-white pointer-coarse:min-h-11"><span aria-hidden="true" className="text-base">←</span> Back</button>
+      </div>
+      <div className="min-h-0 flex-1"><SshSignIn vm={setup.vm} onSaved={signedIn} /></div>
+    </div>
+  );
+  if (current) return <>{signIn}<Workspace key={current.id} project={current} onSaved={saved} directory={directory}
+    minimized={minimized || !!setup} onMinimize={(to) => onMinimize(current, to)} onNotice={onNotice} onLive={onLive}
+    request={asked} onRequestDone={askedDone} login={login} onLoginUsed={loginUsed} /></>;
+  if (signIn) return signIn;
 
   return (
     <Layout>

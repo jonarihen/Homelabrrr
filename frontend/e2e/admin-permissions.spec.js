@@ -42,6 +42,7 @@ test('a delegated user can open the matching admin route', async ({ page }) => {
   await page.goto('/admin/users');
   await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
   const primary = page.getByRole('button', { name: 'Add member', exact: true });
+  await expect(primary).toBeEnabled(); // off while the list loads, and then nothing can focus it
   await primary.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');

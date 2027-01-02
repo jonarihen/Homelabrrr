@@ -21,6 +21,14 @@ test('split panes are distinct members of the layout and include its active serv
   assert.throws(() => workspaceLayout({ ...layout, active: null }), /Split view/);
 });
 
+test('the divider of a split has bounds, and two halves need no mention', () => {
+  assert.deepEqual(workspaceLayout({ ...layout, ratio: 35 }), { ...layout, ratio: 35 });
+  assert.deepEqual(workspaceLayout({ ...layout, ratio: 50 }), layout);
+  for (const ratio of [0, 19, 81, 33.3, '40', null, {}]) assert.throws(() => workspaceLayout({ ...layout, ratio }), /split position/);
+  // Without a split there is nothing to divide.
+  assert.deepEqual(workspaceLayout({ active: 1, servers: [first], ratio: 35 }), { active: 1, servers: [first] });
+});
+
 test('workspace colors, labels and shell numbers are bounded', () => {
   for (const invalid of [{ color: 'red' }, { color: '#abcd12;' }, { label: 42 }, { label: 'a\nb' },
     { label: 'x'.repeat(25) }, { tabs: [{ ...shell, number: -1 }] }, { tabs: [second.tabs[0], second.tabs[0]] }]) {
