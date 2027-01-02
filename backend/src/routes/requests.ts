@@ -63,7 +63,9 @@ async function toDecide(req) {
 
 router.get('/', async (req: any, res) => {
   try {
-    const mine = await db.select().from(memberRequests).where(eq(memberRequests.user_id, req.session.userId)).orderBy(desc(memberRequests.id)).limit(50);
+    // Open ones first, so that the limit never hides one that can still be withdrawn.
+    const mine = await db.select().from(memberRequests).where(eq(memberRequests.user_id, req.session.userId))
+      .orderBy(desc(eq(memberRequests.state, 'open')), desc(memberRequests.id)).limit(50);
     const waiting = await toDecide(req);
     const names = await usernames([...mine.map((row) => row.decided_by_user_id), ...waiting.map((row) => row.user_id)]);
     res.json({
