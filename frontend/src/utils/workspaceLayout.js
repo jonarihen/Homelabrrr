@@ -2,6 +2,17 @@ export const MAX_SERVERS = 24; // as in backend/src/utils/sshWorkspace.ts
 
 // Pane order is independent of sidebar order. Switching to a third server
 // replaces only the focused pane, keeping both live connections mounted.
+/** Whether a server is in there already, or fits in. */
+export const hasRoom = ({ servers }, id) => servers.length < MAX_SERVERS || servers.some((s) => s.id === id);
+
+/** "Quick access", or "Quick access 2" when there is one: names are unique per person. */
+export function freeName(name, projects) {
+  for (let n = 1; ; n += 1) {
+    const next = n === 1 ? name : `${name} ${n}`;
+    if (!projects.some((p) => p.name.toLowerCase() === next.toLowerCase())) return next;
+  }
+}
+
 export function showServer(layout, id, split = false) {
   if (layout.active === id) return layout;
   const entry = { id, selected: 0, tabs: [{ kind: 'shell' }], identity: null };

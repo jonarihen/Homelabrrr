@@ -8,7 +8,7 @@ import SshSignIn from '../components/ssh/SshSignIn.jsx';
 import Workspace from '../components/ssh/Workspace.jsx';
 import { useConfirm, useToast } from '../contexts/FeedbackContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
-import { MAX_SERVERS, showServer } from '../utils/workspaceLayout.js';
+import { freeName, hasRoom, showServer } from '../utils/workspaceLayout.js';
 import { isValidVmRoute } from '../utils/apiPath.js';
 import { useUncovered } from '../utils/touchDevice.js';
 
@@ -85,11 +85,11 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     setName(null);
     navigate('/ssh/' + data.id, options);
   });
-  const quickAccess = (id, options) => create('Quick access', showServer({ active: null, servers: [] }, id), options);
+  const quickAccess = (id, options) => create(freeName('Quick access', projects), showServer({ active: null, servers: [] }, id), options);
   const open = (id) => {
     // One click for a first or temporary connection. Never change a named
     // project's layout just because someone opened a server on the home page.
-    const quick = projects.find((p) => p.name === 'Quick access');
+    const quick = projects.find((p) => /^Quick access( \d+)?$/.test(p.name) && hasRoom(p.layout, id));
     return quick ? resume(quick, showServer(quick.layout, id)) : quickAccess(id);
   };
   const resume = (project, layout, options) => run(async () => {
@@ -123,7 +123,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     const options = { replace: true, state: null };
     setSetup(null);
     setAsked({ id, files });
-    const last = projects.find(({ layout: { servers } }) => servers.length < MAX_SERVERS || servers.some((s) => s.id === id));
+    const last = projects.find((p) => hasRoom(p.layout, id));
     if (!current) {
       if (await (last ? resume(last, showServer(last.layout, id), options) : quickAccess(id, options))) return;
       setAsked(null);

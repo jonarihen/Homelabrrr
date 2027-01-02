@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SERVERS, cycle, moveItem, removeServer, resizeSplit, showServer, swapSides, takeOver } from './workspaceLayout.js';
+import { MAX_SERVERS, cycle, moveItem, removeServer, resizeSplit, showServer, swapSides, takeOver, freeName, hasRoom } from './workspaceLayout.js';
 import { restoreTabs, terminalLayout } from './workspaceTerminals.js';
 
 const one = { id: 1, selected: 0, tabs: [{ kind: 'shell' }], identity: null, color: '#818cf8', label: 'Test' };
@@ -82,4 +82,11 @@ test('a dragged shell retains its number and selection ahead of the login shell'
   assert.deepEqual(next.tabs.map((t) => t.title), ['Shell 2', 'Shell']);
   assert.equal(next.tabs[1].id, 'main');
   assert.equal(next.view, next.tabs[0].id);
+});
+
+test('a full workspace has room only for what is in it, and the next one gets a free name', () => {
+  const full = { active: 1, servers: Array.from({ length: MAX_SERVERS }, (_, i) => ({ id: i + 1 })) };
+  assert.deepEqual([hasRoom(full, 3), hasRoom(full, 99), hasRoom({ servers: [] }, 99)], [true, false, true]);
+  assert.equal(freeName('Quick access', []), 'Quick access');
+  assert.equal(freeName('Quick access', [{ name: 'quick access' }, { name: 'Quick access 2' }]), 'Quick access 3');
 });

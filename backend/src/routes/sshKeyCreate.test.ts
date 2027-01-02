@@ -137,3 +137,16 @@ test('a key goes only to a VM whose sign-in the person may reset', async () => {
   await reset({ sshKeyId: (await create()).id, keepSshKeys: true }, 501).expect(404);
   assert.deepEqual(changes, []);
 });
+
+test('the first sign-in offers the key the VM was deployed with, whatever its name says', async () => {
+  await testDb.db.delete(sshKeys);
+  const add = async (user_id: number, name: string, public_key: string) => (await testDb.db.insert(sshKeys).values({ user_id, name, public_key, private_key: 'x' }).returning({ id: sshKeys.id }))[0]!.id;
+  await add(people.maja!, 'without its public half', '');
+  await add(people.maja!, 'another', 'ssh-rsa AAAAother maja');
+  const deployed = await add(people.maja!, 'phone', 'ssh-rsa AAAAold phone');
+  const config = async () => (await request(app).get(`/ssh/config/${node}/500`).expect(200)).body;
+  assert.deepEqual([(await config()).username, (await config()).keyId], ['ubuntu', deployed]);
+  signIn('operator');
+  await add(people.operator!, 'mine', 'ssh-rsa AAAAthird operator');
+  assert.equal((await config()).keyId, null);
+});

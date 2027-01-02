@@ -9,7 +9,8 @@ export function firstChoice(keys, defaultKeyId) {
 /** One line for a shell on the VM that lets this key in. */
 export function allowKeyCommand(publicKey) {
   const key = String(publicKey || '').trim().split('\n')[0].replaceAll("'", '');
-  return `umask 077; mkdir -p ~/.ssh; echo '${key}' >> ~/.ssh/authorized_keys`;
+  // An empty line first: the last one in the file may have no end of its own.
+  return `umask 077; mkdir -p ~/.ssh; (echo; echo '${key}') >> ~/.ssh/authorized_keys`;
 }
 
 /** Hand the browser a file with this text. */
