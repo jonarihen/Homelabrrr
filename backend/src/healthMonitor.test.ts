@@ -86,6 +86,8 @@ beforeEach(async (t) => {
       else if (path === '/storage') data = configured;
       else if (path.endsWith('/content')) data = archives.filter((a) => a.volid.startsWith(`${path.split('/')[4]}:`));
       else if (path.endsWith('/agent/get-fsinfo')) { if (disks && vmid === 100) data = { result: disks }; else res.statusCode = 500; }
+      else if (path.endsWith('/agent/info')) data = { result: { version: '8.2.2' } };
+      else if (path.endsWith('/pending')) data = Object.entries(configs[vmid] ?? {}).map(([key, value]) => ({ key, value }));
       else if (path.endsWith('/config')) data = configs[vmid] ?? {};
       else if (path.endsWith('/status/current')) data = { vmid, status: vms.find((vm) => vm.vmid === vmid)?.status };
       callback(res);
@@ -121,6 +123,44 @@ test('a full disk and a missing backup are listed without any setup, and viewing
   archives = [backedUp(100, 20), backedUp(101, 1)];
   await look();
   assert.deepEqual(await lines(), ['web-01 backup']);
+});
+
+test('room that was made shows at the next look at the full disks, without asking about the others', async () => {
+  archives = [backedUp(100, 1), backedUp(101, 1)];
+  await look();
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  asked = [];
+  disks![0]['used-bytes'] = 60;
+  const answer = disks;
+  disks = null; // the guest does not answer: what is known stays
+  clock += 60_000;
+  await health.recheckFullDisks();
+  assert.deepEqual(await lines(), ['web-01 disk']);
+  disks = answer;
+  clock += 60_000;
+  await health.recheckFullDisks();
+  assert.deepEqual(await lines(), []);
+  assert.deepEqual([...new Set(asked)], ['/cluster/resources', '/nodes/pve1/qemu/100/agent/get-fsinfo']);
+  asked = [];
+  await health.recheckFullDisks(); // nothing is full any more
+  assert.deepEqual(asked, []);
+});
+
+test('what the page of a VM reads from the guest counts at once', async () => {
+  archives = [backedUp(100, 1), backedUp(101, 1)];
+  await look();
+  configs[100] = { agent: '1' };
+  const ofVm = async () => (await request(app).get(`/vms/${NODE}/100/attention`)).body;
+  const { checkedAt, problems } = await ofVm();
+  assert.equal(problems[0].percent, 91);
+  disks![0]['used-bytes'] = 70;
+  clock += 10 * 60_000;
+  const agent = await request(app).get(`/vms/${NODE}/100/guest-agent`);
+  assert.deepEqual([agent.body.state, agent.body.guest?.filesystems[0].usedBytes], ['running', 70], JSON.stringify(agent.body));
+  const now = await ofVm();
+  assert.deepEqual(now.problems, []);
+  assert.ok(now.checkedAt - checkedAt >= 10 * 60_000);
+  assert.deepEqual(await lines(), []);
 });
 
 test('members see their own VMs, administrators all, the most urgent first', async () => {
