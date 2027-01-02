@@ -130,12 +130,13 @@ export async function getScopedPortForwardTargets(req, fw) {
 
   // Everything the portal knows about who has the saved addresses.
   const saved = [...new Set(sshConfigs.map(c => String(c.host || '').trim()).filter(Boolean))];
-  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid, firewallId: publicIpAssignments.firewall_id }).from(publicIpAssignments);
+  // Only those of this firewall: another one leads to a card in another network.
+  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid }).from(publicIpAssignments).where(eq(publicIpAssignments.firewall_id, fw.id));
   const [{ hosts }] = await db.select({ hosts: count() }).from(pveHosts);
   const known = [
     ...sshConfigs.map(c => ({ ip: String(c.host || '').trim(), node: c.node, vmid: c.vmid })),
     ...(saved.length ? await db.select({ ip: vmDetectedIps.ip, node: vmDetectedIps.node, vmid: vmDetectedIps.vmid }).from(vmDetectedIps).where(inArray(vmDetectedIps.ip, saved)) : []),
-    ...assignedIps.filter(a => a.firewallId === fw.id),
+    ...assignedIps,
   ];
   // Two isolated networks may use the same addresses. A claim is no conflict when every
   // card of its VM is on a VLAN of another firewall only. Anything unclear stays one.
@@ -160,7 +161,7 @@ export async function getScopedPortForwardTargets(req, fw) {
     const routeNode = vm.nodeRef || vm.node;
     trustedAddresses.set(`${routeNode}/${vm.vmid}`, unrestricted
       ? assignedIps.filter(a => a.vmid === Number(vm.vmid) && standsFor(a, routeNode, hosts)).map(a => a.ip)
-      : await explicitlyAssignedAddresses(req.session.userId, routeNode, vm.vmid));
+      : await explicitlyAssignedAddresses(req.session.userId, routeNode, vm.vmid, fw.id));
   }));
 
   return buildPortForwardTargets({

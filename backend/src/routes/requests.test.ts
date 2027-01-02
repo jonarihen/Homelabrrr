@@ -19,6 +19,7 @@ let closeDb: () => Promise<void>;
 let repointVmRows: typeof import('./migrate.ts').repointVmRows;
 let reservedByPortalRecords: typeof import('../utils/vmidRetention.ts').reservedByPortalRecords;
 let FortiGateAPI: typeof import('../fortigate.ts').FortiGateAPI;
+let encryptSecret: typeof import('../utils/secrets.ts').encryptSecret;
 let app: express.Express;
 let discord: http.Server;
 let session: Record<string, any>;
@@ -56,7 +57,7 @@ before(async () => {
   ({ FortiGateAPI } = await import('../fortigate.ts'));
   ({ repointVmRows } = await import('./migrate.ts'));
   ({ reservedByPortalRecords } = await import('../utils/vmidRetention.ts'));
-  const { encryptSecret } = await import('../utils/secrets.ts');
+  ({ encryptSecret } = await import('../utils/secrets.ts'));
   const { default: requests } = await import('./requests.ts');
   const { default: vms } = await import('./vms.ts');
   const { default: provision } = await import('./provision.ts');
@@ -69,7 +70,6 @@ before(async () => {
 
   const { db } = testDb;
   await db.insert(pveHosts).values({ id: 1, name: 'pve', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
-  await db.insert(notificationWebhooks).values({ name: '#admins', url: encryptSecret(`http://127.0.0.1:${(discord.address() as AddressInfo).port}/x`) as string, event_types: ['request.created'], enabled: true });
   // Port 1 refuses, so mail stays in the queue where the test can read it.
   await db.insert(mailConfig).values({ enabled: true, host: '127.0.0.1', port: 1, from_address: 'portal@example.com' });
   const [role] = await db.insert(roles).values({ name: 'Guest list' }).returning({ id: roles.id });
@@ -111,7 +111,9 @@ beforeEach(async (t) => {
   for (const vmid of Object.keys(tags)) delete tags[vmid];
   as('maja');
   const { db } = testDb;
-  for (const table of [memberRequests, userNews, mailOutbox, managedVips, vmAssignments]) await db.delete(table);
+  for (const table of [memberRequests, userNews, mailOutbox, managedVips, vmAssignments, notificationWebhooks]) await db.delete(table);
+  // A new one for each test: the portal sends 28 messages a minute to one webhook, and no more.
+  await db.insert(notificationWebhooks).values({ name: '#admins', url: encryptSecret(`http://127.0.0.1:${(discord.address() as AddressInfo).port}/x`) as string, event_types: ['request.created'], enabled: true });
   await db.insert(vmAssignments).values([{ user_id: ids.maja!, node: NODE, vmid: 100 }, { user_id: ids.nils!, node: NODE, vmid: 101 }]);
   await db.update(users).set({ max_storage_gb: 100, max_cores: 4, can_provision: false }).where(eq(users.id, ids.maja!));
   const vm = (vmid: number, name: string) => ({ vmid, node: 'pve1', type: 'qemu', name, status: 'running', maxcpu: 2, maxmem: 2 ** 31, maxdisk: 2 ** 35 });
@@ -310,6 +312,32 @@ test('the same address behind another firewall is another network', async (t) =>
   assert.equal(await ready(), false, 'on a VLAN no firewall is known for');
   await move(301);
   assert.equal(await ready(), true, 'behind the other firewall');
+});
+
+test('an address assigned through another firewall is not published on this one', async (t) => {
+  t.mock.method(FortiGateAPI.prototype, 'getDhcpServers', async () => []);
+  const { publicIpAssignments, publicIpPools, publicIps, vmSshConfigs } = await import('../db/schema/index.ts');
+  const { db } = testDb;
+  const [attic] = await db.insert(firewalls).values({ name: 'attic', host: '192.0.2.2', api_key: 'testkey', vdom: 'lab', root_vdom: 'root', verify_tls: false }).returning({ id: firewalls.id });
+  const [pool] = await db.insert(publicIpPools).values({ name: 'pool', firewall_id: attic!.id, cidr: '198.51.100.0/29', external_interface: 'wan1' } as any).returning({ id: publicIpPools.id });
+  const [ip] = await db.insert(publicIps).values({ pool_id: pool!.id, firewall_id: attic!.id, address: '198.51.100.2' } as any).returning({ id: publicIps.id });
+  t.after(async () => {
+    for (const table of [vmSshConfigs, publicIpAssignments, publicIps, publicIpPools]) await db.delete(table);
+    await db.delete(firewalls).where(eq(firewalls.id, attic!.id));
+  });
+  const assignment = { public_ip_id: ip!.id, user_id: ids.maja!, node: NODE, vmid: 100, private_ip: '10.40.0.77' };
+  await db.insert(publicIpAssignments).values({ ...assignment, firewall_id: attic!.id } as any);
+  const { body: { id } } = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 100 });
+  as('boss');
+  const edge = async () => (await request(app).get(`/requests/${id}/choices`)).body.firewalls.find((fw: any) => fw.name === 'edge');
+  assert.deepEqual([(await edge()).ip, (await edge()).ready], ['', false]);
+  // The same address typed in for the console does not get past the approval either.
+  await db.insert(vmSshConfigs).values({ node: NODE, vmid: 100, host: '10.40.0.77', port: 22 });
+  const res = await approve(id, { firewallId: ids.firewall, externalPort: 8080 });
+  assert.deepEqual([res.status, /not in a network of the person who asked/.test(res.body.error)], [409, true], JSON.stringify(res.body));
+  // Assigned through this firewall it is the one.
+  await db.update(publicIpAssignments).set({ firewall_id: ids.firewall! });
+  assert.deepEqual([(await edge()).ip, (await edge()).ready], ['10.40.0.77', true]);
 });
 
 test('an address a member typed in is not published, not even by an administrator who approves it', async (t) => {
