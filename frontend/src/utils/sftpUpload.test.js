@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freeName, planUploads, takenNames } from './sftpUpload.js';
 
-const files = (...names) => names.map((name) => ({ name }));
+const files = (...names) => names.map((name) => ({ file: { name }, name }));
 const plan = (...args) => planUploads(...args).map(({ name, replace }) => [name, replace]);
 
 test('a free name keeps the ending and skips numbers in use', () => {
@@ -26,4 +26,12 @@ test('taken names are replaced, kept beside each other or skipped', () => {
 
 test('two picked files with one name do not replace each other', () => {
   assert.deepEqual(plan(files('a.txt', 'a.txt'), [], 'keep'), [['a.txt', false], ['a (1).txt', false]]);
+});
+
+test('a name chosen by "keep both" that is taken by now is the one to decide about', () => {
+  const again = [{ file: { name: 'a.txt' }, name: 'a (1).txt' }];
+  const entries = [{ name: 'a.txt' }, { name: 'a (1).txt' }];
+  assert.deepEqual(takenNames(again, entries), ['a (1).txt']);
+  assert.deepEqual(plan(again, entries, 'replace'), [['a (1).txt', true]]);
+  assert.deepEqual(plan(again, entries, 'keep'), [['a (2).txt', false]]);
 });

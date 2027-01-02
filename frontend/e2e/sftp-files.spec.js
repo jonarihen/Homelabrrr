@@ -101,6 +101,34 @@ test('a file that appeared since the folder was listed is not replaced unasked',
   await expect.poll(() => uploads.at(-1)).toEqual(['late (1).txt', false]);
 });
 
+test('a second conflict is about the name that was chosen, not the original', async ({ page }) => {
+  const { files, uploads } = await openFiles(page);
+  await pick(page, text('x.txt'));
+  files.set('x (1).txt', 'theirs'); // appears between the question and the upload
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Keep both' }).click();
+  await expect(dialog).toContainText('x (1).txt is already in this folder');
+  await dialog.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect.poll(() => uploads.at(-1)).toEqual(['x (1).txt', true]);
+  expect(files.get('x.txt')).toBe('old');
+});
+
+test('a question that comes up behind the terminal waits until Files is open', async ({ page }) => {
+  const { files } = await openFiles(page);
+  files.set('late.txt', 'theirs');
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/api/sftp/upload', async route => { await held; await route.fallback(); });
+  await pick(page, text('late.txt'));
+  await page.getByRole('tab', { name: /Shell/ }).click();
+  const listed = page.waitForResponse('**/api/sftp/ls');
+  answer();
+  await listed;
+  await expect(page.getByRole('dialog', { includeHidden: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('late.txt is already in this folder');
+});
+
 test('renames in the row and deletes only after a question that names the file', async ({ page }) => {
   await openFiles(page);
   const calls = [];

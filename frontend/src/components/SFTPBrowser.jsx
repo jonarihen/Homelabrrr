@@ -78,7 +78,7 @@ export default function SFTPBrowser({ token, onReconnect, active = true }) {
   const [mkdirName, setMkdirName] = useState('');
   const [showMkdir, setShowMkdir] = useState(false);
   const [renaming, setRenaming] = useState(null); // { name, value }
-  const [clash, setClash] = useState(null); // { files, names, target }
+  const [clash, setClash] = useState(null); // { uploads, names, target }
   const [initialLoaded, setInitialLoaded] = useState(false);
   const fileInputRef = useRef(null);
   const dropRef = useRef(null);
@@ -204,9 +204,10 @@ export default function SFTPBrowser({ token, onReconnect, active = true }) {
   const pickFiles = (files) => {
     const target = navigationRef.current.getMutationTarget(currentPath, token);
     if (!target || uploading || !files.length) return;
-    const names = takenNames(files, entries);
-    if (names.length) setClash({ files, names, target });
-    else uploadFiles(target, planUploads(files, entries, 'keep'));
+    const uploads = files.map((file) => ({ file, name: file.name }));
+    const names = takenNames(uploads, entries);
+    if (names.length) setClash({ uploads, names, target });
+    else uploadFiles(target, planUploads(uploads, entries, 'keep'));
   };
 
   const uploadFiles = async (target, queue) => {
@@ -239,12 +240,12 @@ export default function SFTPBrowser({ token, onReconnect, active = true }) {
           uploaded += 1;
         } catch (e) {
           if (e.response?.data?.code !== 'SFTP_DESTINATION_EXISTS') throw e;
-          appeared.push(file);
+          appeared.push({ file, name });
         }
       }
       if (uploaded) toast.success(uploaded === 1 && queue.length === 1 ? `Uploaded ${queue[0].name}` : `Uploaded ${uploaded} files`);
       if (target.isCurrent()) await loadDir(target.path);
-      if (appeared.length && target.isCurrent()) setClash({ files: appeared, names: appeared.map((file) => file.name), target });
+      if (appeared.length && target.isCurrent()) setClash({ uploads: appeared, names: appeared.map(({ name }) => name), target });
     } catch (e) {
       noteExpiredSession(e, 'Upload failed', target);
     } finally {
@@ -609,15 +610,16 @@ export default function SFTPBrowser({ token, onReconnect, active = true }) {
         )}
       </div>
 
-      {clash && (
+      {/* Not while the terminal covers the files: a hidden dialog would still take its keys. */}
+      {active && clash && (
         <ReplaceDialog
           names={clash.names}
-          others={clash.files.length - clash.names.length}
+          others={clash.uploads.length - clash.names.length}
           onClose={() => setClash(null)}
           onChoose={(choice) => {
-            const { files, names, target } = clash;
+            const { uploads, names, target } = clash;
             setClash(null);
-            uploadFiles(target, planUploads(files, [...entries, ...names.map((name) => ({ name }))], choice));
+            uploadFiles(target, planUploads(uploads, [...entries, ...names.map((name) => ({ name }))], choice));
           }}
         />
       )}
