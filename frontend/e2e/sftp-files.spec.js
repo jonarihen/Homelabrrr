@@ -2,11 +2,12 @@ import { writeFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 // The file browser next to a terminal: uploads, renaming, deleting and the folder it is in.
-async function openFiles(page) {
+async function openFiles(page, url = '/ssh/1~pve/101') {
+  await page.route('**/api/**', route => route.fulfill({ json: route.request().url().endsWith('/config') ? {} : [] }));
   await page.route('**/api/auth/me', route => route.fulfill({ json: {
     id: 11, username: 'operator', isAdmin: false, twoFactorEnabled: true, require2fa: false, permissions: {},
   } }));
-  await page.route('**/api/vms/1~pve/101/status', route => route.fulfill({ json: { name: 'test-vm' } }));
+  await page.route('**/api/vms/1~pve/101/status', route => route.fulfill({ json: { name: 'test-vm', vmid: 101, node: 'pve', nodeRef: '1~pve', status: 'running' } }));
   await page.route('**/api/ssh/keys', route => route.fulfill({ json: [{ id: 1, name: 'test-key', encrypted: true }] }));
   await page.route('**/api/ssh/config/1~pve/101', route => route.fulfill({ json: {
     host: '192.0.2.10', port: 22, username: 'root', hostFingerprint: 'SHA256:test',
@@ -34,7 +35,7 @@ async function openFiles(page) {
     files.set(name, 'new');
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto('/ssh/1~pve/101');
+  await page.goto(url);
   await page.getByLabel('Key passphrase').fill('test-passphrase');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
@@ -124,8 +125,27 @@ test('a question that comes up behind the terminal waits until Files is open', a
   const listed = page.waitForResponse('**/api/sftp/ls');
   answer();
   await listed;
+  await page.waitForTimeout(400); // long enough for a question to come up
   await expect(page.getByRole('dialog', { includeHidden: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('late.txt is already in this folder');
+});
+
+test('the question also waits while the console is on a tab that is not open', async ({ page }) => {
+  const { files } = await openFiles(page, '/vm/1~pve/101/console/ssh');
+  files.set('late.txt', 'theirs');
+  let answer;
+  const held = new Promise(resolve => { answer = resolve; });
+  await page.route('**/api/sftp/upload', async route => { await held; await route.fallback(); });
+  await pick(page, text('late.txt'));
+  const sections = page.getByRole('navigation', { name: 'VM sections' });
+  await sections.getByRole('link', { name: 'Power' }).click();
+  const listed = page.waitForResponse('**/api/sftp/ls');
+  answer();
+  await listed;
+  await page.waitForTimeout(400); // long enough for a question to come up
+  await expect(page.getByRole('dialog', { includeHidden: true })).toHaveCount(0);
+  await sections.getByRole('link', { name: 'Console' }).click();
   await expect(page.getByRole('dialog')).toContainText('late.txt is already in this folder');
 });
 
