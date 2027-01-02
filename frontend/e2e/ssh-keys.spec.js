@@ -82,7 +82,7 @@ test('where the portal may not do it, there is a line to paste through VNC', asy
   await page.goto('/ssh/1~pve1/101?name=web-01');
   await button(page, 'Create a key for me').click();
   await expect(page.getByText('Only its owner can have the portal put one on it.')).toBeVisible();
-  await expect(page.getByText("echo 'ssh-ed25519 AAAAnew maja@homelabrrr' >> ~/.ssh/authorized_keys")).toBeVisible();
+  await expect(page.getByText("(echo; echo 'ssh-ed25519 AAAAnew maja@homelabrrr') >> ~/.ssh/authorized_keys")).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open VNC' })).toHaveAttribute('href', '/vnc/1~pve1/101?name=web-01');
   await expect(button(page, 'Put the key on it and restart')).toHaveCount(0);
   await button(page, 'Continue').click();

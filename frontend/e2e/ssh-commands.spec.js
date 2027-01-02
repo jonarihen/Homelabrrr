@@ -168,6 +168,7 @@ test.describe('on a phone', () => {
     await expect(places.getByRole('button', { name: 'Place 1, Tab' })).toBeVisible();
     await expect(places.getByRole('button', { name: 'Place 2, Esc' })).toBeVisible();
     await page.reload();
+    await expect(page.locator('.xterm-rows').first()).toContainText(PROMPT.trim()); // connected again
     await expect(bar(page).getByRole('button').first()).toHaveAccessibleName('Tab');
     await key(page, 'Ctrl+O').tap();
     await expect.poll(() => sent(seen)).toBe('\x0f');
