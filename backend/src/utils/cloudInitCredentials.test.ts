@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  isUsableKeyRow, resolveSshKeys, unusableKeysError, assertLoginPossible, NO_LOGIN_MESSAGE,
+  addAuthorizedKey, isUsableKeyRow, resolveSshKeys, unusableKeysError, assertLoginPossible, NO_LOGIN_MESSAGE,
 } from './cloudInitCredentials.ts';
 
 const key = (id, name, publicKey) => ({ id, name, public_key: publicKey });
@@ -148,4 +148,14 @@ test('a non-cloud-init deploy with no credentials is left alone', () => {
     ciPassword: '', sshKeys: [], cloudInitCapable: false,
   }));
   assert.doesNotThrow(() => assertLoginPossible({ cloudInitCapable: undefined }));
+});
+
+test('one more authorized key keeps the others, and is never added twice', () => {
+  const add = 'ssh-ed25519 AAAAnew maja@homelabrrr';
+  assert.equal(addAuthorizedKey(undefined, add), add);
+  assert.equal(addAuthorizedKey('ssh-rsa%20AAAA%2Bold%20desktop%0A', add), `ssh-rsa AAAA+old desktop\n${add}`);
+  // A list that is not encoded, and one with a broken escape.
+  assert.equal(addAuthorizedKey('ssh-rsa AAAAold 100%', add), `ssh-rsa AAAAold 100%\n${add}`);
+  // The same key under another comment, or with options in front of it.
+  for (const same of ['ssh-ed25519 AAAAnew laptop', 'no-pty ssh-ed25519  AAAAnew']) assert.equal(addAuthorizedKey(encodeURIComponent(same), add), same);
 });

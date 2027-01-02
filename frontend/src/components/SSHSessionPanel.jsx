@@ -50,7 +50,8 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const [connection, setConnection] = useState(null);
   const [status, setStatus] = useState(CONNECTING);
   const [problem, setProblem] = useState('');
-  const [review, setReview] = useState(false);
+  const [refusedKey, setRefusedKey] = useState(false); // the VM did not accept it
+  const [review, setReview] = useState('');
   const [initial] = useState(() => restoreTabs(workspace));
   const [tabs, renderTabs] = useState(initial.tabs);
   const [view, setView] = useState(initial.view); // a terminal id, or 'files'
@@ -148,15 +149,17 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     setStatus(CONNECTING);
     setRestoring(!from);
     setProblem('');
+    setRefusedKey(false);
     let next = null;
     let alive = false;
     next = openConsoleConnection(token, {
       from,
-      onStatus: (value, message) => {
+      onStatus: (value, message, code) => {
         if (connectionRef.current !== next) return;
         alive = value === CONNECTED;
         setStatus(value);
         setProblem(message);
+        setRefusedKey(code === 'SSH_AUTHENTICATION_FAILED');
         if (value !== CONNECTED) {
           if (canReconnect(value)) setRestoring(false);
           return;
@@ -223,7 +226,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
 
   const signedIn = useCallback((token, login) => {
     loginRef.current = login;
-    setReview(false);
+    setReview('');
     const changed = !!workspace?.identity && login.identity !== workspace.identity;
     if (changed) {
       setTabs([MAIN]);
@@ -231,7 +234,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
       setRenewed([]);
     }
     const first = workspace && !workspace.identity && settings.workspaceTmux;
-    start(token, { firstSession: first ? 'workspace-' + workspaceId : '', notice: changed ? 'The host key or account changed. Started a fresh shell without attaching to saved sessions.' : '' });
+    start(token, { firstSession: first ? 'workspace-' + workspaceId : '', notice: login.notice || (changed ? 'The host key or account changed. Started a fresh shell without attaching to saved sessions.' : '') });
   }, [start, workspace, workspaceId, settings.workspaceTmux, setTabs]);
 
   const reconnect = useCallback(async () => {
@@ -273,7 +276,8 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const setFontSize = useCallback((fontSize) => updateSettings({ fontSize }), [updateSettings]);
   const openWriting = useCallback(() => setWriting(true), []);
 
-  const changeDetails = async () => {
+  // `review`: 'form', or 'key' to get the key onto the VM first.
+  const changeDetails = async (step = 'form') => {
     if (unsaved.current && !await confirm(UNSAVED_FILE)) return;
     attempt.current += 1;
     loginRef.current = null;
@@ -286,7 +290,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     setView(saved.view);
     setRenewed(saved.renewed);
     setTmux({ installed: false, sessions: [] });
-    setReview(true);
+    setReview(step);
   };
 
   const closeTab = (tab) => {
@@ -364,7 +368,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             {menu.length > 0 && <MoreMenu items={menu} />}
           </div>
         ) : (leading || trailing) && <Toolbar>{leading}<div className="flex-1" />{trailing}</Toolbar>}
-        <div className="min-h-0 flex-1"><SshSignIn key={review ? 'review' : 'first'} vm={vm} workspaceServer={workspace?.id} focused={focused && visible} onStatus={onStatus} onConnect={signedIn} review={review} problem={problem} /></div>
+        <div className="min-h-0 flex-1"><SshSignIn key={review || 'first'} vm={vm} workspaceServer={workspace?.id} focused={focused && visible} onStatus={onStatus} onConnect={signedIn} review={!!review} putKey={review === 'key'} problem={problem} /></div>
       </div>
     );
   }
@@ -459,8 +463,9 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 border-b border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-300">
           <span className="min-w-0 flex-1">{sftp.error || problem || 'The session ended.'}</span>
           {down ? <>
-            <button type="button" onClick={reconnect} disabled={reconnecting} className="btn-primary px-3 py-1 font-medium">{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
-            <button type="button" onClick={changeDetails} className="text-gray-400 hover:text-white">Change sign-in details</button>
+            {refusedKey && <button type="button" onClick={() => changeDetails('key')} className="btn-primary px-3 py-1 font-medium pointer-coarse:min-h-10">Put my key on the VM</button>}
+            <button type="button" onClick={reconnect} disabled={reconnecting} className={refusedKey ? 'text-gray-400 hover:text-white' : 'btn-primary px-3 py-1 font-medium'}>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</button>
+            <button type="button" onClick={() => changeDetails()} className="text-gray-400 hover:text-white">Change sign-in details</button>
           </> : <button type="button" onClick={() => { setProblem(''); setSftp((current) => ({ ...current, error: '' })); }} className="text-gray-400 hover:text-white">Dismiss</button>}
         </div>
       )}

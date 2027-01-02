@@ -154,7 +154,7 @@ Everything here was verified with fixtures, fakes and throwaway databases only, 
   - Drag to scroll, also in less, vim and tmux. Hold a word to select it and drag the grips to extend it. Pinch to change the text size, which is kept per device. Tap to type, or tap a link to open it.
   - The server name at the top switches servers, **+** opens a shell or tmux session, **⋮** has files, copying, search and settings. Android's Back minimizes a workspace instead of closing it.
   - Use **Write or paste text** for long commands or dictation, or when the browser blocks pasting.
-- `SSH Keys` — uploaded keys used by browser SSH and SFTP sessions
+- `SSH Keys` — the keys browser SSH and SFTP sign in with: uploaded ones, or Ed25519 keys the portal makes in one click. A new VM gets one by default. The SSH console offers to put a key on a VM that does not have it yet (through cloud-init, with a restart), or shows a line to paste through VNC. The private half of a key made here can be downloaded after confirming the password
 - `Account` — password and TOTP management, named passkeys, one-time recovery codes, active-session revocation, scoped personal API tokens, and notifications: your mail address, what you get by mail, and whether Discord may mention your VMs
 
 ### Admin side
@@ -708,7 +708,8 @@ Current hardening in the codebase includes:
 - VM reach is split across two flags: **View all VMs** (`see_all_vms`) is strictly read-only — status, config, RRD graphs, backup listings — while **Operate all VMs** (`can_operate_all_vms`) is what grants power actions, snapshots, backups and their schedule, VLAN/hardware edits, DHCP reservations, and VNC/SSH/SFTP console access across the fleet. Console + SSH on every VM is effectively root on the fleet, so it is a separate, deliberately-granted permission
 - port forwards and websites are recorded by target address. The owner of a VM sees those that others made for it only when the address is surely that VM's: no other VM has it on record, and an address that only the guest reports lies in one of the owner's VLANs. Entries of unrelated members stay hidden, and the page then says that there may be more
 - destructive operations that overwrite a VM's live state (VM deletion, backup restore, snapshot rollback, cloud-init credential reset, lease renewal, schedule edits) require strict VM ownership — neither fleet-wide flag grants them
-- cloud-init credential resets require strict VM ownership too, are only offered for VMs that actually have a cloud-init drive, and never persist or log the new password/SSH key (only the reset event is audited)
+- the private half of an SSH key never leaves the portal, except that its owner can download one the portal made, after re-authentication and with an audit entry
+- cloud-init credential resets, including the SSH console putting a key on a VM, require strict VM ownership too, are only offered for VMs that actually have a cloud-init drive, and never persist or log the new password/SSH key (only the reset event is audited)
 - Proxmox node names are validated against a strict DNS-label pattern and URL-encoded before being interpolated into upstream API paths, so a crafted node name can't steer requests made with the privileged PVE API token (path injection / SSRF)
 - non-admin SSH/SFTP targets are DNS-pinned and restricted to an address detected for the selected VM, explicitly assigned to it, or inside the user's assigned VLANs; ports are validated, attempts are durably rate-limited, and unusual admin overrides are explicit/audited
 - SFTP access reuses the same authenticated SSH session setup and host-key checks as terminal access

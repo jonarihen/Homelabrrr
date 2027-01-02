@@ -3,7 +3,7 @@ import { assertSafePrivateKey } from './sshKeyGuard.ts';
 
 // ssh2 is CommonJS; `utils` isn't picked up as a named ESM export, so reach it
 // through the default (module.exports) object.
-const { parseKey } = ssh2.utils;
+const { parseKey, generateKeyPairSync } = ssh2.utils;
 
 // Derive the OpenSSH `authorized_keys` public-key line from a private key, so a
 // key added with only its private half can still be used for cloud-init
@@ -27,5 +27,18 @@ export function derivePublicKey(privateKey, passphrase = '') {
     return `${type} ${blob.toString('base64')}${comment ? ` ${comment}` : ''}`;
   } catch {
     return '';
+  }
+}
+
+// A new Ed25519 pair in OpenSSH format. ssh2 drops a leading zero byte from the
+// public key, which makes about one pair in 256 useless, so those are thrown
+// away. Only then does the public half differ in length.
+const ED25519_BLOB_BYTES = 51;
+
+export function createKeyPair(comment: string): { privateKey: string; publicKey: string } {
+  for (;;) {
+    const pair = generateKeyPairSync('ed25519', { comment });
+    const publicKey = pair.public.trim();
+    if (Buffer.from(publicKey.split(' ')[1], 'base64').length === ED25519_BLOB_BYTES) return { privateKey: pair.private, publicKey };
   }
 }

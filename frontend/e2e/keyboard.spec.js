@@ -112,10 +112,10 @@ test('a save that fails says so and leaves the focus on its button', async ({ pa
   let status = 400;
   await setup(page, { answer: (path, method) => (path === '/ssh/keys' && method === 'POST' ? { status, json: { error: 'This is not a private key', warning: 'No public key could be found.' } } : undefined) });
   await page.goto('/ssh-keys');
-  await page.getByRole('button', { name: '+ Add Key' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add SSH Key' });
-  await dialog.getByLabel('Key Name').fill('laptop');
-  await dialog.getByLabel(/^Private Key/).fill('nonsense');
+  await page.getByRole('button', { name: 'Add a key you have' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add an SSH key' });
+  await dialog.getByLabel('Name').fill('laptop');
+  await dialog.getByLabel(/^Private key/).fill('nonsense');
   // Both files can be chosen from the keyboard.
   await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Upload a private key file')).toBeFocused();
@@ -123,7 +123,7 @@ test('a save that fails says so and leaves the focus on its button', async ({ pa
   await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Upload a public key file')).toBeFocused();
   await page.keyboard.press('Tab');
-  const add = dialog.getByRole('button', { name: 'Add Key' });
+  const add = dialog.getByRole('button', { name: 'Add key' });
   await expect(add).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByRole('alert')).toHaveText('This is not a private key');
@@ -132,7 +132,7 @@ test('a save that fails says so and leaves the focus on its button', async ({ pa
   // The next step takes it over.
   status = 200;
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: /missing public key/ }).getByRole('button', { name: 'Done' })).toBeFocused();
+  await expect(page.getByRole('dialog', { name: /public half is missing/ }).getByRole('button', { name: 'Done' })).toBeFocused();
 });
 
 test('sign-in, account and off hours have names for their fields', async ({ page }) => {
