@@ -80,7 +80,7 @@ beforeEach(t => {
           callback(incoming);
           const data = url.pathname.endsWith('/nodes') ? [{ node: 'pve' }]
             : url.pathname.endsWith('/config') ? { net0: 'virtio=AA:BB:CC:00:00:01,bridge=vmbr0,tag=300' }
-              : [{ vmid: 100, node: 'pve', type: 'qemu' }, { vmid: 101, node: 'pve', type: 'qemu' }];
+              : [{ vmid: 100, node: 'pve', type: 'qemu' }, { vmid: 101, node: 'pve', type: 'qemu' }, { vmid: 102, node: 'pve', type: 'qemu' }];
           incoming.emit('data', JSON.stringify({ data }));
           incoming.emit('end');
         });
@@ -119,4 +119,29 @@ test('a reserved port stays reserved when the public IP id is sent empty', async
     assert.equal(res.status, 409, JSON.stringify(res.body));
     assert.match(res.body.error, /reserved on the shared address/);
   }
+});
+
+test('a member cannot publish a neighbour\'s address by saving it for their own VM', async (t) => {
+  const reserved = t.mock.method(FortiGateAPI.prototype, 'getDhcpServers', async () => []);
+  t.mock.method(FortiGateAPI.prototype, 'getDhcpLeases', async () => []);
+  const publish = (vmid: number) => request(app).post(`/firewalls/${firewallId}/vips`).send({ name: 'web', extPort: 8100, mappedPort: 8100, node, vmid });
+  const res = await publish(102);
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+  assert.equal(res.body.blocked.code, 'contested_ip');
+
+  // The firewall knows who has an address, whatever was saved.
+  reserved.mock.mockImplementation(async () => [{ interface: 'vlan300', 'reserved-address': [{ ip: '10.30.0.10', mac: '02:00:00:00:00:99' }] }]);
+  assert.equal((await publish(100)).body.blocked.code, 'contested_ip');
+  reserved.mock.mockImplementation(async () => [{ interface: 'vlan300', 'reserved-address': [{ ip: '10.30.0.50', mac: 'aa:bb:cc:00:00:01' }] }]);
+  const { body } = await request(app).get(`/firewalls/${firewallId}/vm-targets`);
+  assert.deepEqual(body.targets.filter((vm) => vm.vmid === 100).map((vm) => [vm.ip, vm.ipSource, vm.eligible]), [['10.30.0.50', 'dhcp_reservation', true]]);
+});
+
+test('the suggested outside port is free on the firewall and not reserved', async (t) => {
+  t.mock.method(FortiGateAPI.prototype, 'getVips', async () => [{ name: 'by-hand', portforward: 'enable', extip: '0.0.0.0', extport: '2222', protocol: 'tcp' }]);
+  const suggest = async (query: string) => (await request(app).get(`/firewalls/${firewallId}/free-port?${query}`)).body;
+  assert.deepEqual(await suggest('protocol=tcp&port=22'), { port: 2223 });
+  assert.deepEqual(await suggest('protocol=udp&port=22'), { port: 2222 });
+  assert.deepEqual(await suggest('protocol=tcp&port=25565'), { port: 25565 });
+  assert.equal((await request(app).get(`/firewalls/${firewallId}/free-port?protocol=tcp&port=0`)).status, 400);
 });

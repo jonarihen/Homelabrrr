@@ -5,7 +5,10 @@ import { users, vmAssignments, vlans, userVlans, firewalls, firewallVlanSync } f
 import { isUniqueViolation } from '../../db/errors.ts';
 import { createClient } from '../../fortigate.ts';
 import { requirePermission } from '../../middleware/auth.ts';
+import { watchAccess } from '../../services/accessNews.ts';
+import { assignVlan } from '../../services/memberGrants.ts';
 import { logAudit } from '../../utils/audit.ts';
+import { sendError } from '../../utils/httpError.ts';
 import { teardownArtifacts } from '../../workflows/runner.ts';
 import { syncedSubnet } from '../../workflows/subnet.ts';
 import { pAssignments, pVlans, refusedSelfGrant, serializeNodeIdentity, userOwnsVlan, refusedSharedVlan } from './shared.ts';
@@ -333,6 +336,7 @@ router.delete('/vlans/:id', pVlans, async (req, res) => {
   // 3. Delete the VLAN from DB (CASCADE removes user_vlans and firewall_vlan_sync).
   // Lock the VLAN row (sync creators take it FOR SHARE before inserting their
   // tracking row) and refuse if a sync was committed since `syncs` was read.
+  await watchAccess(req, (await db.select({ id: userVlans.user_id }).from(userVlans).where(eq(userVlans.vlan_id, vlan.id))).map((row) => row.id));
   const deleted = await db.transaction(async (tx) => {
     await tx.select({ id: vlans.id }).from(vlans).where(eq(vlans.id, vlan.id)).for('update');
     const [lateSync] = await tx.select({ id: firewallVlanSync.id }).from(firewallVlanSync)
@@ -366,19 +370,15 @@ router.post('/users/:id/vlans', pAssignments, async (req, res) => {
   const { vlanId } = req.body;
   if (!vlanId) return res.status(400).json({ error: 'vlanId required' });
   if (refusedSelfGrant(req, res, req.params.id)) return;
+  await watchAccess(req, [req.params.id]);
   try {
-    await db.insert(userVlans).values({ user_id: Number(req.params.id), vlan_id: vlanId });
-    await logAudit(req, 'admin_assign_vlan', String(req.params.id), String(vlanId));
+    await assignVlan(req, Number(req.params.id), Number(vlanId));
     res.json({ ok: true });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return res.status(400).json({ error: 'VLAN already assigned to this user' });
-    }
-    throw err;
-  }
+  } catch (err) { sendError(res, err); }
 });
 
 router.delete('/users/:id/vlans/:vlanId', pAssignments, async (req, res) => {
+  await watchAccess(req, [req.params.id]);
   await db.delete(userVlans).where(and(eq(userVlans.user_id, Number(req.params.id)), eq(userVlans.vlan_id, Number(req.params.vlanId))));
   // The network grant is what SSH and SFTP targets are authorized against, so
   // connections opened under it end now.

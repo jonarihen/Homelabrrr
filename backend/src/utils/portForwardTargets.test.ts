@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildPortForwardTargets, blockedErrorText, blockedStatus, vlanLabel, BLOCKED_CODES, dhcpAddressFor,
+  buildPortForwardTargets, blockedErrorText, blockedStatus, vlanLabel, BLOCKED_CODES, dhcpAddressFor, dhcpHolders,
 } from './portForwardTargets.ts';
 
 const VM = (over = {}) => ({
@@ -52,9 +52,9 @@ test('no_ip: a VM with no SSH config row is listed, not hidden', () => {
   const t = only({ sshConfigs: [] });
   assert.equal(t.eligible, false);
   assert.equal(t.blocked.code, 'no_ip');
-  assert.match(t.blocked.message, /doesn't know this VM's IP address/);
-  assert.match(t.blocked.action, /SSH Host\/IP/);
-  assert.equal(t.blocked.href, '/vm/1~pve/105');
+  assert.match(t.blocked.message, /does not know a confirmed address/);
+  assert.match(t.blocked.action, /Reserve an address/);
+  assert.equal(t.blocked.href, '/vm/1~pve/105/networking');
   assert.equal(t.blocked.short, 'no IP recorded');
   assert.equal(t.ip, '');
 });
@@ -118,7 +118,7 @@ test('vlan_not_assigned never fires for a firewall-wide manager', () => {
 });
 
 test('precedence follows BLOCKED_CODES: the fact closest to the VM wins', () => {
-  assert.deepEqual(BLOCKED_CODES, ['no_ip', 'untagged', 'vlan_not_synced', 'vlan_not_assigned', 'untrusted_ip']);
+  assert.deepEqual(BLOCKED_CODES, ['no_ip', 'untagged', 'vlan_not_synced', 'vlan_not_assigned', 'contested_ip', 'untrusted_ip']);
 
   // All four broken at once → no_ip.
   assert.equal(only({
@@ -208,7 +208,7 @@ test('blockedErrorText joins message and action into one API error line', () => 
   const t = only({ sshConfigs: [] });
   assert.equal(
     blockedErrorText(t.blocked),
-    "Homelabrrr doesn't know this VM's IP address yet. Reserve an address in the IP management panel on the VM page, or set its SSH Host/IP there.",
+    "The portal does not know a confirmed address for this VM yet. Reserve an address for it on the VM's Networking tab.",
   );
   assert.equal(blockedErrorText(null), '');
 });
@@ -216,6 +216,7 @@ test('blockedErrorText joins message and action into one API error line', () => 
 test('blockedStatus is 403 for the authorization reason and 400 for the rest', () => {
   assert.equal(blockedStatus({ code: 'vlan_not_assigned' }), 403);
   assert.equal(blockedStatus({ code: 'untrusted_ip' }), 403);
+  assert.equal(blockedStatus({ code: 'contested_ip' }), 403);
   for (const code of ['no_ip', 'untagged', 'vlan_not_synced']) {
     assert.equal(blockedStatus({ code }), 400);
   }
@@ -264,10 +265,34 @@ test('a VM with no SSH config is publishable from its firewall DHCP address', ()
   assert.equal(t.vlanInterface, 'vlan1001');
 });
 
-test('the SSH host still wins over DHCP when both are known', () => {
-  const t = only({ dhcpIps: new Map([['1~pve/105', { ip: '10.10.1.50', source: 'dhcp_lease' }]]) });
-  assert.equal(t.ip, '10.10.1.20');
-  assert.equal(t.ipSource, 'ssh_config');
+test('what the firewall gave out wins over what somebody saved, then what an administrator assigned', () => {
+  const dhcpIps = new Map([['1~pve/105', { ip: '10.10.1.50', source: 'dhcp_lease' }]]);
+  const trustedAddresses = new Map([['1~pve/105', ['10.10.1.60']]]);
+  const source = (over) => { const t = only(over); return [t.ip, t.ipSource]; };
+  assert.deepEqual(source({ dhcpIps, trustedAddresses }), ['10.10.1.50', 'dhcp_lease']);
+  assert.deepEqual(source({ trustedAddresses }), ['10.10.1.60', 'assigned']);
+  assert.deepEqual(source({}), ['10.10.1.20', 'ssh_config']);
+  // The firewall cannot forward to a name.
+  assert.equal(only({ sshConfigs: [{ node: '1~pve', vmid: 105, host: 'web.example.com', port: 22 }] }).blocked.code, 'no_ip');
+});
+
+test('a saved address that is known for another VM is not this VM\'s', () => {
+  const own = { ip: '10.10.1.20', node: 'pve', vmid: 105 };
+  assert.equal(only({ claims: [own] }).eligible, true, 'the VM itself, under the old spelling of its node');
+  assert.equal(only({ claims: [own, { ip: '10.10.1.20', node: '1~pve', vmid: 106 }] }).blocked.code, 'contested_ip');
+
+  const holders = dhcpHolders([{ interface: 'vlan1001', 'reserved-address': [{ ip: '10.10.1.20', mac: 'BC-24-11-00-00-99' }] }], []);
+  assert.equal(only({ holders }).blocked.code, 'contested_ip');
+  assert.equal(only({ holders, macs: new Map([['1~pve/105', ['bc:24:11:00:00:98', 'bc:24:11:00:00:99']]]) }).eligible, true, 'its second card holds it');
+  // Somebody who manages the firewall may still decide that by hand.
+  assert.equal(only({ holders, unrestricted: true }).overridable, true);
+  // An address from the firewall itself is never in doubt.
+  assert.equal(only({ holders, dhcpIps: new Map([['1~pve/105', { ip: '10.10.1.20', source: 'dhcp_reservation' }]]) }).eligible, true);
+});
+
+test('dhcpHolders leaves out leases that have ended', () => {
+  const lease = { interface: 'vlan1', mac: 'AA:BB:CC:00:00:01', type: 'ipv4' };
+  assert.deepEqual(dhcpHolders([], [{ ...lease, ip: '10.0.0.5', status: 'leased' }, { ...lease, ip: '10.0.0.6', status: 'expired' }]), [{ ip: '10.0.0.5', mac: 'aa:bb:cc:00:00:01' }]);
 });
 
 test('untrusted_ip: a restricted user cannot publish an address outside their networks', () => {

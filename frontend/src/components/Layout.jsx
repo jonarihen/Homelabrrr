@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { MinimizedWorkspace } from '../contexts/MinimizedWorkspace.js';
+import useRequestSummary from '../hooks/useRequestSummary.js';
 import useSupportStatus from '../hooks/useSupportStatus.js';
 import { mainLinks, makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
 import { SEARCH_KEYS } from '../utils/portalSearch.js';
@@ -41,6 +42,7 @@ export default function Layout({ children }) {
   const workspace = useContext(MinimizedWorkspace);
   // Hidden until the owner has at least one support method switched on.
   const { visible: supportVisible } = useSupportStatus();
+  const { waiting } = useRequestSummary();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // The drawer is open only for the path it was opened on, so any navigation closes it.
@@ -189,7 +191,7 @@ export default function Layout({ children }) {
         <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 [@media(max-height:30rem)]:flex-none py-3 space-y-0.5 overflow-y-auto">
           {mainLinks(user, { support: supportVisible }).map((link) => (link.to === '/ssh' && workspace
             ? <RestoreWorkspace key={link.to} workspace={workspace} />
-            : <NavItem key={link.to} link={link} />))}
+            : <NavItem key={link.to} link={link.to === '/requests' ? { ...link, count: waiting.length } : link} />))}
 
           {/* Admin sections are derived from utils/navSections.js: a section is
               rendered exactly when it still holds a link this user may follow,
@@ -269,6 +271,7 @@ function NavItem({ link, nested = false }) {
   return (
     <NavLink to={link.to} className={({ isActive }) => `${navItem} ${nested ? 'pl-7 py-1.5' : 'pl-3 py-2'} ${isActive ? activeNav : inactiveNav}`}>
       <Icon d={link.icon} /> {link.label}
+      {link.count > 0 && <span className="ml-auto border border-gray-700 px-1.5 text-gray-100">{link.count}<span className="sr-only"> waiting for your answer</span></span>}
     </NavLink>
   );
 }

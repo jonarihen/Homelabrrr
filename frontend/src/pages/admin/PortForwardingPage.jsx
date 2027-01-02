@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
+import AskButton from '../../components/requests/AskButton.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import useLinkedRow from '../../hooks/useLinkedRow.js';
 import { displayNode, routeNode } from '../../utils/nodeRef.js';
@@ -27,12 +28,14 @@ const BLOCK_TITLES = {
   untagged: n => (n === 1 ? 'VM has no VLAN tag' : 'No VLAN tags on your VMs'),
   vlan_not_synced: () => 'VLAN not synced to this firewall',
   vlan_not_assigned: n => (n === 1 ? 'VLAN not assigned to you' : 'No VLANs assigned to you'),
+  contested_ip: n => (n === 1 ? 'Address also known for another VM' : 'Addresses also known for other VMs'),
   untrusted_ip: n => (n === 1 ? 'VM IP outside your networks' : 'VM IPs outside your networks'),
 };
 
 // Where the backend found the internal IP (target.ipSource).
 const IP_SOURCE_LABELS = {
-  ssh_config: 'from SSH config',
+  ssh_config: 'saved for the SSH console',
+  assigned: 'assigned by an administrator',
   dhcp_reservation: 'from DHCP reservation',
   dhcp_lease: 'from DHCP lease',
 };
@@ -100,13 +103,16 @@ export default function PortForwardingPage() {
     customProtocol: 'tcp',
   });
   const [attempted, setAttempted] = useState(false);
+  const [extPortTyped, setExtPortTyped] = useState(false);
+  // The VM somebody came from: "<node>/<vmid>", or its number alone.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wantedVm = searchParams.get('vm');
 
   const [deleting, setDeleting] = useState(null);
 
   const linked = useLinkedRow('forward');
   // A link to one forward names its firewall as well.
-  const [params] = useSearchParams();
-  const askedFw = Number(params.get('firewall'));
+  const askedFw = Number(searchParams.get('firewall'));
   useEffect(() => {
     if (firewalls.some((fw) => fw.id === askedFw)) setSelectedFw(askedFw);
   }, [askedFw, firewalls]);
@@ -212,17 +218,38 @@ export default function PortForwardingPage() {
     }));
   };
 
-  // A link can start a forward for one VM: /admin/port-forwarding?new=103
-  const askedVm = params.get('new');
-  const started = useRef(null);
+  // Coming from a VM: open the form with it. On another firewall it may be ready when it is not on this one.
+  const [triedFirewalls, setTriedFirewalls] = useState([]);
+  const wanted = useMemo(() => {
+    const [vmid, node] = (wantedVm || '').split('/').reverse();
+    return vmid ? vmTargets.find(v => String(v.vmid) === vmid && (!node || routeNode(v) === node || v.node === node)) : null;
+  }, [wantedVm, vmTargets]);
   useEffect(() => {
-    const vm = askedVm && started.current !== askedVm && selectableTargets.find((v) => String(v.vmid) === askedVm);
-    if (!vm) return;
-    started.current = askedVm;
+    if (!wanted || loading) return;
+    const tried = [...triedFirewalls, selectedFw];
+    const next = firewalls.find(f => !tried.includes(f.id));
+    setTriedFirewalls(tried);
+    if (!wanted.eligible && next) { setSelectedFw(next.id); return; }
     setShowCreate(true);
-    handleVmChange(`${routeNode(vm)}/${vm.vmid}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the link or the list changes
-  }, [askedVm, selectableTargets]);
+    if (wanted.eligible || wanted.overridable) {
+      handleVmChange(`${routeNode(wanted)}/${wanted.vmid}`);
+      setSearchParams({}, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per list of VMs
+  }, [wanted, loading]);
+
+  // A free outside port is suggested until somebody types one.
+  const protocol = form.service === 'Custom' ? form.customProtocol : form.protocol;
+  useEffect(() => {
+    if (!showCreate || extPortTyped || !selectedFw || !(Number(form.mappedPort) > 0)) return undefined;
+    let current = true;
+    const timer = setTimeout(() => {
+      api.get(`/admin/firewalls/${selectedFw}/free-port`, { params: { protocol, port: form.mappedPort } })
+        .then(({ data }) => { if (current && data?.port) setForm(f => ({ ...f, extPort: String(data.port) })); })
+        .catch(() => {});
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
+  }, [showCreate, extPortTyped, selectedFw, form.mappedPort, protocol]);
 
   // When service selection changes, update ports and name
   const handleServiceChange = (serviceLabel) => {
@@ -235,7 +262,6 @@ export default function PortForwardingPage() {
         service: serviceLabel,
         protocol: preset.protocol,
         mappedPort: String(preset.port),
-        extPort: f.extPort || String(preset.port),
         name: buildRuleName(vmName, serviceLabel, preset.port, preset.protocol) || f.name,
       }));
     } else {
@@ -250,7 +276,7 @@ export default function PortForwardingPage() {
 
   // Live port conflict check
   const portConflict = form.extPort
-    ? vips.find(v => String(v.extport) === String(form.extPort) && (v.protocol || 'tcp') === (form.service === 'Custom' ? form.customProtocol : form.protocol))
+    ? vips.find(v => String(v.extport) === String(form.extPort) && (v.protocol || 'tcp') === protocol)
     : null;
 
   const saveWanConfig = async () => {
@@ -288,13 +314,12 @@ export default function PortForwardingPage() {
     if (missingFields.length > 0) return;
     setCreating(true);
     setCreateError('');
-    const proto = form.service === 'Custom' ? form.customProtocol : form.protocol;
     try {
       await api.post(`/admin/firewalls/${selectedFw}/vips`, {
         node: selectedVm?.nodeRef || selectedVm?.node,
         vmid: selectedVm?.vmid,
         name: form.name,
-        protocol: proto,
+        protocol,
         extPort: parseInt(form.extPort),
         mappedIp: form.mappedIp,
         mappedPort: parseInt(form.mappedPort),
@@ -309,6 +334,7 @@ export default function PortForwardingPage() {
         dstInterface: '', vlanInterface: '', mappedIp: '', customProtocol: 'tcp',
       });
       setAttempted(false);
+      setExtPortTyped(false);
       await loadData();
     } catch (err) {
       setCreateError(err.response?.data?.error || 'Failed to create port forward');
@@ -488,11 +514,20 @@ export default function PortForwardingPage() {
                     className="inline-block px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-white text-sm font-medium rounded-lg transition-colors">
                     {blockedCallout.action || 'Fix this'}
                   </Link>
+                ) : blockedCallout.code === 'vlan_not_assigned' ? (
+                  <AskButton kind="access" wanted={{ what: 'network' }}>Ask for the network</AskButton>
                 ) : blockedCallout.action ? (
                   <p className="text-xs text-gray-400">{blockedCallout.action}</p>
                 ) : null}
               </div>
             </div>
+          )}
+
+          {wanted?.blocked && !wanted.overridable && !blockedCallout && (
+            <p role="alert" className="mb-4 border border-gray-700 p-3 text-sm text-gray-200">
+              {wanted.name} cannot be published yet. {wanted.blocked.message}{' '}
+              {wanted.blocked.href ? <Link to={wanted.blocked.href} className="text-orange-400 hover:underline">{wanted.blocked.action}</Link> : wanted.blocked.action}
+            </p>
           )}
 
           <form onSubmit={handleCreate} className="space-y-4">
@@ -520,11 +555,12 @@ export default function PortForwardingPage() {
                     </optgroup>
                   )}
                 </select>
+                {selectedVm?.blocked && <p role="alert" className="mt-1 text-xs text-amber-400">{selectedVm.blocked.message}</p>}
                 {vmTargets.length === 0 && !loading && (
                   <p className="text-[11px] text-gray-400 mt-1">
                     {canManageAllPortForwards
                       ? 'No VMs found on any registered Proxmox host.'
-                      : 'No VMs are assigned to you yet — ask an admin for access.'}
+                      : 'No VMs are assigned to you yet. Ask for one on the Requests page.'}
                   </p>
                 )}
                 {selectableTargets.length > 0 && blockedTargets.length > 0 && (
@@ -552,7 +588,7 @@ export default function PortForwardingPage() {
               <div>
                 <label className="block text-xs text-gray-400 mb-1">External Port</label>
                 <input type="number" required min="1" max="65535" value={form.extPort}
-                  onChange={e => setForm(f => ({ ...f, extPort: e.target.value }))}
+                  onChange={e => { setExtPortTyped(true); setForm(f => ({ ...f, extPort: e.target.value })); }}
                   placeholder="e.g. 2222"
                   className={`${inputCls} ${portConflict ? '!border-red-500 !focus:ring-red-500' : ''}`}
                 />
@@ -625,12 +661,11 @@ export default function PortForwardingPage() {
                   ) : (
                     <span className="text-xs text-yellow-500/80">Auto-detection required</span>
                   )}
-                  {!form.dstInterface && (
+                  {!form.dstInterface && !selectedVm.blocked && (
                     <p className="text-[11px] text-yellow-500/80 mt-0.5">
-                      {selectedVm?.blocked?.message
-                        || (canManageAllPortForwards
-                          ? 'Could not auto-detect from VM VLAN'
-                          : 'This VM is not on a firewall-synced VLAN assigned to you')}
+                      {canManageAllPortForwards
+                        ? 'Could not auto-detect from VM VLAN'
+                        : 'This VM is not on a firewall-synced VLAN assigned to you'}
                     </p>
                   )}
                 </div>

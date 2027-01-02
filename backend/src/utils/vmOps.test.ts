@@ -108,9 +108,9 @@ test('VLAN change is never looser than VM deletion for a fleet viewer', () => {
 
 // ─── assignment ──────────────────────────────────────────────────────────────
 
-test('an assignee may do everything except hardware ops without can_edit_vm_hardware', () => {
+test('an assignee may do everything except hardware ops without can_edit_vm_hardware, and may grow a disk', () => {
   for (const op of allVmOps()) {
-    const expected = !HARDWARE_OPS.has(op);
+    const expected = !HARDWARE_OPS.has(op) || op === 'vm.disk.resize';
     assert.equal(canPerformVmOp(op, assignee), expected, `${op} for a plain assignee`);
   }
 });

@@ -134,3 +134,19 @@ export function portConflictMessage(conflict) {
   return `${subject} ${single ? 'is' : 'are'} already in use ${where}${by}. `
     + 'The same port may still be used on another public IP assigned to you.';
 }
+
+// Where a service usually goes when its own port is taken or reserved.
+const USUAL_ALTERNATIVES = { 22: 2222, 80: 8080, 443: 8443 };
+
+/**
+ * A free outside port for a service: its own port, else the usual alternative and
+ * up from there. `isTaken(port)` answers for the ports in use. Null when none is free.
+ */
+export function suggestExternalPort(port: number, isTaken: (port: number) => boolean, reserved: Set<number>): number | null {
+  const free = (candidate: number) => !reserved.has(candidate) && !isTaken(candidate);
+  if (free(port)) return port;
+  const from = USUAL_ALTERNATIVES[port] || (port < 20000 ? port + 20000 : port + 1);
+  for (let candidate = from; candidate <= 65535; candidate++) if (free(candidate)) return candidate;
+  for (let candidate = 20000; candidate < from; candidate++) if (free(candidate)) return candidate;
+  return null;
+}

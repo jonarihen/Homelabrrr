@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
 import { encodeNodeRef, routeNode, sameNode } from '../utils/nodeRef.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import OverviewNews from '../components/requests/OverviewNews.jsx';
 
 const OVERALL_STATES = {
   operational: { led: 'aaris-led--ok aaris-led--pulse', text: 'text-green-400', label: 'All systems operational' },
@@ -207,6 +208,7 @@ export default function WelcomePage() {
           </div>
         </div>
 
+        <OverviewNews noVms={!loading && !vmsError && vms.length === 0} />
         <NeedsAttention />
 
         {loading ? (
@@ -443,7 +445,6 @@ export default function WelcomePage() {
                           <p className="mt-1">You can create one yourself.</p>
                           <Link to="/provision" className="btn-primary mt-3 inline-block px-3 py-1.5 text-xs font-medium">Create your first VM</Link>
                         </> : <>
-                          <p className="mt-1">An administrator can assign you a VM, or let you create your own.</p>
                           <p className="mt-1">Until then, you can <Link to="/ssh-keys" className="text-orange-400 hover:text-orange-300">add the SSH key</Link> you will sign in with.</p>
                         </>}
                       </div>

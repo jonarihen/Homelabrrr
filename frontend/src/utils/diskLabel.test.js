@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diskLabel, bootDiskKeys, diskRemoveBlocker, vmDisks } from './diskLabel.js';
+import { diskLabel, bootDiskKeys, canGrow, diskRemoveBlocker, sizeInGb, vmDisks } from './diskLabel.js';
 
 test('friendly disk label', () => {
   assert.equal(diskLabel({ name: 'scsi0', storage: 'local-lvm:vm-101-disk-0', size: '32G' }), 'SCSI 0 · local-lvm · 32G');
@@ -48,4 +48,10 @@ test('the disks of a VM leave out CD drives and the cloud-init drive', () => {
   }
   assert.deepEqual(names({ rootfs: 'local-lvm:vm-1-disk-0,size=8G', mp0: 'local-lvm:vm-1-disk-1,mp=/srv,size=4G' }), ['rootfs', 'mp0']);
   assert.deepEqual(vmDisks(null), []);
+});
+
+test('the size of a disk in GB, and which drives can grow', () => {
+  assert.deepEqual(['32G', '512M', '1T', '—', undefined].map(sizeInGb), [32, 0.5, 1024, null, null]);
+  const grows = (name, size = '32G') => canGrow({ name, size });
+  assert.deepEqual([grows('scsi0'), grows('virtio1'), grows('efidisk0'), grows('rootfs'), grows('scsi1', '—')], [true, true, false, false, false]);
 });

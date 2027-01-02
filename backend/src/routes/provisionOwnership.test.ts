@@ -47,6 +47,8 @@ let postDescription = '';
 let withFreshVmid: typeof import('../proxmox.ts').withFreshVmid;
 const submittedVmids: number[] = [];
 const diskResizes: Record<string, unknown>[] = [];
+let storageAvail = 1024 ** 4;
+let resizeTask: string | null = null;
 let getNextVmid: typeof import('../proxmox.ts').getNextVmid;
 let releaseVmid: typeof import('../proxmox.ts').releaseVmid;
 let reviewerId: number;
@@ -138,6 +140,8 @@ beforeEach(async t => {
   postDescription = '';
   submittedVmids.length = 0;
   diskResizes.length = 0;
+  storageAvail = 1024 ** 4;
+  resizeTask = null;
   await testDb.db.update(users).set({ max_cores: null, max_memory_gb: null, max_storage_gb: null }).where(eq(users.id, ownerId));
   t.mock.method(https, 'request', (url: URL, options: any, callback: any) => {
     if (constructionFailure && options.method === 'POST') throw new Error('Local request construction failed');
@@ -172,7 +176,7 @@ beforeEach(async t => {
           else if (path === '/api2/json/nodes/pve/storage') data = [{ storage: 'local-lvm', content: 'images', avail: 1024 ** 4, active: 1, enabled: 1 }];
           else if (path === '/api2/json/nodes/pve/status') {
             data = { cpuinfo: { sockets: 1, cores: 8 }, memory: { total: 64 * 1024 ** 3 } };
-          } else if (path === '/api2/json/nodes/pve/storage/local-lvm/status') data = { avail: 1024 ** 4 };
+          } else if (path === '/api2/json/nodes/pve/storage/local-lvm/status') data = { avail: storageAvail };
           else if ((path === '/api2/json/nodes/pve/qemu' || path.endsWith('/clone')) && options.method === 'POST') {
             const submitted = JSON.parse(body);
             submittedVmids.push(Number(submitted.vmid ?? submitted.newid));
@@ -182,7 +186,7 @@ beforeEach(async t => {
           }
           else if (path.includes('/tasks/')) { taskCalls += 1; onTaskRead?.(); if (taskGate) await taskGate; data = task; }
           else if (path.endsWith('/config') && options.method === 'GET') data = { name: configName, description: configDescription, lock: configLock, net0: 'virtio,bridge=vmbr0,tag=200', ...sourceDisks };
-          else if (path.endsWith('/resize') && options.method === 'PUT') { diskResizes.push(JSON.parse(body)); data = null; }
+          else if (path.endsWith('/resize') && options.method === 'PUT') { diskResizes.push(JSON.parse(body)); data = resizeTask; }
           else if (path.endsWith('/config') && options.method === 'PUT') {
             if (configUpdateFailure) { outgoing.emit('error', new Error('Config rejected')); return; }
             tagWrites.push(JSON.parse(body)); data = null;
@@ -1020,6 +1024,46 @@ test('disk growth is checked against every existing disk, not just the boot disk
   assert.equal((await resize('+10G')).status, 200);
   assert.equal((await quota.getUserResourceUsage(ownerId, testDb.db, [])).diskGb, 100);
   await testDb.db.update(users).set({ can_edit_vm_hardware: false }).where(eq(users.id, ownerId));
+});
+
+test('the owner of a VM grows its disk without the hardware right, up to their quota and the free storage', async () => {
+  await testDb.db.update(users).set({ max_storage_gb: 100 }).where(eq(users.id, ownerId));
+  await testDb.db.insert(vmAssignments).values({ user_id: ownerId, node, vmid: 966 });
+  sourceDisks = { scsi0: 'local-lvm:vm-966-disk-0,size=20G', ide2: 'local-lvm:vm-966-cloudinit,media=cdrom,size=4M' };
+  isAdmin = false;
+  const resize = (size: string, disk = 'scsi0') => request(app).put(`/vms/${node}/966/resize-disk`).send({ disk, size });
+
+  for (const size of ['10G', '20G', '+0G']) {
+    const res = await resize(size);
+    assert.equal(res.status, 400, size);
+    assert.match(res.body.error, /can only grow/);
+  }
+  assert.equal((await resize('+10G', 'scsi5')).status, 404);
+  assert.equal((await resize('+10G', 'ide2')).status, 404);
+  assert.equal((await resize('101G')).status, 403);
+  storageAvail = 5 * 1024 ** 3;
+  const full = await resize('60G');
+  assert.equal(full.status, 400);
+  assert.match(full.body.error, /Not enough space on storage/);
+  assert.equal(diskResizes.length, 0);
+
+  storageAvail = 1024 ** 4;
+  // A task that fails has changed nothing, so nothing is charged.
+  resizeTask = 'UPID:resize';
+  task = { status: 'stopped', exitstatus: 'volume has snapshots' };
+  assert.equal((await resize('60G')).status, 500);
+  assert.equal((await quota.getUserResourceUsage(ownerId, testDb.db, [])).diskGb, 0);
+  diskResizes.length = 0;
+  task = { status: 'stopped', exitstatus: 'OK' };
+  assert.equal((await resize('60G')).status, 200);
+  assert.deepEqual(diskResizes, [{ disk: 'scsi0', size: '60G' }]);
+  assert.equal((await quota.getUserResourceUsage(ownerId, testDb.db, [])).diskGb, 60);
+  // CPU and memory still need the right, and so does somebody else's disk.
+  assert.equal((await request(app).put(`/vms/${node}/966/hardware`).send({ cores: 1 })).status, 403);
+  await testDb.db.update(users).set({ can_operate_all_vms: true }).where(eq(users.id, otherId));
+  sessionUserId = otherId;
+  assert.equal((await resize('70G')).status, 403);
+  await testDb.db.update(users).set({ can_operate_all_vms: false }).where(eq(users.id, otherId));
 });
 
 test('a disk without a readable size blocks member growth but admins still record the measurable total', async () => {

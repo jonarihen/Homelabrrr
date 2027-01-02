@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import {
   vmMigrations, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms,
-  vmAlarms, vmBackupSchedules, vmBackupWaivers, vmLeases, vmReboots, vmSchedules, publicIpAssignments, vmDetectedIps,
+  memberRequests, vmAlarms, vmBackupSchedules, vmBackupWaivers, vmLeases, vmReboots, vmSchedules, publicIpAssignments, vmDetectedIps,
 } from '../db/schema/index.ts';
 import {
   getAllVMs, getHost, getHosts, remoteMigrateVm, getTaskStatus, getTaskLog,
@@ -88,7 +88,7 @@ async function repointVmRowsInTransaction(sourceNode, vmid, targetNode, tx: DbOr
   await tx.update(provisionedVms).set({ node: targetNode })
     .where(and(eq(provisionedVms.vmid, Number(vmid)), inArray(provisionedVms.node, candidates)));
   // Several per VM, so there are no duplicates to settle.
-  for (const table of [vmReboots, vmAlarms]) {
+  for (const table of [vmReboots, vmAlarms, memberRequests]) {
     await tx.update(table).set({ node: targetNode })
       .where(and(eq(table.vmid, Number(vmid)), inArray(table.node, candidates)));
   }

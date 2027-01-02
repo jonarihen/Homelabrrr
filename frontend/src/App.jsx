@@ -38,6 +38,7 @@ import OperationsPage from './pages/admin/OperationsPage.jsx';
 import EnergyDataPage from './pages/admin/EnergyDataPage.jsx';
 import EnergyBudgetPage from './pages/EnergyBudgetPage.jsx';
 import SupportPage from './pages/SupportPage.jsx';
+import RequestsPage from './pages/RequestsPage.jsx';
 import PayPalPage from './pages/admin/PayPalPage.jsx';
 import { adminRoutePermissions, makeCan } from './utils/navSections.js';
 import PortalSearch from './components/search/PortalSearch.jsx';
@@ -181,6 +182,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/welcome" element={<PrivateRoute><WelcomePage /></PrivateRoute>} />
     <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
     <Route path="/energy" element={<PrivateRoute><EnergyBudgetPage /></PrivateRoute>} />
+    <Route path="/requests" element={<PrivateRoute><RequestsPage /></PrivateRoute>} />
     <Route path="/support" element={<PrivateRoute><SupportPage /></PrivateRoute>} />
 
     <Route path="/vm/:node/:vmid/:tab?/:view?" element={<PrivateRoute><VmRoute><VMPage /></VmRoute></PrivateRoute>} />

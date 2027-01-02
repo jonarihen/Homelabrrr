@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-export function InputField({ label, value, onChange, placeholder, type = 'text' }) {
+export function InputField({ label, value, onChange, placeholder, type = 'text', ...rest }) {
   const id = useId();
   return (
     <div>
@@ -12,6 +12,7 @@ export function InputField({ label, value, onChange, placeholder, type = 'text' 
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
         className="input"
+        {...rest}
       />
     </div>
   );

@@ -31,6 +31,7 @@ import cloudImageRoutes from './routes/cloudimages.ts';
 import isoRoutes from './routes/isos.ts';
 import portalRoutes from './routes/portal.ts';
 import searchRoutes from './routes/search.ts';
+import requestRoutes from './routes/requests.ts';
 import notificationRoutes from './routes/notifications.ts';
 import { pollNodeHealth } from './utils/notify.ts';
 import websiteRoutes, { startWebsiteMaintenance, stopWebsiteMaintenance } from './routes/websites.ts';
@@ -64,6 +65,7 @@ import { buildConfigReport, formatConfigReport } from './utils/configReport.ts';
 import { startScheduler, stopScheduler, waitForSchedulerIdle } from './scheduler.ts';
 import { startAlarmMonitor, stopAlarmMonitor } from './alarmMonitor.ts';
 import { startHealthMonitor, stopHealthMonitor } from './healthMonitor.ts';
+import { tellAccessChanges } from './services/accessNews.ts';
 import { startMailDelivery, stopMailDelivery } from './utils/mail.ts';
 import { startRebootScheduler, stopRebootScheduler } from './rebootScheduler.ts';
 import { startVmBackupScheduler, stopVmBackupScheduler } from './vmBackupScheduler.ts';
@@ -188,6 +190,7 @@ app.use('/api/cloud-images', cloudImageRoutes);
 app.use('/api/isos', isoRoutes);
 app.use('/api/portal', portalRoutes);
 app.use('/api/search', searchRoutes);
+app.use('/api/requests', requestRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/websites', websiteRoutes);
 app.use('/api/workflows', workflowRoutes);
@@ -743,6 +746,7 @@ async function shutdown(signal) {
     stopAlarmMonitor(),
     stopHealthMonitor(),
     stopVmBackupScheduler(),
+    tellAccessChanges(),
     stopMailDelivery(),
     waitForBackgroundWork(),
   ], 15_000);

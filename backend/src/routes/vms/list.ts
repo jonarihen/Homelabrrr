@@ -119,7 +119,8 @@ router.get('/:node/:vmid/status', async (req, res) => {
     const tell = await ownerTeller({ userId: req.session.userId, isAdmin: !!req.session.isAdmin });
     const extra = { lease, canDelete, ...tell(await vmAssignees(node, Number(vmid))) };
     try {
-      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', ...extra });
+      const canGrowDisk = await allowOp(req, node, vmid, 'vm.disk.resize');
+      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', ...extra, canGrowDisk });
     } catch {
       res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', ...extra });
     }

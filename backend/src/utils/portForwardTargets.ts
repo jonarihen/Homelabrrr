@@ -13,11 +13,13 @@
 // classification can be unit-tested standalone and so the API route and the
 // create path share exactly one definition of "blocked".
 
+import { isIPv4 } from 'node:net';
 import { findMatchingLease, normalizeMac } from './detectedIps.ts';
+import { nodeLookupCandidates } from './nodeRef.ts';
 import { sshAddressAllowed } from './sshTargetAuthorization.ts';
 
 /** Reason codes, listed in the precedence order they are reported in. */
-export const BLOCKED_CODES = ['no_ip', 'untagged', 'vlan_not_synced', 'vlan_not_assigned', 'untrusted_ip'];
+export const BLOCKED_CODES = ['no_ip', 'untagged', 'vlan_not_synced', 'vlan_not_assigned', 'contested_ip', 'untrusted_ip'];
 
 const VM_TYPES = new Set(['qemu', 'lxc']);
 
@@ -84,9 +86,9 @@ function blockedNoIp(vm) {
   return {
     code: 'no_ip',
     short: 'no IP recorded',
-    message: "Homelabrrr doesn't know this VM's IP address yet.",
-    action: 'Reserve an address in the IP management panel on the VM page, or set its SSH Host/IP there.',
-    href: vmHref(vm),
+    message: 'The portal does not know a confirmed address for this VM yet.',
+    action: "Reserve an address for it on the VM's Networking tab.",
+    href: `${vmHref(vm)}/networking`,
   };
 }
 
@@ -123,13 +125,23 @@ function blockedVlanNotAssigned(label) {
   };
 }
 
+function blockedContestedIp(vm, ip) {
+  return {
+    code: 'contested_ip',
+    short: 'address also belongs to another VM',
+    message: `${ip} is saved for this VM, but the portal knows it for another one.`,
+    action: "Reserve an address for it on the VM's Networking tab.",
+    href: `${vmHref(vm)}/networking`,
+  };
+}
+
 function blockedUntrustedIp(vm, ip) {
   return {
     code: 'untrusted_ip',
     short: 'IP outside your networks',
     message: `${ip} is not in a VLAN network or address assigned to you.`,
-    action: 'Reserve an address in the IP management panel on the VM page, or set its SSH Host/IP to an address in your VLAN.',
-    href: vmHref(vm),
+    action: "Reserve an address for it on the VM's Networking tab.",
+    href: `${vmHref(vm)}/networking`,
   };
 }
 
@@ -149,6 +161,14 @@ export function dhcpAddressFor({ mac, interfaceName, servers = [], leases = [] }
   // Only a live lease: an expired/released entry's IP may now belong to another guest.
   const lease = findMatchingLease(leases, interfaceName, mac);
   return lease?.ip && lease.status === 'leased' ? { ip: lease.ip, source: 'dhcp_lease' } : null;
+}
+
+/** The addresses the firewall's DHCP has given out, and the card that holds each one. */
+export function dhcpHolders(servers = [], leases = []) {
+  return [
+    ...servers.flatMap((server) => server['reserved-address'] || []),
+    ...leases.filter((lease) => lease.status === 'leased'),
+  ].filter((entry) => entry.ip && entry.mac).map((entry) => ({ ip: entry.ip, mac: normalizeMac(entry.mac) }));
 }
 
 /**
@@ -175,10 +195,15 @@ export function dhcpAddressFor({ mac, interfaceName, servers = [], leases = [] }
  * @param {string} opts.rootDstInterface root-VDOM link interface for the firewall
  * @param {string} opts.firewallName     used in the vlan_not_synced message
  * @param {Map} opts.dhcpIps             `"<nodeRef>/<vmid>"` → { ip, source } from the
- *                                       firewall's DHCP; used when no SSH host is set
+ *                                       firewall's DHCP. Comes first: it is the
+ *                                       only source nobody types in
+ * @param {object[]} opts.claims         addresses the portal knows, of any VM: { ip, node, vmid }
+ * @param {object[]} opts.holders        addresses the firewall gave out: { ip, mac }
+ * @param {Map} opts.macs                `"<nodeRef>/<vmid>"` → MAC addresses of its cards
  * @param {string[]|null} opts.trustedNetworks  restricted users: CIDRs they may
  *                                       publish into; null skips the check
- * @param {Map} opts.trustedAddresses    `"<nodeRef>/<vmid>"` → admin-assigned addresses
+ * @param {Map} opts.trustedAddresses    `"<nodeRef>/<vmid>"` → addresses an administrator
+ *                                       assigned to the VM; used when DHCP has none
  */
 export function buildPortForwardTargets({
   vms = [],
@@ -195,6 +220,9 @@ export function buildPortForwardTargets({
   dhcpIps = null,
   trustedNetworks = null,
   trustedAddresses = null,
+  claims = [],
+  holders = [],
+  macs = null,
 } = {}) {
   const accessible = accessibleKeys ? new Set(accessibleKeys) : null;
   const findSsh = makeSshLookup(vms, sshConfigs);
@@ -225,10 +253,16 @@ export function buildPortForwardTargets({
     if (accessible && !accessible.has(key)) continue;
 
     const ssh = findSsh(vm);
-    const sshIp = String(ssh?.host || '').trim();
-    const dhcp = sshIp ? null : dhcpIps?.get(key) || null;
-    const ip = sshIp || dhcp?.ip || '';
-    const ipSource = sshIp ? 'ssh_config' : dhcp?.source || null;
+    // The address saved for the console is typed in by whoever operates the VM, so
+    // it is only the last resort, and not when it is known for another VM.
+    const sshHost = String(ssh?.host || '').trim();
+    const dhcp = dhcpIps?.get(key) || null;
+    const assigned = trustedAddresses?.get(key)?.[0] || '';
+    const ip = dhcp?.ip || assigned || (isIPv4(sshHost) ? sshHost : '');
+    const ipSource = dhcp?.source || (assigned ? 'assigned' : ip ? 'ssh_config' : null);
+    const contested = ipSource === 'ssh_config' && (
+      claims.some((claim) => claim.ip === ip && !(Number(claim.vmid) === Number(vm.vmid) && nodeLookupCandidates(vm.nodeRef || vm.node).includes(claim.node)))
+      || holders.some((holder) => holder.ip === ip && !(macs?.get(key) || []).includes(holder.mac)));
     const vlanTag = intOrNull(tagMap.get(key)) || null;
     const vlanName = vlanTag !== null ? (vlanNameByTag.get(vlanTag) || '') : '';
     const syncedInterface = vlanTag !== null ? (interfaceByTag.get(vlanTag) || '') : '';
@@ -243,10 +277,13 @@ export function buildPortForwardTargets({
       blocked = blockedVlanNotSynced(vlanLabel(vlanTag, vlanName), firewallName, canManageVlans);
     } else if (!unrestricted && !vlanAssigned) {
       blocked = blockedVlanNotAssigned(vlanLabel(vlanTag, vlanName));
-    } else if (!unrestricted && trustedNetworks
+    } else if (contested) {
+      blocked = blockedContestedIp(vm, ip);
+    } else if (!unrestricted && trustedNetworks && !dhcp
       && !sshAddressAllowed(ip, { networks: trustedNetworks, exactAddresses: trustedAddresses?.get(key) || [] })) {
       // Same trust model as browser SSH (GHSA-fhvj): a restricted user may only
       // publish an address inside their VLAN networks or one an admin assigned.
+      // What the firewall gave out on their own VLAN's interface is in there anyway.
       blocked = blockedUntrustedIp(vm, ip);
     }
 
@@ -295,5 +332,5 @@ export function blockedErrorText(blocked) {
 
 /** HTTP status for a blocked reason: authorization vs. missing configuration. */
 export function blockedStatus(blocked) {
-  return blocked?.code === 'vlan_not_assigned' || blocked?.code === 'untrusted_ip' ? 403 : 400;
+  return ['vlan_not_assigned', 'contested_ip', 'untrusted_ip'].includes(blocked?.code) ? 403 : 400;
 }
