@@ -163,6 +163,30 @@ test('replacing active content refocuses the reused modal without changing its r
   assert.equal(doc.body.style.getPropertyValue('overflow-y'), '');
 });
 
+test('on a touch screen, content that is replaced does not put the focus in a text field', (t) => {
+  globalThis.window = { matchMedia: () => ({ matches: touch }) };
+  t.after(() => { delete globalThis.window; });
+  let touch = true;
+  const { doc, trigger } = documentFixture();
+  const entry = modal(doc);
+  const release = open(entry, trigger);
+  const replace = () => {
+    entry.content.children[0].isConnected = false;
+    const field = element(doc, { dialog: entry.dialog });
+    field.matches = (selector) => selector.startsWith('input:not(');
+    entry.content.children = [field];
+    doc.activeElement = doc.body;
+    refreshModalFocus(entry.dialog);
+    return field;
+  };
+  replace();
+  assert.equal(doc.activeElement, entry.dialog);
+  touch = false;
+  const field = replace();
+  assert.equal(doc.activeElement, field);
+  release();
+});
+
 test('a control that is busy gets the focus back, unless the person went on meanwhile', () => {
   const { doc, trigger } = documentFixture();
   const entry = modal(doc, { controls: [{ autofocus: true }, {}, {}] });

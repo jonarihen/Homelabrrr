@@ -115,6 +115,22 @@ test.describe('on a phone', () => {
     await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(0); // the keyboard stays closed
   });
 
+  test('changing a command brings up the keyboard only when somebody asks for it', async ({ page }) => {
+    await setup(page, [{ id: 1, name: 'Disk space', command: 'df -h', run: true }]);
+    const typing = page.locator('input:focus, textarea:focus');
+    await key(page, 'Saved commands').tap();
+    for (const end of ['Cancel', 'Save command']) {
+      await button(page, 'Edit Disk space').tap();
+      await expect(page.getByLabel('Name')).toBeVisible();
+      await expect(typing).toHaveCount(0);
+      await button(page, end).tap();
+      await expect(page.getByLabel('Search your commands')).toBeVisible();
+      await expect(typing).toHaveCount(0);
+    }
+    // Still inside the dialog for a keyboard or a screen reader.
+    await expect(page.locator('[role=dialog]:focus')).toHaveCount(1);
+  });
+
   test('the keys of the bar are chosen, ordered, kept on the phone and reset', async ({ page }) => {
     const seen = await setup(page);
     await button(page, 'More actions').tap();
