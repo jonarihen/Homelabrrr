@@ -118,12 +118,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
   const askedDone = useCallback(() => setAsked(null), []);
   const loginUsed = useCallback(() => setLogin(null), []);
   const uncovered = useUncovered();
-  const place = async ({ id, nodeRef, vmid }, files) => {
-    // No room in the one that is open: it stays connected beside a console of its own.
-    if (current && !hasRoom(current.layout, id)) {
-      openPlain(nodeRef, vmid, files);
-      return;
-    }
+  const place = async (id, files) => {
     // The address must not ask for it again after a reload.
     const options = { replace: true, state: null };
     setSetup(null);
@@ -135,12 +130,13 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     }
     navigate(pathname, options);
   };
-  const openPlain = (nodeRef, vmid, files) => navigate(`/ssh/${nodeRef}/${vmid}${files ? '?view=files' : ''}`, { replace: true });
+  const openPlain = (nodeRef, vmid, files) => navigate(`/ssh/${nodeRef}/${vmid}${files ? '?view=files' : ''}`, { replace: true, state: { beside: true } });
   const openWanted = useEffectEvent(({ nodeRef, vmid, files }) => {
     const vm = vms.find((item) => item.nodeRef === nodeRef && item.vmid === vmid);
-    // Workspaces are for one's own VMs. Any other has its console on a page.
-    if (!vm) openPlain(nodeRef, vmid, files);
-    else if (vm.id) place(vm, files);
+    // Workspaces are for one's own VMs. Any other has its console on a page, and so has
+    // one that does not fit into the workspace that is open, which stays connected.
+    if (!vm || (current && !hasRoom(current.layout, vm.id))) openPlain(nodeRef, vmid, files);
+    else if (vm.id) place(vm.id, files);
     else setSetup({ vm, files });
   });
   useEffect(() => {
@@ -158,7 +154,7 @@ export default function SSHWorkspacesPage({ workspaceId, minimized, onMinimize, 
     // no id for those, but the console finds them.
     if (!id) { openPlain(nodeRef, vmid, setup.files); return; }
     setLogin({ id, ...details });
-    place({ id, nodeRef, vmid }, setup.files);
+    place(id, setup.files);
   };
   const refreshing = directoryState === 'checking' || directoryState === 'refreshing';
   // Only an already mounted workspace may keep the previous directory while

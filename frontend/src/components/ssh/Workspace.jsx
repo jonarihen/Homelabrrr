@@ -55,7 +55,8 @@ function SaveGuard({ dirty, unsaved, keepAlive, live }) {
   // page it minimizes the workspace instead (WorkspaceRoutes).
   const leaving = live && !dirty && !unsaved;
   useUnsavedChangesGuard(dirty || unsaved || leaving, unsaved ? UNSAVED_FILE : leaving ? CLOSE : 'The layout has not finished saving. Leave and lose unsaved changes?',
-    (next, action) => ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
+    // `beside`: a console of its own, while this one stays connected behind it.
+    (next, action) => next.state?.beside || ((keepAlive.current || (live && action === 'POP')) && !matchPath(workspacePath, next.pathname)) || (leaving && action !== 'POP'));
   return null;
 }
 

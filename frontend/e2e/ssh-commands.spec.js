@@ -139,6 +139,16 @@ test.describe('on a phone', () => {
     await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(0); // the keyboard stays closed
   });
 
+  test('Insert leaves a line that was pasted with its end waiting at the prompt', async ({ page }) => {
+    const seen = await setup(page);
+    seen.print('\x1b[?2004l'); // a shell that takes every line end for Enter
+    await button(page, 'More actions').tap();
+    await page.getByRole('menuitem', { name: /Write or paste text/ }).tap();
+    await page.getByLabel('Text for the terminal').fill('sudo reboot\n');
+    await button(page, 'Insert').tap();
+    await expect.poll(() => sent(seen)).toBe('sudo reboot');
+  });
+
   test('changing a command brings up the keyboard only when somebody asks for it', async ({ page }) => {
     await setup(page, [{ id: 1, name: 'Disk space', command: 'df -h', run: true }]);
     const typing = page.locator('input:focus, textarea:focus');

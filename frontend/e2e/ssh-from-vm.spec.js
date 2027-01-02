@@ -319,3 +319,33 @@ test('beside a full workspace that is open, the next VM gets a console of its ow
   await expect.poll(() => [seen.opened, seen.closed]).toEqual([2, 0]);
   expect(seen.projects.map((project) => [project.name, project.layout.servers.length])).toEqual([['Storefront', 24]]);
 });
+
+test('a full workspace that could not be saved does not stand in the way of the next VM', async ({ page }) => {
+  const seen = await setup(page, { projects: [project(7, 'Storefront', [2, ...MANY.slice(1)])] });
+  await page.route('**/api/vms', (route) => route.fulfill({ json: [web, db] }));
+  await page.goto(vmPage(db));
+  await button(page, 'SSH').click();
+  await expect(button(page, 'db-01, Connected')).toBeVisible();
+  seen.refuse = true;
+  await button(page, 'New shell on this connection').click();
+  await expect(page.getByText('Not saved').first()).toBeVisible();
+  await page.evaluate(() => window.history.back()); // minimizes it
+  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'web-01' }).click();
+  await button(page, 'SSH').click();
+  await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(seen.closed).toBe(0);
+});
+
+test('beside a full workspace a new VM asks for its sign-in only on its own page', async ({ page }) => {
+  await setup(page, { unknown: [1], projects: [project(7, 'Storefront', [2, ...MANY.slice(1)])] });
+  await page.route('**/api/vms', (route) => route.fulfill({ json: [web, db] }));
+  await page.goto('/ssh/7');
+  await expect(button(page, 'db-01, Connected')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'web-01' }).click();
+  await button(page, 'SSH').click();
+  await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));
+});

@@ -415,9 +415,11 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   // prompt could be that of another host or user.
   const behindFiles = tabs.find((tab) => tab.id === lastTerminal.current);
   const terminalFolder = connected && behindFiles?.session ? async () => (await connection.tmux('folder', { session: behindFiles.session })).folder : undefined;
-  const typeIn = async (text, run, focus = true) => {
+  const typeIn = async (given, run, focus = true) => {
     const terminal = terminals.current[view];
-    if (!run && text.trimEnd().includes('\n') && terminal?.runsLines() && !await confirm({
+    // A line end at the very end would be Enter.
+    const text = run ? given : given.replace(/[\r\n]+$/, '');
+    if (!run && text.includes('\n') && terminal?.runsLines() && !await confirm({
       title: 'Run these lines?', message: 'This shell cannot hold several lines for you to edit. All but the last one run as soon as they arrive.', confirmLabel: 'Run them',
     })) return;
     setCommanding(false);
