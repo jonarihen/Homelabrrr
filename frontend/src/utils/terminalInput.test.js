@@ -1,7 +1,7 @@
 // Run with:  node --test src/utils/terminalInput.test.js   (from frontend/)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines, edgeScroll, guessPanes, isPastedText, paneAt, paneText } from './terminalInput.js';
+import { clipboardFromOsc52, clipboardShortcut, isNanoTitle, wheelKeys, wheelLines, edgeScroll, guessPanes, isPastedText, paneAt, paneText, statusRows } from './terminalInput.js';
 
 test('one mouse notch scrolls the chosen number of lines in every browser', () => {
   assert.equal(wheelLines({ deltaY: 100, deltaMode: 0 }, 3).lines, 3); // Chrome
@@ -78,9 +78,22 @@ test('what tmux shows leaves out its status line, at either end', () => {
   assert.equal(paneText(at('10:00')), '$ make\ndone\n');
   assert.equal(paneText(at('10:00')), paneText(at('10:01')));
   assert.equal(paneText(['$ make', 'done', '$ ']), null);
-  // From the menu, a line of any look, also on top.
-  assert.equal(paneText(['10:00 web', '$ make', ''], '$1'), paneText(['10:01 web', '$ make', ''], '$1'));
-  assert.notEqual(paneText(['', '$ make', '10:00'], '$1'), paneText(['', '$ make all', '10:00'], '$1'));
+  // From the menu tmux says where it is, whatever it looks like.
+  const top = { above: 1, below: 0 }; const bottom = { above: 0, below: 1 };
+  assert.equal(paneText(['10:00 web', '$ make', ''], top), paneText(['10:01 web', '$ make', ''], top));
+  assert.equal(paneText(['$ make', '', '10:00 web'], bottom), paneText(['$ make', '', '10:01 web'], bottom));
+  // The row at the other end belongs to the program.
+  assert.notEqual(paneText(['10:00 web', '', '40%'], top), paneText(['10:00 web', '', '50%'], top));
+  assert.notEqual(paneText(['40%', '', '10:00 web'], bottom), paneText(['50%', '', '10:00 web'], bottom));
+});
+
+test('the status line is what the panes leave free', () => {
+  const pane = (top, bottom) => ({ left: 0, right: 79, top, bottom });
+  assert.deepEqual(statusRows([pane(0, 22)], 24), { above: 0, below: 1 });
+  assert.deepEqual(statusRows([pane(1, 23)], 24), { above: 1, below: 0 });
+  assert.deepEqual(statusRows([pane(0, 10), pane(12, 21)], 24), { above: 0, below: 2 });
+  assert.deepEqual(statusRows([pane(0, 23)], 24), { above: 0, below: 0 });
+  assert.equal(statusRows([], 24), null);
 });
 
 test('text that comes in one piece is told from keys', () => {
