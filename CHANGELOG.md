@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-02 — Shift and links in the phone terminal
+
+- The key bar has a **Shift** key. Tap it, then an arrow, for example to go back a question in Codex. Shift and then Enter starts a new line in Codex and Claude Code. **~** moved behind **···**.
+- Tap a link to open it on your phone. Before, the tap went to the program on the server, which then tried to open a browser there.
+- Links that a program breaks after a slash open in full, on computers too.
+
+![Shift held in the key bar, below a question and two links](docs/screenshots/changelog/2027-01-02-phone-shift.png)
+
 ## 2026-12-30 — Homelabrrr on your phone
 
 - Install the portal as an app. Open the menu on your phone and choose **Install app**, which shows the steps for Firefox or Chrome. It opens without an address bar, so there is more room for a terminal.

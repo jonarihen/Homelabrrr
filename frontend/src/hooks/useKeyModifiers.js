@@ -1,14 +1,14 @@
 import { useCallback, useRef, useState } from 'react';
-import { heldModifiers, nextModifier, releaseOnce } from '../utils/touchKeys.js';
+import { NO_MODIFIERS, heldModifiers, nextModifier, releaseOnce } from '../utils/touchKeys.js';
 
 /**
- * Ctrl and Alt of the key bar. `take()` says which are held for the key being
+ * Ctrl, Alt and Shift of the key bar. `take()` says which are held for the key being
  * sent, and lets go of those that were only meant for one. It reads the current
  * state, also from a timer that started some renders ago: a key that repeats
  * must not repeat a Ctrl that was meant for its first press.
  */
 export default function useKeyModifiers() {
-  const [modifiers, setModifiers] = useState({ ctrl: 'off', alt: 'off' });
+  const [modifiers, setModifiers] = useState(NO_MODIFIERS);
   const latest = useRef(modifiers);
   const change = useCallback((next) => {
     latest.current = next;

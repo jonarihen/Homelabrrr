@@ -117,6 +117,52 @@ test('Ctrl holds for one key, or stays when it is locked', async ({ page }) => {
   await expect.poll(phone.keys).toBe('\x12x\x1b[1;5D\x1b[1;5D\x03\x1b[Z\x1b[21~');
 });
 
+test('Shift from the key bar counts for the arrows, a letter and Enter', async ({ page }) => {
+  const phone = await setup(page);
+  await prompt(page);
+  await page.touchscreen.tap(200, 300);
+  await key(page, 'Shift').tap();
+  await key(page, 'Arrow left').tap();
+  await key(page, 'Arrow left').tap();
+  await expect.poll(phone.keys).toBe('\x1b[1;2D\x1b[D');
+  await key(page, 'Shift').tap();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await key(page, 'Shift').tap();
+  await phone.commit('a');
+  await expect.poll(phone.keys).toBe('\x1b[1;2D\x1b[D\n\rA');
+  await expect(key(page, 'Shift')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a tap opens the link under it here, and a program with the mouse never sees it', async ({ page }) => {
+  const phone = await setup(page);
+  await prompt(page);
+  await page.evaluate(() => { window.opened = []; window.open = (url) => { window.opened.push(url); return null; }; });
+  const opened = () => page.evaluate(() => window.opened.splice(0));
+  const [{ print }] = phone.seen.sockets;
+  const tapRow = async (text) => {
+    const row = await terminal(page).locator('div', { hasText: text }).first().boundingBox();
+    await page.touchscreen.tap(row.x + 30, row.y + row.height / 2);
+  };
+  print('\x1b[?1049h\x1b[H\x1b[?1002h\x1b[?1006hhttps://x.dev/pull/504\r\n\x1b]8;;https://x.dev/named\x1b\\Named link\x1b]8;;\x1b\\\r\nplain text');
+  await expect(terminal(page)).toContainText('plain text');
+  await tapRow('pull/504');
+  await expect.poll(opened).toEqual(['https://x.dev/pull/504']);
+  await tapRow('Named link');
+  await expect.poll(opened).toEqual(['https://x.dev/named']);
+  // The same spot again, and after the program has drawn something else there.
+  await tapRow('Named link');
+  await expect.poll(opened).toEqual(['https://x.dev/named']);
+  print('\x1b[2;1Hhttps://x.dev/new');
+  await expect(terminal(page)).toContainText('x.dev/new');
+  await tapRow('x.dev/new');
+  await expect.poll(opened).toEqual(['https://x.dev/new']);
+  expect(phone.keys()).toBe('');
+  await tapRow('plain text');
+  await expect.poll(phone.keys).toMatch(/^\x1b\[<0;\d+;3M\x1b\[<0;\d+;3m$/);
+  expect(await opened()).toEqual([]);
+});
+
 test('a finger scrolls the history, a program, and one that uses the mouse', async ({ page }) => {
   const phone = await setup(page);
   await prompt(page);

@@ -36,7 +36,14 @@ export function attachTouchTyping(term, on, { type, pasted }) {
   const intercept = (name, handler) => on(root, name, (event) => { if (event.target === field) handler(event); }, true);
   for (const name of ['keydown', 'keypress']) {
     intercept(name, (event) => {
+      const plainEnter = event.key === 'Enter' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
       if (isText(event)) event.stopPropagation();
+      else if (plainEnter) {
+        // Sent from here, so that Ctrl, Alt or Shift of the key bar count for it.
+        event.stopPropagation();
+        event.preventDefault();
+        if (name === 'keydown') { type('\r'); setTimeout(refill); }
+      }
       else if (name === 'keydown' && !HELD_KEYS.has(event.key)) setTimeout(refill); // once the terminal has sent it
     });
   }
