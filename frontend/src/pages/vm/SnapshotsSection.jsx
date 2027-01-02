@@ -1,156 +1,171 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../../api.js';
-import { Button } from '../../components/sections.jsx';
+import Field from '../../components/Field.jsx';
+import { Button, Panel, Row, Rows, Section } from '../../components/sections.jsx';
+import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
+import { startPolling } from '../../utils/polling.js';
+import { NAME_RULE, snapshotNameProblem, snapshotOutcome, snapshotRows } from '../../utils/snapshots.js';
 
-export default function SnapshotsSection({ node, vmid }) {
-  const [snapshots, setSnapshots] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [creating, setCreating] = useState(false);
+const EMPTY = { name: '', description: '', vmstate: false };
+const when = (snap) => new Date(snap.snaptime * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+// “pre-update” from 2 Jan 2027, 14:20
+const described = (snap) => `“${snap.name}”${snap.snaptime ? ` from ${when(snap)}` : ''}`;
+
+export default function SnapshotsSection({ vm, node, vmid, onRolledBack }) {
+  const base = `/vms/${node}/${vmid}`;
+  const vmName = vm.name || `VM ${vmid}`;
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [snapshots, setSnapshots] = useState(null);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [form, setForm] = useState({ name: '', description: '', vmstate: false });
-  const [rollbackConfirm, setRollbackConfirm] = useState(null);
-  const [deleting, setDeleting] = useState(null);
+  const [form, setForm] = useState(null); // null while the form is closed
+  // What Proxmox is doing for us: { kind, name, upid }. It works on one thing per VM at a time.
+  const [work, setWork] = useState(null);
 
   const loadSnapshots = useCallback(async () => {
     try {
-      const r = await api.get(`/vms/${node}/${vmid}/snapshots`);
+      const r = await api.get(`${base}/snapshots`);
       setSnapshots(r.data);
-    } catch { setSnapshots([]); }
-    finally { setLoading(false); }
-  }, [node, vmid]);
-
+      setLoadError('');
+    } catch (e) { setLoadError(e.response?.data?.error || 'The server did not answer.'); }
+  }, [base]);
   useEffect(() => { loadSnapshots(); }, [loadSnapshots]);
 
-  const create = async () => {
-    if (!form.name) return setError('Snapshot name is required');
-    setCreating(true); setError(''); setSuccess('');
+  const start = async (kind, name, request, details = {}) => {
+    setError('');
+    setWork({ kind, name, ...details });
     try {
-      await api.post(`/vms/${node}/${vmid}/snapshots`, form);
-      setSuccess('Snapshot created');
-      setShowForm(false);
-      setForm({ name: '', description: '', vmstate: false });
-      setTimeout(() => { setSuccess(''); loadSnapshots(); }, 2000);
+      const { data } = await request();
+      setWork({ kind, name, ...details, upid: data?.upid || '' });
+      return true;
     } catch (e) {
-      setError(e.response?.data?.error || 'Failed to create snapshot');
-    } finally { setCreating(false); }
-  };
-
-  const rollback = async (snapname) => {
-    setError(''); setSuccess('');
-    try {
-      await api.post(`/vms/${node}/${vmid}/snapshots/${encodeURIComponent(snapname)}/rollback`);
-      setSuccess(`Rolling back to "${snapname}" — this may take a moment`);
-      setRollbackConfirm(null);
-      setTimeout(() => { setSuccess(''); loadSnapshots(); }, 5000);
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to rollback');
+      setWork(null);
+      setError(e.response?.data?.error || 'The server did not answer. Try again.');
+      return false;
     }
   };
 
-  const remove = async (snapname) => {
-    setDeleting(snapname); setError(''); setSuccess('');
-    try {
-      await api.delete(`/vms/${node}/${vmid}/snapshots/${encodeURIComponent(snapname)}`);
-      setSuccess('Snapshot deleted');
-      setTimeout(() => { setSuccess(''); loadSnapshots(); }, 2000);
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to delete snapshot');
-    } finally { setDeleting(null); }
+  // Proxmox answers at once and then works for seconds or minutes, so follow it to the end.
+  const upid = work?.upid;
+  useEffect(() => {
+    if (upid === undefined) return undefined;
+    let task = { status: 'unknown' };
+    return startPolling({
+      interval: 1500,
+      // A task that cannot be looked up is not worth asking for again; the list still tells.
+      request: (signal) => (upid ? api.get(`${base}/snapshot-tasks/${encodeURIComponent(upid)}`, { signal }).then((r) => r.data, (e) => {
+        if (e.response?.status < 500) return task;
+        throw e;
+      }) : task),
+      onUpdate: (data) => { task = data; },
+      shouldContinue: (data) => data.status === 'running',
+      onComplete: async () => {
+        await loadSnapshots();
+        const { ok, error: failed } = snapshotOutcome(work, task, vmName);
+        setWork(null);
+        if (ok) toast.success(ok);
+        if (failed) setError(failed);
+        if (work.kind === 'rollback') onRolledBack();
+      },
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- one run per task
+  }, [upid]);
+
+  // Made or deleted from somewhere else, or before this page was opened.
+  const elsewhere = !work && !!snapshots?.some((snap) => snap.snapstate);
+  useEffect(() => {
+    if (!elsewhere) return undefined;
+    const timer = setInterval(loadSnapshots, 4000);
+    return () => clearInterval(timer);
+  }, [elsewhere, loadSnapshots]);
+
+  const create = async (event) => {
+    event.preventDefault();
+    const body = { ...form, name: form.name.trim() };
+    const problem = snapshotNameProblem(body.name, snapshots || []);
+    if (problem) { setError(problem); return; }
+    if (await start('create', body.name, () => api.post(`${base}/snapshots`, body), { description: body.description })) setForm(null);
+  };
+  const remove = async (snap) => {
+    if (!await confirm({
+      title: 'Delete snapshot',
+      message: `Delete ${described(snap)}? ${vmName} stays as it is, but it can no longer go back to that moment.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })) return;
+    start('delete', snap.name, () => api.delete(`${base}/snapshots/${encodeURIComponent(snap.name)}`));
+  };
+  const rollback = async (snap) => {
+    if (!await confirm({
+      title: 'Roll back VM',
+      message: `Take ${vmName} back to ${described(snap)}? Everything that changed on its disks since then is lost, and its settings go back too. ${snap.vmstate ? 'It carries on running from that moment.' : 'If it is running, it is switched off.'}`,
+      confirmLabel: 'Roll back',
+      danger: true,
+    })) return;
+    start('rollback', snap.name, () => api.post(`${base}/snapshots/${encodeURIComponent(snap.name)}/rollback`));
   };
 
+  const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
+  const rows = snapshotRows(snapshots || [], work);
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="aaris-display text-sm text-gray-100">Snapshots</h2>
-          <p className="mt-1.5 text-xs text-gray-400">Quick restore points on the same storage. They do not replace a backup.</p>
-        </div>
-        <Button onClick={() => setShowForm(!showForm)}>{showForm ? 'Cancel' : 'New snapshot'}</Button>
-      </div>
+    <Section
+      title="Snapshots"
+      about="Quick restore points on the same storage. They do not replace a backup."
+      actions={<Button onClick={() => { setError(''); setForm(form ? null : EMPTY); }} disabled={!form && !!work}>{form ? 'Cancel' : 'New snapshot'}</Button>}
+    >
+      {error && <p role="alert" className="break-words border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">{error}</p>}
 
-      {error && <div className="bg-red-900/20 border border-red-800/50 rounded-xl p-3 text-red-400 text-xs">{error}</div>}
-      {success && <div className="bg-green-900/20 border border-green-800/50 rounded-xl p-3 text-green-400 text-xs">{success}</div>}
-
-      {showForm && (
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-gray-500 mb-1.5 font-medium">Name</label>
-              <input
-                value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                placeholder="pre-update" className="w-full bg-gray-800 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
-              />
+      {form && (
+        <Panel>
+          <form onSubmit={create} className="space-y-4" aria-label="New snapshot">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Name">
+                <input value={form.name} onChange={(e) => set('name')(e.target.value)} placeholder="pre-update" autoFocus autoCapitalize="none" autoComplete="off" spellCheck="false" aria-describedby="snapshot-name-rule" className="input" />
+                <p id="snapshot-name-rule" className="mt-1.5 text-xs text-gray-400">{NAME_RULE}</p>
+              </Field>
+              <Field label="Description (optional)">
+                <input value={form.description} onChange={(e) => set('description')(e.target.value)} placeholder="Before applying updates" className="input" />
+              </Field>
             </div>
-            <div>
-              <label className="block text-xs text-gray-500 mb-1.5 font-medium">Description (optional)</label>
-              <input
-                value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                placeholder="Before applying updates" className="w-full bg-gray-800 border border-gray-700/50 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
-              />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {vm.type === 'lxc' ? <span /> : (
+                <label className="flex items-center gap-2 text-xs text-gray-300">
+                  <input type="checkbox" checked={form.vmstate} disabled={vm.status !== 'running'} onChange={(e) => set('vmstate')(e.target.checked)} className="h-4 w-4 accent-orange-600" />
+                  Include RAM state (VM must be running)
+                </label>
+              )}
+              <Button type="submit" kind="primary" disabled={!!work}>{work ? 'Starting…' : 'Create snapshot'}</Button>
             </div>
-          </div>
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
-              <input type="checkbox" checked={form.vmstate} onChange={e => setForm(f => ({ ...f, vmstate: e.target.checked }))}
-                className="rounded border-gray-600 bg-gray-800 text-blue-500 focus:ring-blue-500/20" />
-              Include RAM state (VM must be running)
-            </label>
-            <button onClick={create} disabled={creating}
-              className="px-4 py-2 btn-primary text-xs font-medium rounded-lg">
-              {creating ? 'Creating...' : 'Create Snapshot'}
-            </button>
-          </div>
-        </div>
+          </form>
+        </Panel>
       )}
 
-      <div className="bg-gray-900 border border-gray-800 rounded-2xl overflow-x-auto">
-        {loading ? (
-          <div className="p-6 text-center text-gray-500 text-sm">Loading snapshots...</div>
-        ) : snapshots.length === 0 ? (
-          <div className="p-6 text-center text-gray-500 text-sm">No snapshots</div>
-        ) : (
-          <table className="w-full">
-            <thead>
-              <tr className="bg-gray-800/50 text-xs text-gray-400">
-                <th className="text-left px-4 py-3 font-medium">Name</th>
-                <th className="text-left px-4 py-3 font-medium max-sm:hidden">Description</th>
-                <th className="text-left px-4 py-3 font-medium">Date</th>
-                <th className="text-right px-4 py-3 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshots.map(snap => (
-                <tr key={snap.name} className="border-t border-gray-800/50 hover:bg-gray-800/30">
-                  <td className="px-4 py-3 text-sm text-white font-medium">{snap.name}</td>
-                  <td className="px-4 py-3 text-sm text-gray-400 max-sm:hidden">{snap.description || '—'}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500 font-mono">
-                    {snap.snaptime ? new Date(snap.snaptime * 1000).toLocaleString() : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-right space-x-2">
-                    {rollbackConfirm === snap.name ? (
-                      <span className="inline-flex items-center gap-2">
-                        <span className="text-xs text-yellow-400">Rollback to this snapshot?</span>
-                        <button onClick={() => rollback(snap.name)} className="text-xs text-yellow-400 hover:text-yellow-300 font-medium">Yes</button>
-                        <button onClick={() => setRollbackConfirm(null)} className="text-xs text-gray-500 hover:text-gray-300">No</button>
-                      </span>
-                    ) : (
-                      <>
-                        <button onClick={() => setRollbackConfirm(snap.name)} className="text-xs text-yellow-400 hover:text-yellow-300 transition-colors">Rollback</button>
-                        <button onClick={() => remove(snap.name)} disabled={deleting === snap.name}
-                          className="text-xs text-red-400 hover:text-red-300 transition-colors disabled:opacity-50">
-                          {deleting === snap.name ? 'Deleting...' : 'Delete'}
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </div>
+      {loadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border border-red-800/40 bg-red-900/20 p-2.5 text-xs text-red-300">
+          <p className="min-w-0 break-words">Could not load the snapshots. {loadError}</p>
+          <Button onClick={loadSnapshots}>Try again</Button>
+        </div>
+      )}
+      {!snapshots ? !loadError && <div className="h-16 animate-pulse bg-gray-800/50" /> : rows.length === 0 ? (
+        !loadError && <Panel><p className="text-sm text-gray-400">No snapshots yet. Make one before an update, so that you can go back.</p></Panel>
+      ) : (
+        <Rows>
+          {rows.map((snap) => (
+            <Row
+              key={snap.name}
+              title={<span className="break-all font-mono">{snap.name}</span>}
+              about={<span className="break-words">{[snap.snaptime ? when(snap) : '', snap.vmstate ? 'with RAM state' : '', snap.description].filter(Boolean).join(' · ')}</span>}
+            >
+              {snap.doing ? <span role="status" className="font-mono text-xs text-blue-300"><span aria-hidden="true" className="mr-2 inline-block h-1.5 w-1.5 animate-pulse bg-blue-400 align-middle" />{snap.doing}</span> : <>
+                <Button onClick={() => rollback(snap)} disabled={!!work} aria-label={`Roll back to ${snap.name}`}>Roll back</Button>
+                <Button kind="danger" onClick={() => remove(snap)} disabled={!!work} aria-label={`Delete ${snap.name}`}>Delete</Button>
+              </>}
+            </Row>
+          ))}
+        </Rows>
+      )}
+    </Section>
   );
 }
