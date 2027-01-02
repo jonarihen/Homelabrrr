@@ -1,19 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createdAt, newestGoodBackup, problemsOf, type Seen } from './vmHealth.ts';
+import { createdAt, fullDisk, newestGoodBackup, problemsOf, type Seen } from './vmHealth.ts';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const now = Date.UTC(2027, 0, 2, 12);
-const fine: Seen = { disk: null, backup: null, lease: null, failedStart: null };
+const fine: Seen = { disks: null, backup: null, lease: null, failedStart: null };
 const kinds = (seen: Partial<Seen>) => problemsOf({ ...fine, ...seen }, now).map(({ kind, urgent }) => `${kind}${urgent ? '!' : ''}`);
 const lease = (status: string, hours: number, reclaimable = false) => ({ status, expiresAt: new Date(now + hours * HOUR), reclaimable });
 
+const GB = 2 ** 30;
+const disk = (percent: number, size = 100, mountpoint = '/') => ({ mountpoint, usedBytes: percent / 100 * size * GB, totalBytes: size * GB });
+
 test('a disk counts from 85 percent and is urgent from 95', () => {
-  assert.deepEqual(kinds({ disk: { percent: 84.9, where: '/' } }), []);
-  assert.deepEqual(kinds({ disk: { percent: 85, where: '/' } }), ['disk']);
-  assert.deepEqual(kinds({ disk: { percent: 94.9, where: '/' } }), ['disk']);
-  assert.deepEqual(kinds({ disk: { percent: 95, where: '/' } }), ['disk!']);
+  assert.deepEqual(kinds({ disks: [disk(84.9)] }), []);
+  assert.deepEqual(kinds({ disks: [disk(85)] }), ['disk']);
+  assert.deepEqual(kinds({ disks: [disk(94.9)] }), ['disk']);
+  assert.deepEqual(kinds({ disks: [disk(95)] }), ['disk!']);
+  assert.deepEqual(kinds({ disks: [{ mountpoint: '/mnt', usedBytes: null, totalBytes: null }] }), []);
+});
+
+test('a very large disk with plenty of room is not full, and does not hide a small one that is', () => {
+  const media = (percent: number) => disk(percent, 14_000, '/mnt/media');
+  assert.deepEqual([89, 94.9, 96, 99.5].map((percent) => kinds({ disks: [media(percent)] })), [[], [], ['disk'], ['disk!']]);
+  assert.equal(fullDisk([media(94), disk(90)])?.where, '/');
+  assert.equal(fullDisk([media(98), disk(95)])?.where, '/'); // the urgent one first
+  assert.equal(fullDisk([disk(88), disk(91, 50, '/var')])?.where, '/var');
 });
 
 test('a backup counts when there is none or the last one is older than two weeks', () => {
@@ -39,8 +51,8 @@ test('a start that failed is not held against a VM whose lease has ended', () =>
 });
 
 test('the most urgent problem comes first', () => {
-  assert.deepEqual(kinds({ backup: { at: null }, lease: lease('expiring', 60), disk: { percent: 97, where: '/' } }), ['disk!', 'lease', 'backup']);
-  assert.deepEqual(kinds({ backup: { at: null }, lease: lease('expiring', 3), disk: { percent: 88, where: '/' } }), ['lease!', 'disk', 'backup']);
+  assert.deepEqual(kinds({ backup: { at: null }, lease: lease('expiring', 60), disks: [disk(97)] }), ['disk!', 'lease', 'backup']);
+  assert.deepEqual(kinds({ backup: { at: null }, lease: lease('expiring', 3), disks: [disk(88)] }), ['lease!', 'disk', 'backup']);
 });
 
 test('only archives that are complete and intact count as a backup', () => {

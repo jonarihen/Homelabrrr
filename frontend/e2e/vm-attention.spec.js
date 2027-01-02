@@ -85,6 +85,22 @@ test('the page of a VM starts with its problems, and a renewed lease is gone fro
   await expect(section).toHaveCount(0);
 });
 
+test('a full disk is gone from them as soon as the guest says that there is room', async ({ page }) => {
+  const seen = await open(page, '/vm/2~pve/102', { problems: [{ kind: 'disk', urgent: false, percent: 94, where: '/mnt/media' }] });
+  let used = 94;
+  await page.route('**/api/vms/2~pve/102/guest-agent', (route) => {
+    if (used < 90) seen.problems = []; // as the server does with what it has just read
+    return route.fulfill({ json: { state: 'running', canConfigure: true, settings: { enabled: true }, restartRequired: false, guest: { users: [], interfaces: [], filesystems: [{ mountpoint: '/mnt/media', usedBytes: used, totalBytes: 100 }] } } });
+  });
+  await page.reload();
+  const section = page.getByRole('region', { name: 'Needs attention' });
+  await expect(section.getByText('Disk /mnt/media is 94% full')).toBeVisible();
+  used = 70;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText(/\(70%\)/)).toBeVisible();
+  await expect(section).toHaveCount(0);
+});
+
 test('the reminder about backups can be switched on again', async ({ page }) => {
   const seen = await open(page, '/vm/2~pve/102/backups', { reminder: false });
   const toggle = page.getByRole('switch', { name: 'Remind me of missing backups' });

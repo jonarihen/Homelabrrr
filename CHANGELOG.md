@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-02 — Full disks: the alert goes when there is room again
+
+- The alert on the page of a VM follows what the VM reports right now, also after **Refresh**. On the overview and in My VMs it goes within a few minutes. Before, it could stay for up to 15 minutes.
+- A very large disk no longer counts as full while there is plenty of room: with more than 100 GB free, the alert comes at 95% instead of 85%. Alarms you have set up yourself work as before.
+
 ## 2027-01-02 — SSH without detours
 
 - **Create a key** makes an SSH key in one click: on the SSH keys page, in the New VM form and in the console. The console can put it on a VM that does not have it yet, which restarts the VM, or shows a line to paste through VNC.

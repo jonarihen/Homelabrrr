@@ -3,10 +3,11 @@
 // frontend/src/utils/attention.js.
 
 import { backupBelongsToTask } from './backupTask.ts';
-import type { Level } from './vmAlarms.ts';
 
 const DISK_FULL = 85;
 const DISK_URGENT = 95;
+// 90% of 14 TB still leaves room for months, so a share alone says little there.
+const PLENTY_BYTES = 100 * 2 ** 30;
 const DAY_MS = 86_400_000;
 export const BACKUP_MAX_AGE_MS = 14 * DAY_MS;
 
@@ -16,9 +17,11 @@ export type Problem =
   | { kind: 'lease'; urgent: boolean; ended: boolean; at: number }
   | { kind: 'backup'; urgent: boolean; at: number | null };
 
+export interface Filesystem { mountpoint: string; usedBytes: number | null; totalBytes: number | null }
+
 export interface Seen {
-  /** The fullest disk, or null when the guest did not say. */
-  disk: Level | null;
+  /** What the guest says about its disks, or null when it did not say. */
+  disks: Filesystem[] | null;
   /** When the last good backup was made; null when a missing one is not known to be a problem. */
   backup: { at: number | null } | null;
   lease: { status: string; expiresAt: Date | null; reclaimable: boolean } | null;
@@ -26,12 +29,27 @@ export interface Seen {
   failedStart: { after: 'off_hours' | 'reboot'; at: number } | null;
 }
 
-export function problemsOf({ disk, backup, lease, failedStart }: Seen, now: number): Problem[] {
+/**
+ * The disk that somebody should look at, or null. It counts from 85% full; with more
+ * than 100 GB free only from 95%, and then it is not urgent.
+ */
+export function fullDisk(filesystems: Filesystem[] | null) {
+  const full = (filesystems ?? []).flatMap(({ mountpoint, usedBytes, totalBytes }) => {
+    if (!totalBytes || usedBytes === null) return [];
+    const percent = Math.min(100, usedBytes / totalBytes * 100);
+    const plenty = totalBytes - usedBytes > PLENTY_BYTES;
+    return percent >= (plenty ? DISK_URGENT : DISK_FULL) ? [{ where: mountpoint, percent, urgent: percent >= DISK_URGENT && !plenty }] : [];
+  });
+  return full.sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.percent - a.percent)[0] ?? null;
+}
+
+export function problemsOf({ disks, backup, lease, failedStart }: Seen, now: number): Problem[] {
   const problems: Problem[] = [];
   const ended = lease?.status === 'expired';
   // With the lease ended it is meant to be off.
   if (failedStart && !ended) problems.push({ kind: 'stopped', urgent: true, ...failedStart });
-  if (disk && disk.percent >= DISK_FULL) problems.push({ kind: 'disk', urgent: disk.percent >= DISK_URGENT, percent: Math.floor(disk.percent), where: disk.where ?? '' });
+  const disk = fullDisk(disks);
+  if (disk) problems.push({ kind: 'disk', urgent: disk.urgent, percent: Math.floor(disk.percent), where: disk.where });
   if (lease?.expiresAt && (ended || lease.status === 'expiring')) {
     const at = lease.expiresAt.getTime();
     // Long ended and nobody renewed it: no longer news.

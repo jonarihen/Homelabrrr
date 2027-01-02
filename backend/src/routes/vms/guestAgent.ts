@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getLXCConfig, getVMAgentData, getVMPending, getVMStatus, updateVMConfig } from '../../proxmox.ts';
+import { noteDisks } from '../../healthMonitor.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
 import {
@@ -79,7 +80,9 @@ router.get('/:node/:vmid/guest-agent', async (req, res) => {
       if (err?.upstreamStatus === 403) return reply('forbidden');
       return reply(uptime < STARTING_SECONDS ? 'starting' : 'not_responding');
     }
-    return reply('running', { guest: { agentVersion: normalizeAgentVersion(info), ...(await readGuest(node, vmid)) } });
+    const guest = { agentVersion: normalizeAgentVersion(info), ...(await readGuest(node, vmid)) };
+    if (guest.filesystems.length) noteDisks(node, Number(vmid), guest.filesystems);
+    return reply('running', { guest });
   } catch (err) {
     sendError(res, err);
   }
