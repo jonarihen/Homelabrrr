@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
+import AskButton from '../requests/AskButton.jsx';
 import { Button, Panel, Row, Rows, Section } from '../sections.jsx';
 
 const failure = (err, fallback) => err.response?.data?.error || fallback;
@@ -36,7 +37,7 @@ export default function NotificationsSection() {
         {!mail.available && (
           <Panel><p className="text-sm text-gray-300">Mail is not set up on this portal yet. {user?.isAdmin
             ? <Link to="/admin/notifications" className="text-orange-400 hover:text-orange-300">Set up a mail server</Link>
-            : 'Ask an administrator.'}</p></Panel>
+            : <AskButton kind="other" wanted={{ subject: 'Mail from the portal' }}>Ask for it</AskButton>}</p></Panel>
         )}
         {(mail.available || mail.address) && <Address mail={mail} onChanged={setData} />}
         {(mail.available || mail.address) && (

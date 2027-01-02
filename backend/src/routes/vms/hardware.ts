@@ -1,10 +1,11 @@
 import { Router } from 'express';
-import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getSnapshots } from '../../proxmox.ts';
+import { getVMStatus, getVMConfig, getVMConfigCurrent, updateVMConfig, resizeVMDisk, deleteVMDisk, getSnapshots, waitForTask } from '../../proxmox.ts';
 import { withUserQuotaLock } from '../../utils/userQuotaLock.ts';
 import { requirePermission } from '../../middleware/auth.ts';
 import { httpError, sendError } from '../../utils/httpError.ts';
 import { logAudit } from '../../utils/audit.ts';
-import { assertResizeQuota, assertUserQuota, configDiskGb, diskSizeGb, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
+import { assertNodeCapacity } from '../../utils/capacity.ts';
+import { assertResizeQuota, assertUserQuota, configDiskGb, diskSizeGb, isDataDisk, refreshHardwareAllocation, sizeToGb, vmQuotaUserId } from '../../utils/quota.ts';
 import { computeCpuTopology } from '../../utils/cpuTopology.ts';
 import { assertVmPolicyLocation, vmMigrationPending, withVmMigrationLock } from '../../utils/vmMigrationLock.ts';
 import { allowOp } from './shared.ts';
@@ -81,12 +82,15 @@ router.put('/:node/:vmid/hardware', pHardware, async (req, res) => {
   }
 });
 
+// Open to the person the VM is assigned to, without can_edit_vm_hardware
+// (utils/vmOps.ts): growing is bounded by their quota and the free storage.
+//
 // Storage exposure (issue #19): this endpoint grows an *existing* disk in
 // place (e.g. scsi0) — it never names a storage pool, so there is no exposed/
 // hidden pool to enforce here. There is currently no "add a disk on a chosen
 // storage" path in hardware edit; if one is added, call assertStorageExposed()
 // on the named pool the same way the /provision create paths do.
-router.put('/:node/:vmid/resize-disk', pHardware, async (req, res) => {
+router.put('/:node/:vmid/resize-disk', async (req, res) => {
   const { node, vmid } = req.params;
   const { disk, size } = req.body;
 
@@ -118,22 +122,27 @@ router.put('/:node/:vmid/resize-disk', pHardware, async (req, res) => {
     const quotaUserId = await vmQuotaUserId(node, Number(vmid), req.session.userId);
     await withUserQuotaLock(quotaUserId, async () => {
     const config = await getVMConfigCurrent(node, vmid);
-    let addDiskGb = 0;
-    if (size.startsWith('+')) {
-      addDiskGb = sizeToGb(size.slice(1)) || 0;
-    } else {
-      const currentGb = sizeToGb(String(config?.[disk] || '').match(/(?:^|,)size=(\d+[MGT])/)?.[1]) || 0;
-      addDiskGb = Math.max(0, (sizeToGb(size) || 0) - currentGb);
-    }
-    if (!req.session.isAdmin && addDiskGb > 0) {
+    const value = config?.[disk];
+    if (!value || !isDataDisk(value)) throw httpError(404, `This VM has no disk ${disk}`);
+    const currentGb = diskSizeGb(value) || 0;
+    const addDiskGb = size.startsWith('+') ? sizeToGb(size.slice(1)) || 0 : (sizeToGb(size) || 0) - currentGb;
+    if (addDiskGb <= 0) throw httpError(400, `A disk can only grow. ${disk} has ${Math.round(currentGb * 10) / 10} GB now.`);
+    if (!req.session.isAdmin) {
       // Count every existing disk from config, the same measure the post-resize floor uses.
       // A disk without a readable size (e.g. passthrough) would hide usage, so fail closed.
       const measured = configDiskGb(config);
       if (!measured.complete) throw httpError(409, 'Cannot verify disk usage for this VM; ask an administrator to resize it');
       await assertUserQuota(quotaUserId, { addDiskGb }, undefined, undefined, { vmid: Number(vmid), diskGb: measured.diskGb });
+      // Thin storage can be promised more than it has; only an administrator may decide that.
+      await assertNodeCapacity(node, { diskGb: addDiskGb, storage: value.split(':')[0] });
     }
 
-    await resizeVMDisk(node, vmid, disk, size);
+    const upid = await resizeVMDisk(node, vmid, disk, size);
+    // Proxmox 8 and later does it in a task. A failed one has changed nothing; one
+    // that is still going after this time is counted as done.
+    if (String(upid || '').startsWith('UPID:')) {
+      await waitForTask(node, upid, { timeoutMs: 30_000, intervalMs: 500 }).catch((err) => { if (err.exitstatus !== 'timeout') throw err; });
+    }
     await refreshHardwareAllocation(node, Number(vmid), { addDiskGb, config });
     });
     await logAudit(req, 'vm_disk_resize', `${node}/${vmid}`, `${disk}=${size}`);

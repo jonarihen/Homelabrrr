@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext.jsx';
 import { normalizeApiError, errorHrefLabel } from '../utils/apiError.js';
+import AskButton from './requests/AskButton.jsx';
 
 /**
  * The one place a failure is rendered.
@@ -12,10 +14,15 @@ import { normalizeApiError, errorHrefLabel } from '../utils/apiError.js';
  * one at a time.
  *
  *   <ErrorCallout error={err} fallback="Failed to load VMs" />
+ *
+ * When the person has reached one of their own limits, it offers to ask for the
+ * limits it would take (`needs`, from the backend's utils/quota.ts).
  */
 export default function ErrorCallout({ error, fallback, className = '' }) {
+  const { user } = useAuth();
   if (!error) return null;
-  const { title, detail, action, href } = normalizeApiError(error, fallback);
+  const { title, detail, action, href, needs } = normalizeApiError(error, fallback);
+  const ownLimit = needs && needs.userId === user?.id;
 
   return (
     <div
@@ -34,9 +41,11 @@ export default function ErrorCallout({ error, fallback, className = '' }) {
       </svg>
 
       <div className="min-w-0 flex-1">
-        <p className="break-words text-xs font-medium text-red-300">{title}</p>
+        {ownLimit && <p className="text-xs font-medium text-red-300">You have reached your limit</p>}
+        <p className={`break-words text-xs ${ownLimit ? 'mt-1 text-red-400/90' : 'font-medium text-red-300'}`}>{title}</p>
         {detail && <p className="mt-1 break-words text-xs text-red-400/90">{detail}</p>}
         {action && <p className="mt-1 break-words text-xs text-red-400/70">{action}</p>}
+        {ownLimit && <div className="mt-2"><AskButton kind="quota" wanted={needs}>Ask for a higher limit</AskButton></div>}
         {href && (
           <div className="mt-2">
             {href.startsWith('/') ? (

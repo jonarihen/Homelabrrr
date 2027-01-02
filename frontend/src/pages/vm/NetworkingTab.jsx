@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api.js';
+import AskButton from '../../components/requests/AskButton.jsx';
 import StatusBadge from '../../components/StatusBadge.jsx';
 import VMIPManagementPanel from '../../components/VMIPManagementPanel.jsx';
 import useSSHConfig from '../../hooks/useSSHConfig.js';
@@ -11,7 +12,7 @@ import { InputField } from './widgets.jsx';
 const NOTHING = { addresses: [], portForwards: [], websites: [], publicIps: [], complete: false };
 
 // Asks again when an address of the VM becomes known or is saved.
-function Reachable({ node, vmid, canForward, ip, saved }) {
+function Reachable({ vm, node, vmid, canForward, ip, saved }) {
   const [state, setState] = useState({ data: null, failed: false });
   useEffect(() => {
     let current = true;
@@ -25,7 +26,7 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
   const empty = data && !portForwards.length && !websites.length && !publicIps.length;
   const nothing = failed ? 'Could not load this. Reload the page to try again.'
     : complete ? 'Nothing in the portal leads to this VM from outside.'
-      : !addresses.length ? 'The portal does not know the address of this VM yet, so it cannot tell. Enter it under SSH connection below.'
+      : !addresses.length ? 'The portal does not know the address of this VM yet, so it cannot tell. Reserve one above, or enter it under SSH connection below.'
         : 'Nothing that you can see. Other port forwards or websites may still lead here; ask an administrator if you need to be sure.';
 
   return (
@@ -33,7 +34,8 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
       title="Reachable from outside"
       about="Port forwards, websites and public addresses that lead to this VM."
       actions={<>
-        {canForward && <Link to="/admin/port-forwarding" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Port forwarding</Link>}
+        {canForward && <Link to={`/admin/port-forwarding?vm=${encodeURIComponent(`${node}/${vmid}`)}`} className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">New port forward</Link>}
+        {!canForward && vm.canDelete !== false && <AskButton kind="port_forward" vm={{ node, vmid, name: vm.name || `VM ${vmid}` }}>Ask for a port forward</AskButton>}
         <Link to="/websites" className="border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-orange-600">Websites</Link>
       </>}
     >
@@ -56,7 +58,7 @@ function Reachable({ node, vmid, canForward, ip, saved }) {
   );
 }
 
-export default function NetworkingTab({ node, vmid, ip, agent, canForward, onChangeVlan, reloadKey }) {
+export default function NetworkingTab({ vm, node, vmid, ip, agent, canForward, onChangeVlan, reloadKey }) {
   const { sshCfg, setSshCfg, sshSaved, sshSavingError, scanningFingerprint, saveSshConfig, scanSshFingerprint } = useSSHConfig(node, vmid);
   const reported = (agent?.guest?.interfaces || []).filter((nic) => !isInternalNic(nic.name));
   const set = (key) => (value) => setSshCfg((current) => ({ ...current, [key]: value }));
@@ -84,9 +86,9 @@ export default function NetworkingTab({ node, vmid, ip, agent, canForward, onCha
         </Section>
       )}
 
-      <Reachable node={node} vmid={vmid} canForward={canForward} ip={ip} saved={sshSaved} />
+      <Reachable vm={vm} node={node} vmid={vmid} canForward={canForward} ip={ip} saved={sshSaved} />
 
-      <Section title="SSH connection" about="Where the console connects. Port forwarding and website publishing use the same address.">
+      <Section title="SSH connection" about="Where the console connects. Websites use the same address. Port forwards prefer the one your network has given to the VM.">
         <Panel>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <InputField label="Address" value={sshCfg.host} onChange={set('host')} placeholder="192.168.1.100" />

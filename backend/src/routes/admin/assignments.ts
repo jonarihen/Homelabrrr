@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { users, vmAssignments } from '../../db/schema/index.ts';
-import { isUniqueViolation } from '../../db/errors.ts';
 import { getAllVMs } from '../../proxmox.ts';
+import { watchAccess } from '../../services/accessNews.ts';
+import { assignVm } from '../../services/memberGrants.ts';
+import { sendError } from '../../utils/httpError.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
 import { logAudit } from '../../utils/audit.ts';
 import {
@@ -16,9 +18,6 @@ import {
   setTagSyncIntervalHours,
 } from '../../utils/vmTags.ts';
 import { pAssignments, refusedSelfGrant, serializeNodeIdentity } from './shared.ts';
-import { assignedUnderAnyAlias } from '../../utils/vmAccess.ts';
-import { decodeNodeRef, isValidNodeName } from '../../utils/nodeRef.ts';
-import { canonicalVmid } from '../../utils/validation.ts';
 import { allVmOwners, rowsByVm } from '../../utils/vmDirectory.ts';
 
 const router = Router();
@@ -58,34 +57,18 @@ router.post('/assignments', pAssignments, async (req, res) => {
     return res.status(400).json({ error: 'userId, node and vmid required' });
   }
   const targetUserId = Number(userId);
-  const guestVmid = canonicalVmid(vmid);
-  const nodeRef = typeof node === 'string' ? node.trim() : '';
   if (!Number.isInteger(targetUserId) || targetUserId <= 0) return res.status(400).json({ error: 'userId must be a user id' });
-  if (guestVmid === null) return res.status(400).json({ error: 'vmid must be a VM id', field: 'vmid' });
-  if (!isValidNodeName(decodeNodeRef(nodeRef).nodeName)) return res.status(400).json({ error: 'Invalid node', field: 'node' });
   if (refusedSelfGrant(req, res, targetUserId)) return;
-  const [target] = await db.select({ username: users.username }).from(users).where(eq(users.id, targetUserId)).limit(1);
-  if (!target) return res.status(404).json({ error: 'User not found' });
-  if (await assignedUnderAnyAlias(db, nodeRef, guestVmid)) {
-    return res.status(400).json({ error: 'VM already assigned to a user' });
-  }
+  await watchAccess(req, [targetUserId]);
   try {
-    const [r] = await db.insert(vmAssignments).values({ user_id: targetUserId, node: nodeRef, vmid: guestVmid })
-      .returning({ id: vmAssignments.id });
-    await logAudit(req, 'admin_assign_vm', target.username, `${nodeRef}/${guestVmid}`);
-    await syncVmTagsSafe(nodeRef, guestVmid);
-    res.json({ id: r.id });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return res.status(400).json({ error: 'VM already assigned to a user' });
-    }
-    throw err;
-  }
+    res.json({ id: await assignVm(req, targetUserId, node, vmid) });
+  } catch (err) { sendError(res, err); }
 });
 
 router.delete('/assignments/:id', pAssignments, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(404).json({ error: 'Assignment not found' });
+  await watchAccess(req, (await db.select({ id: vmAssignments.user_id }).from(vmAssignments).where(eq(vmAssignments.id, id))).map((row) => row.id));
   const [removed] = await db.delete(vmAssignments).where(eq(vmAssignments.id, id))
     .returning({ node: vmAssignments.node, vmid: vmAssignments.vmid, user_id: vmAssignments.user_id });
   if (removed) {

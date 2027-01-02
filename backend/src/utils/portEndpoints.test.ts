@@ -12,6 +12,7 @@ import {
   portConflictMessage,
   portRangesOverlap,
   publicEndpointKey,
+  suggestExternalPort,
 } from './portEndpoints.ts';
 
 const FW = 1;
@@ -200,4 +201,17 @@ test('the conflict message reads correctly for a range and for the default WAN',
     { firewallId: FW, publicIpId: null, address: '', protocol: 'tcp', port: 443, label: 'new' },
   );
   assert.match(portConflictMessage(wanConflict), /on the default WAN address/);
+});
+
+test('a free outside port: the own one, else the usual alternative and up from there', () => {
+  const suggest = (port, taken = [], reserved = [22, 80, 443, 3389, 8443]) =>
+    suggestExternalPort(port, (candidate) => taken.includes(candidate), new Set(reserved));
+  assert.equal(suggest(25565), 25565);
+  assert.equal(suggest(25565, [25565, 25566]), 25567);
+  assert.equal(suggest(22), 2222);
+  assert.equal(suggest(22, [2222]), 2223);
+  assert.equal(suggest(443), 8444); // 8443 is reserved as well
+  assert.equal(suggest(3389), 23389);
+  assert.equal(suggest(65535, [65535]), 20000);
+  assert.equal(suggestExternalPort(22, () => true, new Set()), null);
 });

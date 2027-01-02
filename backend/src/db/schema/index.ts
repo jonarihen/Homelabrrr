@@ -9,3 +9,4 @@ export * from './mail.ts';
 export * from './powerControl.ts';
 export * from './energy.ts';
 export * from './payments.ts';
+export * from './requests.ts';
