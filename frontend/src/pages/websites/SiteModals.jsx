@@ -22,7 +22,7 @@ export function PublishModal({ servers, upstream, isAdmin, onClose, onPublished 
 
   const attempt = async (what, request, failed) => {
     setError(null); setBusy(what);
-    try { await request(); } catch (e) { setError(e.response?.data || failed); }
+    try { await request(); } catch (e) { setError({ error: e, fallback: failed }); }
     setBusy('');
   };
   const checkDns = () => { setDns(null); return attempt('dns', async () => { const r = await api.post('/websites/validate-dns', { serverId, domain }); setDns(r.data); }, 'The domain could not be checked. Try again.'); };
@@ -57,7 +57,7 @@ export function PublishModal({ servers, upstream, isAdmin, onClose, onPublished 
       )}
       <Target value={target} onChange={setTarget} upstream={upstream} isAdmin={isAdmin} />
       {canChooseInspection && <Inspection checked={inspect} onChange={setInspect} />}
-      <ErrorCallout error={error} />
+      <ErrorCallout {...error} />
     </Modal>
   );
 }

@@ -605,7 +605,7 @@ function FindBar({ terminal, onClose }) {
           if (event.key === 'Enter') { event.preventDefault(); find(query, !event.shiftKey); }
           if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
         }}
-        className="input min-h-7 !w-64 !px-2.5 !py-1 !text-[13px]"
+        className="input min-h-7 min-w-0 flex-1 sm:!w-64 sm:flex-none !px-2.5 !py-1 !text-[13px]"
       />
       <BarButton className="pointer-coarse:h-11" onClick={() => find(query, true)}>Previous</BarButton>
       <BarButton className="pointer-coarse:h-11" onClick={() => find(query, false)}>Next</BarButton>

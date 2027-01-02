@@ -9,7 +9,7 @@ import { barLook } from './bar.jsx';
 const describe = (session, openHere) => [
   `${session.windows} window${session.windows === 1 ? '' : 's'}`,
   session.command,
-  `active ${relative(session.activeAt)}`,
+  `active ${relative(Math.min(session.activeAt, Date.now()))}`, // by the clock of the VM, which may be ahead
   session.attached > (openHere ? 1 : 0) ? 'open elsewhere' : '',
 ].filter(Boolean).join(', ');
 

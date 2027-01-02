@@ -58,7 +58,7 @@ export default function SavedCommands({ onUse, onClose, lastCommand }) {
   // From the search field down into the list, and back.
   const move = (event) => {
     // This dialog is the search: Enter takes the first match.
-    if (event.key === 'Enter' && event.target.type === 'search') {
+    if (event.key === 'Enter' && event.target.type === 'search' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (matches.length) use(matches[0]);
       return;

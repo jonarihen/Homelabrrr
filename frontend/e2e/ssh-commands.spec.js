@@ -139,6 +139,17 @@ test.describe('on a phone', () => {
     await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(0); // the keyboard stays closed
   });
 
+  test('the search in the output fits a small phone, also when nothing is found', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 700 });
+    await setup(page);
+    await button(page, 'More actions').tap();
+    await page.getByRole('menuitem', { name: /Search the output/ }).tap();
+    await page.getByLabel('Search the output').fill('nowhere');
+    await expect(page.getByText('Not found')).toBeVisible();
+    const box = await button(page, 'Close').last().boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(360);
+  });
+
   test('Insert leaves a line that was pasted with its end waiting at the prompt', async ({ page }) => {
     const seen = await setup(page);
     seen.print('\x1b[?2004l'); // a shell that takes every line end for Enter

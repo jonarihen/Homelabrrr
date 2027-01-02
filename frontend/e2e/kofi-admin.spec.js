@@ -387,3 +387,28 @@ test('an unverified member claim is shown as such and never preselected', async 
   // Remembering would verify the claim, so it must be ticked on purpose.
   await expect(form.getByLabel(/Remember this email/)).not.toBeChecked();
 });
+
+test('a refused payment is always heard of, and a refresh that fails takes nothing away', async ({ page }) => {
+  await mockKofi(page, { receipts: [receipt()], reauthenticated: true });
+  await page.goto('/admin/paypal/ko-fi');
+  const token = page.getByLabel(/verification token/i);
+  await token.fill('typed-but-not-saved');
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await page.route(`**${KOFI}/receipts/41/fee`, async (route) => { await held; await route.fulfill({ status: 500, json: { error: 'The payment is locked' } }); });
+  await page.getByRole('button', { name: /^Enter (the )?fee/ }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Enter the fee' });
+  await dialog.getByLabel('Fee in kroner').fill('1,95');
+  await dialog.getByRole('button', { name: 'Count the payment' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  answer();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+
+  await page.unroute(`**${KOFI}/receipts/41/fee`);
+  await page.route(`**${KOFI}/config`, (route) => route.fulfill({ status: 500, json: {} }));
+  await dialog.getByRole('button', { name: 'Count the payment' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/could not be loaded/)).toBeVisible();
+  await expect(token).toHaveValue('typed-but-not-saved');
+});

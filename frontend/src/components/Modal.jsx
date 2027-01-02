@@ -10,19 +10,20 @@ const SIZES = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl'
  * primary one last. With `onSubmit` it is a form, so Enter works. `tabs` stand under
  * the title, and the dialog keeps its height while they are changed.
  *
- * While a promise from `onSubmit` is pending it cannot be closed: how it ended has to be
- * seen. A click beside it closes it only until something has been typed.
+ * While `busy`, or while a promise from `onSubmit` is pending, it cannot be closed: how it
+ * ended has to be seen. A click beside it closes it only until something has been typed.
  *
  *   <Modal title="Grow scsi0" onClose={onClose} onSubmit={save}
  *     actions={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary">Grow</Button></>}>
  */
-export default function Modal({ title, onClose, children, size = 'md', tabs, actions, onSubmit }) {
+export default function Modal({ title, onClose, children, size = 'md', tabs, actions, busy = false, onSubmit }) {
   const titleId = useId();
   const dialogRef = useRef(null);
   const contentRef = useRef(null);
   const triggerRef = useRef(document.activeElement);
   const startRef = useRef(null); // what has autoFocus, which has it by now
-  const [working, setWorking] = useState(false);
+  const [pending, setPending] = useState(false);
+  const working = pending || busy;
   const beside = useRef({ typed: false, pressed: false });
   const close = () => { if (!working) onClose(); };
   const closeRef = useRef(close);
@@ -51,8 +52,8 @@ export default function Modal({ title, onClose, children, size = 'md', tabs, act
       if (working) return;
       const result = onSubmit(event);
       if (typeof result?.then !== 'function') return;
-      setWorking(true);
-      const done = () => setWorking(false);
+      setPending(true);
+      const done = () => setPending(false);
       result.then(done, done);
     },
     // Enter in a search field looks for something. It must not answer the dialog.
@@ -72,7 +73,7 @@ export default function Modal({ title, onClose, children, size = 'md', tabs, act
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onInput={(e) => { if (e.target.type !== 'search') beside.current.typed = true; }}
+        onInput={(e) => { if (e.target.type !== 'search' && e.target.role !== 'combobox') beside.current.typed = true; }}
         className={`flex max-h-[90dvh] w-full flex-col border border-gray-700 bg-gray-900 outline-none max-sm:max-w-none max-sm:border-x-0 max-sm:border-b-0 ${tabs ? 'h-[44rem]' : ''} ${SIZES[size]}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-gray-800 py-2.5 pl-5 pr-2.5">

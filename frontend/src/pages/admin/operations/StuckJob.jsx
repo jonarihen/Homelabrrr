@@ -72,7 +72,7 @@ export function FinishedModal({ operation, busy, error, onClose, onConfirm }) {
     if (body) onConfirm(body);
   };
   return (
-    <Modal title="Mark as finished?" onClose={onClose} onSubmit={confirm} actions={<>
+    <Modal title="Mark as finished?" onClose={onClose} busy={busy} onSubmit={confirm} actions={<>
       <Button onClick={onClose}>Cancel</Button>
       <Button type="submit" kind="primary" busy={busy}>Mark as finished</Button>
     </>}>

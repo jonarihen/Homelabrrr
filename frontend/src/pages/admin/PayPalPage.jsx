@@ -23,12 +23,15 @@ export default function PayPalPage() {
   const toast = useToast();
   const { run, busy, dialog } = useIdentityCheck();
   const { tab: requested = 'overview' } = useParams();
-  const [data, setData] = useState({}); // configs, summary, bank, kofi, transfers, users; undefined while loading, null when it failed
+  const [data, setData] = useState({}); // configs, summary, bank, kofi, transfers, users; undefined while loading, null when it never came
+  const [stale, setStale] = useState(false); // the last time, not everything could be read
   const [refreshKey, setRefreshKey] = useState(0);
   const load = useCallback(() => {
     // Every part settles on its own, so that one that fails never hides the others.
-    const part = (key, url, pick = (answer) => answer, params) => api.get(url, { params }).then((response) => pick(response.data), () => null)
-      .then((value) => setData((old) => ({ ...old, [key]: value })));
+    const part = (key, url, pick = (answer) => answer, params) => api.get(url, { params }).then(
+      // What is there stays when it cannot be read again, and so does what somebody typed below it.
+      (response) => { setData((old) => ({ ...old, [key]: pick(response.data) })); return true; },
+      () => { setData((old) => ({ ...old, [key]: old[key] ?? null })); return false; });
     return Promise.all([
       part('configs', '/payments/admin/config'),
       part('summary', '/payments/admin/summary'),
@@ -36,7 +39,7 @@ export default function PayPalPage() {
       part('kofi', '/payments/admin/kofi/config'),
       part('transfers', '/payments/admin/manual', (answer) => answer.items, { status: 'all' }),
       part('users', '/admin/users', (answer) => (Array.isArray(answer) ? [...answer].sort((a, b) => String(a.username).localeCompare(String(b.username))) : [])),
-    ]);
+    ]).then((parts) => setStale(parts.includes(false)));
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -86,7 +89,7 @@ export default function PayPalPage() {
     about="What the lab costs, how much of it members have covered, and the ways they can contribute."
     tabs={<Tabs label="Support payments" items={tabs.map(({ key, label, count }) => ({ to: key === 'overview' ? BASE : `${BASE}/${key}`, label, count, end: key === 'overview' }))} />}
   >
-    {(configs === null || summary === null) && <ErrorCallout error="Some of the PayPal details could not be loaded. Reload the page to try again." />}
+    {(configs === null || summary === null || stale) && <ErrorCallout error="Some of the details could not be loaded. Reload the page to try again." />}
     {tab === 'overview' && <>
       <SupportOverviewPanel refreshKey={refreshKey} uncounted={uncounted} />
       <SupportMethodsPanel paypal={live} kofi={kofi} bank={bank ?? null} loading={loading} busy={busy} onToggle={toggleMethod} />

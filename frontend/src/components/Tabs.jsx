@@ -15,7 +15,13 @@ export default function Tabs({ label, items, value, onChange }) {
   const { pathname } = useLocation();
   const counts = items.map((item) => item.count).join();
   // On a phone the row scrolls; the open tab must not be out of sight, also when a count arrives later.
-  useEffect(() => { ref.current?.querySelector('[aria-current=page], [aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }, [value, pathname, counts]);
+  // Only the row moves: scrollIntoView would take the page along, away from a list further down.
+  useEffect(() => {
+    const open = ref.current?.querySelector('[aria-current=page], [aria-selected=true]');
+    if (!open) return;
+    const [row, box] = [ref.current.getBoundingClientRect(), open.getBoundingClientRect()];
+    ref.current.scrollLeft += box.left + box.width / 2 - row.left - row.width / 2;
+  }, [value, pathname, counts]);
 
   const onKeyDown = (event) => {
     const at = items.findIndex((item) => item.id === value);

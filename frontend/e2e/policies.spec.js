@@ -423,6 +423,25 @@ test('what belongs to one firewall is gone at once when another is chosen', asyn
   await expect(page.getByRole('button', { name: /^Delete/ }).first()).toBeVisible();
 });
 
+test('deleting a rule far down the list leaves the page where it is', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openPage(page);
+  let rules = Array.from({ length: 30 }, (_, i) => policy(100 + i, vlans[0], vlans[1], ['SSH']));
+  await page.route('**/api/admin/policies**', (route) => {
+    if (route.request().method() === 'DELETE') { rules = rules.slice(0, -1); return route.fulfill({ json: { ok: true } }); }
+    return route.fulfill({ json: rules });
+  });
+  await page.goto('/admin/policies/rules');
+  await expect(tab(page, 'All rules')).toContainText('30');
+  await page.getByRole('button', { name: /^Delete/ }).last().click();
+  const top = () => page.locator('main').evaluate((main) => main.scrollTop);
+  const before = await top();
+  expect(before).toBeGreaterThan(300);
+  await page.getByRole('dialog').getByRole('button', { name: /^Delete/ }).click();
+  await expect(tab(page, 'All rules')).toContainText('29');
+  expect(await top()).toBeGreaterThan(before - 150); // one row less
+});
+
 test('address objects are listed, created and deleted', async ({ page }) => {
   const api = await openPage(page);
 
