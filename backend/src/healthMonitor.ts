@@ -154,6 +154,11 @@ async function look() {
     next.set(keyOf(vm), { vm, ...await readDisks(vm), storages, backup: known ? { at } : null, runningAt: vm.status === 'running' ? now : looks.get(keyOf(vm))?.runningAt ?? 0 });
   });
   if (stopping) return;
+  // One slow guest holds this up. What was read of the others meanwhile is newer.
+  for (const [key, item] of next) {
+    const old = looks.get(key);
+    if (old && old.disksAt > item.disksAt) Object.assign(item, { disks: old.disks, disksAt: old.disksAt });
+  }
   looks = next;
   checkedAt = now;
   for (const key of created.keys()) if (!next.has(key)) created.delete(key);
