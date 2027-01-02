@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import api from '../../api.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
@@ -55,7 +55,8 @@ export default function PortalSearch({ workspace, inWorkspace, children }) {
   const isOpen = !!asked && allowed;
   useEffect(() => { if (isOpen) load(); }, [isOpen, load]);
 
-  useEffect(() => {
+  // Listens from the moment the page is there, not some time after it was drawn.
+  useLayoutEffect(() => {
     if (!allowed || inWorkspace) return undefined;
     const onKey = (event) => {
       // A console that has the keyboard has used the key already; Ctrl+K belongs to the shell.
