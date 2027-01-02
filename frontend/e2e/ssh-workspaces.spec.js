@@ -516,6 +516,11 @@ test('minimizing keeps both panes live while browsing home and a VM without capt
   await page.keyboard.press('Control+k');
   await page.keyboard.type('sentinel');
   await expect(page.getByRole('combobox', { name: 'Find a server or terminal', includeHidden: true })).toHaveCount(0);
+  // Outside the workspace the shortcut searches the portal, which can bring the workspace back.
+  await expect(page.getByRole('combobox', { name: 'Search the portal' })).toHaveValue('sentinel');
+  await page.getByRole('combobox', { name: 'Search the portal' }).fill('restore');
+  await expect(page.getByRole('option', { name: /Restore workspace Storefront/ })).toBeVisible();
+  await page.keyboard.press('Escape');
   print('while minimized');
   await expect(restore).toHaveAccessibleDescription('New output');
   await page.getByRole('button', { name: /web-01/ }).click();
@@ -544,6 +549,31 @@ test('minimizing keeps both panes live while browsing home and a VM without capt
   await expect(page).toHaveURL(/\/ssh$/);
   await expect.poll(() => seen.closed).toBe(2);
   await expect(restore).toHaveCount(0);
+});
+
+test('the portal is searched from quick switch, and the workspace stays connected', async ({ page }) => {
+  const seen = await setup(page, { servers: [entry(1)] });
+  await page.route('**/api/search', (route) => route.fulfill({ json: { vms: [{ node: '2~pve2', vmid: 102, name: 'db-01', type: 'qemu', status: 'running', addresses: [], mine: true, canOperate: true }], websites: [] } }));
+  await expect(button(page, 'api-01, Connected')).toBeVisible();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Find a server or terminal' }).fill('db-01');
+  await button(page, 'Search the portal instead').click();
+  const search = page.getByRole('combobox', { name: 'Search the portal' });
+  await expect(search).toHaveValue('db-01');
+  // Nothing here opens a second console or the list that would close this workspace.
+  await expect(page.getByRole('option')).toHaveText([/^db-01/]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.xterm-helper-textarea:focus')).toHaveCount(1);
+
+  await page.keyboard.press('Control+k');
+  await button(page, 'Search the portal instead').click();
+  await search.fill('db-01');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/vm\/2~pve2\/102$/);
+  await expect(button(page, 'Restore workspace Storefront')).toBeVisible();
+  expect(seen.closed).toBe(0);
+  expect(seen.messages.filter((msg) => msg.type === 'data')).toEqual([]);
 });
 
 test('restoring an admin workspace drops a VM unassigned while minimized', async ({ page }) => {

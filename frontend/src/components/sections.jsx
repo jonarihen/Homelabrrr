@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 // The building blocks of the VM page, the account page and other settings, so they
 // look alike: a titled section, a bordered panel, and rows with a control on the right.
 
@@ -49,6 +51,11 @@ export function Fact({ label, children }) {
       <dd className="min-w-0 break-words text-right text-gray-100">{children}</dd>
     </div>
   );
+}
+
+/** A name that leads to the thing itself: an owner, a VM, a network. */
+export function TextLink({ className = '', ...props }) {
+  return <Link {...props} className={`text-orange-400 underline-offset-2 hover:underline ${className}`} />;
 }
 
 const BUTTONS = {

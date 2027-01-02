@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import VMCard from '../components/VMCard.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
 import { routeNode, vmIdentityKey } from '../utils/nodeRef.js';
 import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import { matchesVm, OWNER_FILTERS } from '../utils/vmOwners.js';
 
 const STATUS_FILTERS = ['All', 'Running', 'Stopped'];
 const TYPE_FILTERS = ['All', 'VM', 'LXC'];
@@ -30,6 +31,11 @@ export default function Dashboard() {
 
   // Filter/sort state
   const [search, setSearch] = useState('');
+  const [ownerFilter, setOwnerFilter] = useState('All');
+  // A link can ask for something: /dashboard?search=maja
+  const asked = useSearchParams()[0].get('search');
+  useEffect(() => { if (asked !== null) setSearch(asked); }, [asked]);
+  const showsOwners = vms.some((vm) => vm.owners);
   const [statusFilter, setStatusFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
   const [sortBy, setSortBy] = useState('name');
@@ -59,16 +65,7 @@ export default function Dashboard() {
 
   // Filtered and sorted VMs
   const filteredVms = useMemo(() => {
-    let result = [...vms];
-
-    // Search filter
-    if (search.trim()) {
-      const q = search.toLowerCase().trim();
-      result = result.filter(vm =>
-        (vm.name || '').toLowerCase().includes(q) ||
-        String(vm.vmid).includes(q)
-      );
-    }
+    let result = vms.filter((vm) => matchesVm(vm, search) && OWNER_FILTERS[ownerFilter](vm));
 
     // Status filter
     if (statusFilter === 'Running') {
@@ -109,7 +106,7 @@ export default function Dashboard() {
     });
 
     return result;
-  }, [vms, search, statusFilter, typeFilter, sortBy]);
+  }, [vms, search, ownerFilter, statusFilter, typeFilter, sortBy]);
 
   // Lease expiry notices for the owner (Overview notice). Derived from each
   // VM's lease status returned by the API — expired VMs have been auto-stopped
@@ -344,7 +341,8 @@ export default function Dashboard() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by name or VMID..."
+                aria-label="Search VMs"
+                placeholder={showsOwners ? 'Name, number, address or owner' : 'Name, number or address'}
                 className="w-full bg-gray-900 border border-gray-700/50 rounded-lg pl-9 pr-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/20 transition-colors"
               />
               {search && (
@@ -392,6 +390,22 @@ export default function Dashboard() {
                 </button>
               ))}
             </div>
+
+            {showsOwners && (
+              <div role="group" aria-label="Whose" className="flex items-center gap-1 bg-gray-900/60 border border-gray-800/50 p-0.5">
+                {Object.keys(OWNER_FILTERS).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={ownerFilter === f}
+                    onClick={() => setOwnerFilter(f)}
+                    className={`px-3 py-1.5 text-xs font-medium ${ownerFilter === f ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-gray-200'}`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* Sort dropdown */}
             <div className="relative">
@@ -520,7 +534,7 @@ export default function Dashboard() {
             </svg>
             <p className="text-gray-400 font-medium">No VMs match your filters</p>
             <button
-              onClick={() => { setSearch(''); setStatusFilter('All'); setTypeFilter('All'); }}
+              onClick={() => { setSearch(''); setOwnerFilter('All'); setStatusFilter('All'); setTypeFilter('All'); }}
               className="text-sm text-blue-400 hover:text-blue-300 mt-2 transition-colors"
             >
               Clear all filters

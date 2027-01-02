@@ -13,6 +13,8 @@ import ServerDirectory, { ServerIcon } from './ServerDirectory.jsx';
 import { EditServer, ServerSheet, SwitchServer, WorkspaceHelp } from './WorkspaceTools.jsx';
 import { MoreMenu } from '../ActionMenu.jsx';
 import { usePhone, useUncovered } from '../../utils/touchDevice.js';
+import { isSearchKey } from '../../utils/portalSearch.js';
+import { usePortalSearch } from '../search/PortalSearch.jsx';
 
 const control = 'inline-flex min-h-8 items-center justify-center gap-2 px-2 text-xs text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-40';
 const disconnect = 'Plain shells will close. Your layout is saved and tmux sessions keep running on their servers.';
@@ -65,10 +67,14 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   // Only this mounted instance survives a minimize. A browser history entry
   // from an earlier visit must never bypass the unsaved-changes prompt.
   const keepAlive = useRef(false);
-  const minimize = () => {
+  const leaveTo = (to) => {
     keepAlive.current = true;
-    onMinimize();
+    onMinimize(to);
   };
+  const minimize = () => leaveTo();
+  // Whatever is opened from there, the workspace stays connected.
+  const openSearch = usePortalSearch();
+  const searchPortal = (query) => openSearch?.({ query, leave: leaveTo });
   const hidden = minimized || !directory.verified;
   const { active, servers, split } = layout;
   const [wide, setWide] = useState(() => window.matchMedia(desktop).matches);
@@ -137,13 +143,14 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
   };
 
   const onShortcut = useEffectEvent((event) => {
-    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || dialog || document.querySelector('[role="dialog"]')) return;
+    const quick = isSearchKey(event);
+    if ((!quick && !event.ctrlKey) || event.altKey || (!quick && event.metaKey) || event.isComposing || dialog || document.querySelector('[role="dialog"]')) return;
     const field = event.target;
     if (field.isContentEditable || (field.matches?.('input, textarea, select') && !field.matches('.xterm-helper-textarea'))) return;
     const key = event.key.toLowerCase();
     const ids = servers.filter((s) => byId.has(s.id)).map((s) => s.id);
     const server = servers.find((s) => s.id === active);
-    if (!event.shiftKey && key === 'k') setDialog({ switcher: true });
+    if (quick || (!event.shiftKey && key === 'k')) setDialog({ switcher: true });
     else if (event.shiftKey && ids.length && ['arrowup', 'arrowdown'].includes(key)) {
       const next = cycle(ids, active, key === 'arrowup' ? -1 : 1);
       open(next);
@@ -211,6 +218,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
       ...(byId.has(active) ? [{ label: 'Edit server appearance', icon: 'M4 20l5-1 12-12-4-4L5 15zM14 6l4 4', onSelect: () => setDialog({ edit: active }) }] : []),
       { label: byId.has(active) ? 'Close server' : 'Remove server', icon: 'M6 6l12 12M18 6L6 18', onSelect: () => close(active) },
     ] : []),
+    { label: 'Search the portal', hint: 'The workspace stays connected', icon: 'M21 21l-5.2-5.2M17 10a7 7 0 11-14 0 7 7 0 0114 0z', onSelect: () => searchPortal('') },
     { label: project.preset ? 'Update preset' : 'Save preset', icon: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6', disabled: saving || !!failure || !servers.length, onSelect: preset },
     { label: 'Close workspace', icon: 'M15 12H4m0 0l4-4m-4 4l4 4M11 5h8v14h-8', danger: true, onSelect: leave },
   ];
@@ -358,7 +366,7 @@ export default function Workspace({ project, onSaved, directory, minimized, onMi
           onPick={(id) => { setDialog(null); open(id); }} onAdd={() => { setDialog(null); setBrowsing(true); }}
           onConnectAll={() => { setDialog(null); connectAll(); }} onClose={() => setDialog(null)} />
       )}
-      {!hidden && dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onClose={() => setDialog(null)} />}
+      {!hidden && dialog?.switcher && <SwitchServer directory={directory} servers={servers} beside={dialog.beside} onPick={open} onSearchPortal={searchPortal} onClose={() => setDialog(null)} />}
       {!minimized && dialog?.help && <WorkspaceHelp onClose={() => setDialog(null)} />}
       {!hidden && edit && byId.has(edit.id) && <EditServer server={edit} name={byId.get(edit.id).name} onClose={() => setDialog(null)}
         onSave={(details) => update((current) => ({ ...current, servers: current.servers.map((s) => s.id === edit.id ? { ...s, ...details } : s) }))} />}

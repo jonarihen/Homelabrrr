@@ -483,3 +483,25 @@ test('the last command, its output or everything can be copied', async ({ page, 
   await copy(/^Last output/);
   await expect(page.getByText('Copied the output of “ls”, 300 lines')).toBeVisible();
 });
+
+test('Ctrl+K belongs to the shell in a terminal, and searches the portal beside it', async ({ page }) => {
+  const seen = await setup(page);
+  await connected(page);
+  const search = page.getByRole('dialog', { name: 'Search the portal' });
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+k');
+  await expect.poll(() => keysSent(seen)).toBe('\x0b');
+  await expect(search).toHaveCount(0);
+
+  await page.route('**/api/vms/1~pve/101/status', (route) => route.fulfill({ json: { node: 'pve', nodeRef: '1~pve', vmid: 101, name: 'web-01', status: 'running' } }));
+  await page.goto('/vm/1~pve/101/console/ssh');
+  await connected(page);
+  const before = seen.sent.length;
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+k');
+  await expect.poll(() => keysSent(seen, before)).toBe('\x0b');
+  await expect(search).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'VM sections' }).getByRole('link', { name: 'Console' }).focus();
+  await page.keyboard.press('Control+k');
+  await expect(search).toBeVisible();
+});

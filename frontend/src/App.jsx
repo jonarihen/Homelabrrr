@@ -40,6 +40,7 @@ import EnergyBudgetPage from './pages/EnergyBudgetPage.jsx';
 import SupportPage from './pages/SupportPage.jsx';
 import PayPalPage from './pages/admin/PayPalPage.jsx';
 import { adminRoutePermissions, makeCan } from './utils/navSections.js';
+import PortalSearch from './components/search/PortalSearch.jsx';
 
 // Refuse a console or VM page whose URL would send requests somewhere else.
 function VmRoute({ children }) {
@@ -144,16 +145,16 @@ function WorkspaceRoutes() {
     if (kept && match && match.params.workspaceId !== kept.id) setKept(null);
   }, [match, kept]);
 
-  const minimize = (project) => {
+  const minimize = (project, to) => {
     setKept({ ...kept, id: String(project.id), name: project.name });
-    navigate(kept?.returnTo || '/welcome');
+    navigate(to || kept?.returnTo || '/welcome');
   };
   const restore = () => {
     setKept({ ...kept, returnTo: { pathname, search, hash } });
     navigate('/ssh/' + kept.id);
   };
   return (
-    <>
+    <PortalSearch workspace={!match && kept ? { name: kept.name, restore } : null} inWorkspace={!!match?.params.workspaceId}>
       {(match || kept) && (
         <PrivateRoute>
           <SSHWorkspacesPage workspaceId={match ? match.params.workspaceId : kept.id}
@@ -165,7 +166,7 @@ function WorkspaceRoutes() {
           <Outlet />
         </MinimizedWorkspace.Provider>
       )}
-    </>
+    </PortalSearch>
   );
 }
 

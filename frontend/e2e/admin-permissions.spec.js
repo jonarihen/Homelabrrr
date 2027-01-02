@@ -41,7 +41,7 @@ test('a delegated user can open the matching admin route', async ({ page }) => {
   await page.route('**/api/admin/users', (route) => route.fulfill({ json: [] }));
   await page.goto('/admin/users');
   await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
-  const primary = page.getByRole('button', { name: '+ New User', exact: true });
+  const primary = page.getByRole('button', { name: 'Add member', exact: true });
   await primary.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');

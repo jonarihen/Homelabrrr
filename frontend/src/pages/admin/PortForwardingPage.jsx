@@ -1,11 +1,14 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import useLinkedRow from '../../hooks/useLinkedRow.js';
 import { displayNode, routeNode } from '../../utils/nodeRef.js';
 import { shortenVipName, PORT_FORWARD_NAME_MAX } from '../../utils/vipName.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
+import VmOwners from '../../components/VmOwners.jsx';
+import { TextLink } from '../../components/sections.jsx';
 
 const inputCls = 'w-full bg-gray-800 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 focus:ring-1 focus:ring-blue-500 focus:border-blue-500';
 
@@ -99,6 +102,14 @@ export default function PortForwardingPage() {
   const [attempted, setAttempted] = useState(false);
 
   const [deleting, setDeleting] = useState(null);
+
+  const linked = useLinkedRow('forward');
+  // A link to one forward names its firewall as well.
+  const [params] = useSearchParams();
+  const askedFw = Number(params.get('firewall'));
+  useEffect(() => {
+    if (firewalls.some((fw) => fw.id === askedFw)) setSelectedFw(askedFw);
+  }, [askedFw, firewalls]);
 
   // Load firewalls
   useEffect(() => {
@@ -200,6 +211,18 @@ export default function PortForwardingPage() {
       name: buildRuleName(vm.name, f.service, f.mappedPort, f.customProtocol),
     }));
   };
+
+  // A link can start a forward for one VM: /admin/port-forwarding?new=103
+  const askedVm = params.get('new');
+  const started = useRef(null);
+  useEffect(() => {
+    const vm = askedVm && started.current !== askedVm && selectableTargets.find((v) => String(v.vmid) === askedVm);
+    if (!vm) return;
+    started.current = askedVm;
+    setShowCreate(true);
+    handleVmChange(`${routeNode(vm)}/${vm.vmid}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the link or the list changes
+  }, [askedVm, selectableTargets]);
 
   // When service selection changes, update ports and name
   const handleServiceChange = (serviceLabel) => {
@@ -677,7 +700,7 @@ export default function PortForwardingPage() {
                     </td>
                   </tr>
                 ) : sortedVips.map(v => (
-                  <tr key={`${v.name}-${v.protocol}-${v.extport}`}
+                  <tr key={`${v.name}-${v.protocol}-${v.extport}`} {...linked(v.name)}
                     className="hover:bg-gray-800/20 transition-colors group">
                     <td className="px-4 py-3">
                       <span className="text-sm text-white font-medium">{v.name}</span>
@@ -712,6 +735,12 @@ export default function PortForwardingPage() {
                     </td>
                     <td className="px-4 py-3 text-sm font-mono text-gray-300">
                       {v.mappedip}:{v.mappedport}
+                      {v.vms?.map((vm) => (
+                        <p key={`${vm.node}/${vm.vmid}`} className="mt-1 font-sans text-xs text-gray-400">
+                          <TextLink to={`/vm/${vm.node}/${vm.vmid}`}>{vm.name}</TextLink>
+                          {vm.owners && <>, belongs to <VmOwners vm={vm} /></>}
+                        </p>
+                      ))}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {v.managed ? (

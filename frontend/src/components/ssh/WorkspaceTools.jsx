@@ -93,7 +93,7 @@ function choices(vms, servers, beside) {
   return results;
 }
 
-export function SwitchServer({ directory, servers, beside, onPick, onClose }) {
+export function SwitchServer({ directory, servers, beside, onPick, onSearchPortal, onClose }) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
   const list = useRef(null);
@@ -140,7 +140,10 @@ export function SwitchServer({ directory, servers, beside, onPick, onClose }) {
           ))}
         </div>
         {!matches.length && <p className="p-4 text-center text-sm text-gray-400">{beside && !query ? 'You need another assigned server with SSH configured.' : 'No matching servers or terminals.'}</p>}
-        <p className="mt-3 text-xs text-gray-400 pointer-coarse:hidden">↑ ↓ to navigate · Enter to open · Esc to cancel</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
+          <p className="pointer-coarse:hidden">↑ ↓ to navigate · Enter to open · Esc to cancel</p>
+          {!beside && <button type="button" className="min-h-9 text-orange-400 hover:text-orange-300" onClick={() => { onClose(); onSearchPortal(query); }}>Search the portal instead</button>}
+        </div>
       </div>
     </Modal>
   );

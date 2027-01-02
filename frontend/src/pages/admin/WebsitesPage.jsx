@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import useLinkedRow from '../../hooks/useLinkedRow.js';
 import Modal from '../../components/Modal.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
 
@@ -19,6 +20,7 @@ function defaultForm() {
 
 export default function AdminWebsitesPage() {
   useDocumentTitle('Websites');
+  const linked = useLinkedRow('site');
   const confirm = useConfirm();
   const [servers, setServers] = useState([]);
   const [statuses, setStatuses] = useState({});
@@ -291,7 +293,7 @@ export default function AdminWebsitesPage() {
               {sites.length === 0 ? (
                 <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">No sites published yet.</td></tr>
               ) : sites.map((site) => (
-                <tr key={site.id} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/40 transition-colors">
+                <tr key={site.id} {...linked(site.id)} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/40 transition-colors">
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <a href={site.url} target="_blank" rel="noreferrer" className="text-white hover:text-orange-400 transition-colors">{site.domain}</a>
