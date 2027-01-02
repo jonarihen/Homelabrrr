@@ -2,7 +2,7 @@ import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { createTestDatabase, type TestDatabase } from '../testUtils/pgTestDb.ts';
-import { vmLeases, vmSchedules, vmMigrations, users, vlans, userVlans, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms, pveHosts, publicIpAssignments, publicIpPools, publicIps, firewalls, backupTasks } from '../db/schema/index.ts';
+import { vmLeases, vmSchedules, vmMigrations, users, vlans, userVlans, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms, pveHosts, publicIpAssignments, publicIpPools, publicIps, firewalls, backupTasks, vmBackupSchedules, vmBackupWaivers } from '../db/schema/index.ts';
 import https from 'node:https';
 import dns from 'node:dns/promises';
 import tls from 'node:tls';
@@ -103,6 +103,8 @@ beforeEach(async () => {
   await testDb.db.delete(publicIpPools);
   await testDb.db.delete(firewalls);
   await testDb.db.delete(backupTasks);
+  await testDb.db.delete(vmBackupSchedules);
+  await testDb.db.delete(vmBackupWaivers);
 });
 
 async function seedPolicies(node: string, vmid = 101, source = false) {
@@ -1080,3 +1082,25 @@ for (const task of [{ status: 'running' }, { status: 'stopped', exitstatus: 'ERR
     await assertRepointed(source, '2~pve2');
   });
 }
+
+test('the backup schedule and the reminder choice move with the VM, reserve its id, and end with it', async (t) => {
+  const { reservedByPortalRecords } = await import('../utils/vmidRetention.ts');
+  const plan = { vmid: 101, storage: 'nas', time: '03:00', days: 127, timezone: 'UTC' };
+  const made = [{ hostId: 1, storage: 'nas', volid: 'nas:backup/vzdump-qemu-101-1.vma.zst', at: 1 }];
+  const places = async () => [
+    (await testDb.db.select().from(vmBackupSchedules)).map(({ node, made }) => [node, made.length]),
+    (await testDb.db.select().from(vmBackupWaivers)).map(({ node }) => node),
+  ];
+  await testDb.db.insert(vmBackupSchedules).values([{ ...plan, node: '1~pve', made }, { ...plan, node: '2~pve' }]);
+  await testDb.db.insert(vmBackupWaivers).values({ node: 'pve', vmid: 101 });
+  await repointVmRows('1~pve', 101, '2~pve');
+  assert.deepEqual(await places(), [[['2~pve', 1]], ['2~pve']]);
+  assert.equal((await reservedByPortalRecords()).has(101), true);
+
+  await seedHost(2);
+  mockUpstream(t, (url, options) => ({ data: options.method === 'DELETE' ? 'UPID:pve:delete' : url.pathname.endsWith('/status/current') ? { status: 'stopped' }
+    : url.pathname.includes('/tasks/') ? { status: 'stopped', exitstatus: 'OK' } : [] }));
+  const response = await request(app).delete('/2~pve/101');
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(await places(), [[], []]);
+});

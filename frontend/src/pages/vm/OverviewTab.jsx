@@ -3,6 +3,7 @@ import LeaseBadge from '../../components/LeaseBadge.jsx';
 import { displayNode } from '../../utils/nodeRef.js';
 import { describeDays, sleepLabel } from '../../utils/schedule.js';
 import { usedPercent } from '../../utils/guestAgentView.js';
+import AttentionSection from './AttentionSection.jsx';
 import GuestAgentSection from './GuestAgentSection.jsx';
 import { Button, Fact, Panel, Section } from '../../components/sections.jsx';
 import { fmt, fmtUptime } from './format.js';
@@ -33,6 +34,7 @@ export default function OverviewTab({ vm, base, ip, vlans, disks, schedule, agen
 
   return (
     <div className="space-y-6">
+      <AttentionSection vm={vm} base={base} busy={busy} onRenewLease={onRenewLease} />
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="CPU" value={cpu === undefined ? '—' : `${cpu.toFixed(1)}%`} hint={cores ? `of ${cores} vCPU` : ''} share={cpu} />
         <Stat label="Memory" value={memory === undefined ? '—' : `${memory.toFixed(1)}%`} hint={vm.maxmem ? (running ? `${fmt(vm.mem)} of ${fmt(vm.maxmem)}` : `${fmt(vm.maxmem)} assigned`) : ''} share={memory} />

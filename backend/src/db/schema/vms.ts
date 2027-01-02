@@ -182,6 +182,52 @@ export const vmAlarms = pgTable(
   (t) => [index('idx_vm_alarms_vm').on(t.node, t.vmid), index('idx_vm_alarms_user').on(t.user_id)]
 );
 
+// VMs somebody said need no backup, so nobody is reminded of it.
+export const vmBackupWaivers = pgTable(
+  'vm_backup_waivers',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    node: text('node').notNull(),
+    vmid: integer('vmid').notNull(),
+    created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('vm_backup_waivers_node_vmid_unique').on(t.node, t.vmid)]
+);
+
+// Backups the portal makes by itself, one schedule per VM.
+export const vmBackupSchedules = pgTable(
+  'vm_backup_schedules',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    node: text('node').notNull(),
+    vmid: integer('vmid').notNull(),
+    // Runs with the rights of whoever saved it last, checked before every run.
+    user_id: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    storage: text('storage').notNull(),
+    // Wall-clock time, a day mask like vm_schedules, and a zone.
+    time: text('time').notNull(),
+    days: smallint('days').notNull(),
+    timezone: text('timezone').notNull(),
+    keep: smallint('keep').notNull().default(7),
+    // Null when it has stopped; `stopped` says why.
+    next_run_at: timestamp('next_run_at', { withTimezone: true, mode: 'date' }),
+    stopped: text('stopped').notNull().default(''),
+    last_run_at: timestamp('last_run_at', { withTimezone: true, mode: 'date' }),
+    last_result: text('last_result').notNull().default(''),
+    last_error: text('last_error').notNull().default(''),
+    // The backup_tasks row of the last run.
+    task_id: integer('task_id'),
+    // Archives this schedule made and has not deleted yet. Nothing else is ever deleted.
+    made: jsonb('made').$type<{ hostId: number | null; storage: string; volid: string; at: number }[]>().notNull().default([]),
+    created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('vm_backup_schedules_node_vmid_unique').on(t.node, t.vmid),
+    index('idx_vm_backup_schedules_next_run').on(t.next_run_at),
+    index('idx_vm_backup_schedules_user').on(t.user_id),
+  ]
+);
+
 export const vmTemplates = pgTable(
   'vm_templates',
   {

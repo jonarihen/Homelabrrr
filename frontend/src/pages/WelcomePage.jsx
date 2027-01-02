@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
+import NeedsAttention from '../components/NeedsAttention.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
@@ -204,6 +205,8 @@ export default function WelcomePage() {
             )}
           </div>
         </div>
+
+        <NeedsAttention />
 
         {loading ? (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

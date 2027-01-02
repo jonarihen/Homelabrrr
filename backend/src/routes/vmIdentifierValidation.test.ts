@@ -122,9 +122,9 @@ test('every VM route is behind the /:node/:vmid guard', async () => {
   const routes = await vmRoutes();
   assert.ok(routes.length >= 30, `expected the full VM route table, found ${routes.length}`);
   for (const route of routes) {
-    // The fleet list and /my-vlans take no VM identifiers; everything else must
-    // start with the guarded prefix.
-    if (route.path === '/' || route.path === '/my-vlans') continue;
+    // The fleet list, /attention and /my-vlans take no VM identifiers;
+    // everything else must start with the guarded prefix.
+    if (['/', '/attention', '/my-vlans'].includes(route.path)) continue;
     assert.ok(
       route.path === '/:node/:vmid' || route.path.startsWith('/:node/:vmid/'),
       `${route.method.toUpperCase()} ${route.path} takes a VM id outside the guarded /:node/:vmid prefix`,

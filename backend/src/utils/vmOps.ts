@@ -69,6 +69,7 @@ export const VM_OP_TIERS = {
   'vm.cloudinit.credentials': 'own',
   'vm.lease.renew': 'own',
   'vm.schedule.write': 'own',
+  'vm.backups.reminder': 'own',
   // An alarm may tell a shared Discord channel about the VM.
   'vm.alarms.write': 'own',
   // Deletes the disk's volume outright.

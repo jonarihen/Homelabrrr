@@ -232,6 +232,13 @@
       "when": 1798899354572,
       "tag": "0032_lease_warning",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798899517298,
+      "tag": "0033_vm_backup_care",
+      "breakpoints": true
     }
   ]
 }
