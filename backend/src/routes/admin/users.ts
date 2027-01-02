@@ -115,7 +115,7 @@ router.post('/users', pUsers, async (req, res) => {
       ]);
       return { user, network };
     });
-    res.json({ id: user.id, username, isAdmin: preset.isAdmin, requires2fa: require2fa, preset: await summarizeInvitePreset(preset), newNetwork: network });
+    res.json({ id: user.id, username, isAdmin: preset.isAdmin, requires2fa: require2fa, preset: { ...await summarizeInvitePreset(preset), vms: preset.vms }, newNetwork: network });
     void tagMemberVms(preset.vms);
   } catch (err) {
     if (err instanceof MemberError) return res.status(err.status).json({ error: err.message, field: err.field });

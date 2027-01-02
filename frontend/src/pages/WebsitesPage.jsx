@@ -16,7 +16,6 @@ const selectCls = inputCls;
 
 export default function WebsitesPage() {
   useDocumentTitle('Websites');
-  const linked = useLinkedRow('site');
   const { user } = useAuth();
   const [servers, setServers] = useState([]);
   const [sites, setSites] = useState([]);
@@ -26,6 +25,7 @@ export default function WebsitesPage() {
   const [showForm, setShowForm] = useState(false);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const linked = useLinkedRow('site', () => { setQuery(''); setStatusFilter('all'); });
 
   const load = useCallback(async () => {
     try {
