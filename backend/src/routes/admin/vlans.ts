@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { and, eq, count } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { vmAssignments, vlans, userVlans, firewalls, firewallVlanSync } from '../../db/schema/index.ts';
+import { users, vmAssignments, vlans, userVlans, firewalls, firewallVlanSync } from '../../db/schema/index.ts';
 import { isUniqueViolation } from '../../db/errors.ts';
 import { createClient } from '../../fortigate.ts';
 import { requirePermission } from '../../middleware/auth.ts';
@@ -17,7 +17,11 @@ import {
   legacyForwardsNeedingReview,
   legacyReviewNote,
   legacyReviewPayload,
+  managedNetworks,
 } from './vlanHelpers.ts';
+import { ipv4InCidr } from '../../utils/ipPolicy.ts';
+import { ownerTeller, visibleVms } from '../../utils/vmDirectory.ts';
+import { sanitizePveTag } from '../../utils/vmTags.ts';
 
 const router = Router();
 
@@ -113,6 +117,33 @@ router.get('/vlans', requirePermission('can_manage_vlans', 'can_manage_policies'
     })),
     subnet: serializeVlanSubnet(v, syncMap[v.id]?.[0]?.subnet_cidr),
     firewallRanges: fwRanges,
+  })));
+});
+
+// What is on each network: the VMs this person may open and the members who may use
+// it. Asks Proxmox, so the page loads it after the list. A VM belongs to a network
+// by the tag the portal keeps on it, or by an address inside the subnet.
+router.get('/vlans/usage', pVlans, async (req, res) => {
+  const viewer = { userId: req.session.userId, isAdmin: !!req.session.isAdmin };
+  const [networks, vms, tell, members, names] = await Promise.all([
+    managedNetworks(viewer),
+    visibleVms(viewer),
+    ownerTeller(viewer),
+    db.select({ vlanId: userVlans.vlan_id, userId: users.id, username: users.username })
+      .from(userVlans).innerJoin(users, eq(users.id, userVlans.user_id)).orderBy(users.username),
+    db.select({ name: vlans.name }).from(vlans),
+  ]);
+  const sameTag = Map.groupBy(names, ({ name }) => sanitizePveTag(name));
+  const membersOf = Map.groupBy(members, (member) => member.vlanId);
+  res.json(Object.fromEntries(networks.map(({ id, name, tag, subnets }) => {
+    const label = sanitizePveTag(name);
+    const marks = [`vlan-${tag}`, ...(label && sameTag.get(label)?.length === 1 ? [`vlan-${label}`] : [])];
+    const on = vms.filter((vm) => !vm.template && (vm.tags.some((mark) => marks.includes(mark))
+      || vm.addresses.some((ip) => subnets.some((cidr) => ipv4InCidr(ip, cidr)))));
+    return [id, {
+      vms: on.map((vm) => ({ node: vm.node, vmid: vm.vmid, name: vm.name })),
+      members: tell(membersOf.get(id) ?? []).owners ?? [],
+    }];
   })));
 });
 

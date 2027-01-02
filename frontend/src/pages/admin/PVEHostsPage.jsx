@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import useLinkedRow from '../../hooks/useLinkedRow.js';
 import HardwareConnection from './HardwareConnection.jsx';
 import Modal from '../../components/Modal.jsx';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
@@ -9,6 +10,7 @@ export default function PVEHostsPage() {
   const confirm = useConfirm();
   const toast = useToast();
   useDocumentTitle('PVE Hosts');
+  const linked = useLinkedRow('host');
   const [hosts, setHosts] = useState([]);
   const [statuses, setStatuses] = useState({});
   const [loading, setLoading] = useState(true);
@@ -244,7 +246,7 @@ export default function PVEHostsPage() {
           {hosts.map(h => {
             const s = statuses[h.id] || {};
             return (
-              <div key={h.id} className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
+              <div key={h.id} {...linked(h.id)} className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden">
                 {/* Top accent */}
                 <div className={`h-0.5 ${s.online ? 'bg-green-500' : s.loading ? 'bg-gray-700 animate-pulse' : 'bg-red-500'}`} />
 

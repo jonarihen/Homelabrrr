@@ -1,15 +1,34 @@
 import { and, eq, or, isNull } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { firewalls, firewallVlanSync, managedVips } from '../../db/schema/index.ts';
+import { firewalls, firewallVlanSync, managedVips, userVlans, vlans } from '../../db/schema/index.ts';
 import { isForeignKeyViolation } from '../../db/errors.ts';
 import { createClient, vlanTagToSubnet } from '../../fortigate.ts';
 import { ipv4InCidr } from '../../utils/ipPolicy.ts';
+import type { Viewer } from '../../utils/vmDirectory.ts';
+import { vlanRowCidrList } from '../../utils/vlanSubnets.ts';
 import { buildManagedVipAddressName } from '../../utils/vipName.ts';
 import { getWorkflowBundle, workflowSettings } from '../../workflows/store.ts';
 import { previewBundle, buildFirewallContext, teardownArtifacts, teardownForGoneTarget } from '../../workflows/runner.ts';
 import { isArtifactGone } from '../../workflows/engine.ts';
 import { deriveSubnet, interfaceCidr, syncedSubnet } from '../../workflows/subnet.ts';
 import { canManageAllPortForwards } from './shared.ts';
+
+// The networks this person manages (an administrator all, others those they are on)
+// with every subnet each one covers.
+export async function managedNetworks({ userId, isAdmin }: Viewer) {
+  const cols = { id: vlans.id, name: vlans.name, tag: vlans.tag, mode: vlans.mode, subnet_cidr: vlans.subnet_cidr };
+  const rows = isAdmin
+    ? await db.select(cols).from(vlans).orderBy(vlans.tag)
+    : await db.select(cols).from(vlans).innerJoin(userVlans, and(eq(userVlans.vlan_id, vlans.id), eq(userVlans.user_id, userId))).orderBy(vlans.tag);
+  const syncs = Map.groupBy(
+    await db.select({ vlanId: firewallVlanSync.vlan_id, subnet: firewallVlanSync.subnet_cidr }).from(firewallVlanSync).orderBy(firewallVlanSync.firewall_id),
+    (sync) => sync.vlanId,
+  );
+  return rows.map((row) => ({
+    id: row.id, name: row.name, tag: row.tag,
+    subnets: vlanRowCidrList({ ...row, synced: syncs.get(row.id)?.map((sync) => sync.subnet) }),
+  }));
+}
 
 // Template context for a firewall's vlan_provision workflow (real sync and preview).
 export function vlanProvisionContext(vlan, fw, subnet, { allowInternet = true, enableDhcp = true } = {}) {

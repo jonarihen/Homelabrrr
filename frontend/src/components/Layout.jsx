@@ -3,7 +3,10 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { MinimizedWorkspace } from '../contexts/MinimizedWorkspace.js';
 import useSupportStatus from '../hooks/useSupportStatus.js';
-import { makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
+import { mainLinks, makeCan, sectionIdForPath, visibleSections } from '../utils/navSections.js';
+import { SEARCH_KEYS } from '../utils/portalSearch.js';
+import { usePortalSearch } from './search/PortalSearch.jsx';
+import { SearchIcon } from './search/SearchDialog.jsx';
 import ChangelogPanel from './ChangelogPanel.jsx';
 import InstallApp from './InstallApp.jsx';
 import { activateModal } from '../utils/modalFocus.js';
@@ -13,14 +16,6 @@ const navItem = 'group flex items-center gap-2.5 pr-3 pointer-coarse:min-h-11 bo
 const ICONS = {
   install: 'M12 3v11m0 0l-4-4m4 4l4-4M4 17v4h16v-4',
   terminal: 'M3 4h18v16H3zM6 8l4 4-4 4m7 0h5',
-  home: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
-  chip: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2z',
-  plus: 'M12 4.5v15m7.5-7.5h-15',
-  globe: 'M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418',
-  key: 'M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z',
-  bolt: 'M13.5 2.25L4.5 13.5h6l-1.5 8.25 10.5-12h-6l0-7.5z',
-  heart: 'M12 21s-8.25-4.5-8.25-10.125a4.5 4.5 0 018.25-2.4 4.5 4.5 0 018.25 2.4C20.25 16.5 12 21 12 21z',
-  user: 'M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z',
 };
 const activeNav = 'border-l-orange-600 bg-gray-800 text-gray-100';
 const inactiveNav = 'border-l-transparent';
@@ -87,17 +82,7 @@ export default function Layout({ children }) {
   }, [drawerOpen]);
 
   const sections = visibleSections(makeCan(user));
-  const mainLinks = [
-    { to: '/welcome', label: 'Overview', icon: ICONS.home },
-    { to: '/dashboard', label: 'My VMs', icon: ICONS.chip },
-    (user?.isAdmin || user?.canProvision || user?.canCreateVms) && { to: '/provision', label: 'New VM', icon: ICONS.plus },
-    { to: '/websites', label: 'Websites', icon: ICONS.globe },
-    { to: '/ssh', label: 'SSH Workspaces', icon: ICONS.terminal, workspace },
-    { to: '/ssh-keys', label: 'SSH Keys', icon: ICONS.key },
-    { to: '/energy', label: 'Energy & Budget', icon: ICONS.bolt },
-    supportVisible && { to: '/support', label: 'Support the Lab', icon: ICONS.heart },
-    { to: '/account', label: 'Account', icon: ICONS.user },
-  ].filter(Boolean);
+  const openSearch = usePortalSearch();
 
   const handleLogout = async () => {
     await logout();
@@ -122,7 +107,14 @@ export default function Layout({ children }) {
           <Icon d="M4 6h16M4 12h16M4 18h16" />
         </button>
         <span className="aaris-display text-gray-100 text-sm leading-none">Homelabrrr</span>
+        <span className="flex-1" />
         {workspace && <RestoreWorkspace workspace={workspace} compact />}
+        {openSearch && (
+          <button type="button" onClick={() => openSearch()} aria-label="Search the portal"
+            className="flex h-9 w-9 shrink-0 items-center justify-center border border-gray-700 text-gray-300 transition-colors hover:border-orange-600 hover:text-gray-100 pointer-coarse:h-11 pointer-coarse:w-11">
+            <SearchIcon />
+          </button>
+        )}
       </header>
 
       {/* Backdrop above the console layer (z-40) so console windows cannot
@@ -157,10 +149,20 @@ export default function Layout({ children }) {
           </div>
         </div>
 
+        {openSearch && (
+          <div className="px-3 pt-3">
+            <button type="button" onClick={() => { setDrawerPath(null); openSearch(); }} aria-label="Search the portal" aria-keyshortcuts={SEARCH_KEYS === '⌘K' ? 'Meta+k' : 'Control+k'}
+              className="flex h-9 w-full items-center gap-2.5 border border-gray-700 px-3 text-left text-sm text-gray-300 transition-colors hover:border-orange-600 hover:text-gray-100 pointer-coarse:h-11">
+              <SearchIcon />
+              <span className="flex-1">Search</span>
+              <kbd className="font-mono text-xs text-gray-400 pointer-coarse:hidden">{SEARCH_KEYS}</kbd>
+            </button>
+          </div>
+        )}
         <nav ref={navRef} onClick={(e) => { if (e.target.closest('a')) setDrawerPath(null); }} className="flex-1 [@media(max-height:30rem)]:flex-none py-3 space-y-0.5 overflow-y-auto">
-          {mainLinks.map((link) => link.workspace
-            ? <RestoreWorkspace key={link.to} workspace={link.workspace} />
-            : <NavItem key={link.to} link={link} />)}
+          {mainLinks(user, { support: supportVisible }).map((link) => (link.to === '/ssh' && workspace
+            ? <RestoreWorkspace key={link.to} workspace={workspace} />
+            : <NavItem key={link.to} link={link} />))}
 
           {/* Admin sections are derived from utils/navSections.js: a section is
               rendered exactly when it still holds a link this user may follow,
@@ -223,7 +225,7 @@ function RestoreWorkspace({ workspace, compact }) {
     <button type="button" onClick={restore}
       aria-label={label} aria-description={notice || undefined} title={notice ? label + ' · ' + notice : label}
       className={'flex min-w-0 items-center gap-2 border-orange-500/50 bg-orange-500/10 text-left text-orange-300 hover:bg-orange-500/20 hover:text-white ' +
-        (compact ? 'ml-auto h-9 pointer-coarse:h-11 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
+        (compact ? 'h-9 pointer-coarse:h-11 border px-2' : 'w-full border-l-2 border-l-orange-500 px-3 py-2')}>
       <Icon d={ICONS.terminal} />
       <span className="min-w-0 flex-1">
         {!compact && <span className="block font-mono text-[11px] uppercase tracking-[0.08em]">Restore SSH</span>}

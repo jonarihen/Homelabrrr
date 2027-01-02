@@ -5,10 +5,14 @@ import Modal from '../../components/Modal.jsx';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
 import useUnsavedChangesGuard from '../../hooks/useUnsavedChangesGuard.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
-import { displayNode, vmIdentityKey } from '../../utils/nodeRef.js';
+import { displayNode, routeNode, vmIdentityKey } from '../../utils/nodeRef.js';
 import { draftFromState, buildUserPatch, describeUserChanges, invalidQuotaKeys, oversizedAssignmentSections } from '../../utils/userDraft.js';
 import { useConfirm, useToast } from '../../contexts/FeedbackContext.jsx';
 import Field from '../../components/Field.jsx';
+import { TextLink } from '../../components/sections.jsx';
+
+// Links to other people's VMs are for those who can open them.
+const seesEveryVm = (user) => !!(user?.isAdmin || user?.permissions?.seeAllVms || user?.permissions?.canOperateAllVms);
 
 export default function UsersPage() {
   const confirm = useConfirm();
@@ -16,6 +20,7 @@ export default function UsersPage() {
   useDocumentTitle('Users');
   const { user: currentUser } = useAuth();
   const canGrantPrivileges = !!currentUser?.isAdmin;
+  const canSeeVms = seesEveryVm(currentUser);
   const [users, setUsers]           = useState([]);
   const [allVMs, setAllVMs]         = useState([]);
   const [allVLANs, setAllVLANs]     = useState([]);
@@ -171,7 +176,9 @@ export default function UsersPage() {
                       ? <span className="text-xs text-amber-400" title="Operate all VMs — console, SSH and power control on every VM">All (operate)</span>
                       : u.see_all_vms
                         ? <span className="text-xs text-blue-400" title="View all VMs — read-only">All (view)</span>
-                        : u.vm_count}
+                        : u.vm_count > 0 && canSeeVms
+                          ? <TextLink to={`/dashboard?search=${encodeURIComponent(u.username)}`} aria-label={`${u.vm_count} VM${u.vm_count === 1 ? '' : 's'} of ${u.username}`}>{u.vm_count}</TextLink>
+                          : u.vm_count}
                   </td>
                   <td className="px-4 py-3">
                     <UsageCell usage={usage[u.id]} user={u} role={u.role_id ? roles.find(r => r.id === u.role_id) : null} />
@@ -658,7 +665,7 @@ function ManageUserModal({ currentUser, user, allVMs, allVLANs, roles = [], usag
                   ...assignedVMs.map(vm => (
                     <Row
                       key={vmIdentityKey(vm)}
-                      label={vm.name || `VM ${vm.vmid}`}
+                      label={seesEveryVm(currentUser) ? <TextLink to={`/vm/${routeNode(vm)}/${vm.vmid}`}>{vm.name || `VM ${vm.vmid}`}</TextLink> : vm.name || `VM ${vm.vmid}`}
                       sub={`${displayNode(vm.node)} · VMID ${vm.vmid}`}
                       badge={vm.status}
                       staged={baseVmKeys.has(vmIdentityKey(vm)) ? null : 'add'}

@@ -43,7 +43,7 @@ router.get('/:node/:vmid/exposure', async (req, res) => {
     const addresses = [...new Set([...recorded.map((r) => r.ip), ...detected.map((r) => r.ip), ...assigned.map((r) => r.privateIp)].filter(Boolean))];
 
     const portForwards = addresses.length ? await db.select({
-      name: managedVips.vip_name, protocol: managedVips.protocol, externalPort: managedVips.ext_port,
+      firewallId: managedVips.firewall_id, name: managedVips.vip_name, protocol: managedVips.protocol, externalPort: managedVips.ext_port,
       targetIp: managedVips.mapped_ip, targetPort: managedVips.mapped_port,
       firewallIp: firewalls.external_ip, publicIp: publicIps.address,
     }).from(managedVips)

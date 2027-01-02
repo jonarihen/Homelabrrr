@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api.js';
 import useDocumentTitle from '../../hooks/useDocumentTitle.js';
+import useLinkedRow from '../../hooks/useLinkedRow.js';
 import { displayNode, routeNode } from '../../utils/nodeRef.js';
 import { shortenVipName, PORT_FORWARD_NAME_MAX } from '../../utils/vipName.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
@@ -101,6 +102,13 @@ export default function PortForwardingPage() {
   const [attempted, setAttempted] = useState(false);
 
   const [deleting, setDeleting] = useState(null);
+
+  const linked = useLinkedRow('forward');
+  // A link to one forward names its firewall as well.
+  const askedFw = Number(useSearchParams()[0].get('firewall'));
+  useEffect(() => {
+    if (firewalls.some((fw) => fw.id === askedFw)) setSelectedFw(askedFw);
+  }, [askedFw, firewalls]);
 
   // Load firewalls
   useEffect(() => {
@@ -679,7 +687,7 @@ export default function PortForwardingPage() {
                     </td>
                   </tr>
                 ) : sortedVips.map(v => (
-                  <tr key={`${v.name}-${v.protocol}-${v.extport}`}
+                  <tr key={`${v.name}-${v.protocol}-${v.extport}`} {...linked(v.name)}
                     className="hover:bg-gray-800/20 transition-colors group">
                     <td className="px-4 py-3">
                       <span className="text-sm text-white font-medium">{v.name}</span>
