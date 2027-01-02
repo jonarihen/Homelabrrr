@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { describeChanges, RIGHTS_IN_WORDS, type Access } from './accessChanges.ts';
 import { PERMISSION_KEYS } from './permissionKeys.ts';
 
-const access = (over: Partial<Access> = {}): Access => ({ isAdmin: false, role: null, rights: {}, limits: { cores: 4, memoryGb: null, storageGb: 100 }, vms: [100], networks: [{ id: 1, name: 'servers' }], ...over });
-const name = (vmid: number) => `vm-${vmid}`;
+const access = (over: Partial<Access> = {}): Access => ({ isAdmin: false, role: null, rights: {}, limits: { cores: 4, memoryGb: null, storageGb: 100 }, vms: ['1/100'], networks: [{ id: 1, name: 'servers' }], ...over });
+const name = (vm: string) => `vm-${vm.split('/')[1]}`;
 
 test('every permission has words', () => {
   assert.deepEqual(Object.keys(RIGHTS_IN_WORDS).sort(), [...PERMISSION_KEYS].sort());
@@ -14,7 +14,7 @@ test('each change is one line, and no change is none', () => {
   assert.deepEqual(describeChanges(access(), access(), name), []);
   assert.deepEqual(describeChanges(access({ role: { id: 2, name: 'Member' } }), access({ role: { id: 2, name: 'Friend' } }), name), []);
   assert.deepEqual(describeChanges(access({ rights: { can_provision: true } }), access({
-    role: { id: 2, name: 'Member' }, rights: { see_all_vms: true, can_view_audit_log: true }, limits: { cores: null, memoryGb: 16, storageGb: 200 }, vms: [101], networks: [{ id: 2, name: 'games' }],
+    role: { id: 2, name: 'Member' }, rights: { see_all_vms: true, can_view_audit_log: true }, limits: { cores: null, memoryGb: 16, storageGb: 200 }, vms: ['1/101'], networks: [{ id: 2, name: 'games' }],
   }), name), [
     'Your role is now "Member".',
     'You may now: see all VMs, read the audit log.',
