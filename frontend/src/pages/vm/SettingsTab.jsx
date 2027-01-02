@@ -1,13 +1,17 @@
+import { useState } from 'react';
 import { AGENT_STATES } from '../../utils/guestAgentView.js';
 import { Button, Row, Rows, Section } from '../../components/sections.jsx';
+import { canGrow } from '../../utils/diskLabel.js';
 import { fmt } from './format.js';
+import GrowDiskModal from './GrowDiskModal.jsx';
 
-export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardware, onAgent, canResetLogin, onResetLogin, onDelete }) {
+export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardware, onDiskGrown, onAgent, canResetLogin, onResetLogin, onDelete }) {
+  const [growing, setGrowing] = useState(null); // the disk
   return (
     <div className="space-y-8">
       <Section
         title="Hardware"
-        about={canEditHardware ? undefined : 'Changing hardware needs the "edit VM hardware" permission. Ask an administrator.'}
+        about={canEditHardware ? undefined : 'Changing processor and memory needs the "edit VM hardware" permission. Ask an administrator.'}
         actions={<Button onClick={onHardware} disabled={!canEditHardware}>Change hardware</Button>}
       >
         <Rows>
@@ -15,10 +19,12 @@ export default function SettingsTab({ vm, disks, agent, canEditHardware, onHardw
           {disks.map((disk) => (
             <Row key={disk.name} title={<>Disk <span className="font-mono">{disk.name}</span>{disk.boot && <span className="ml-2 font-mono text-[10px] uppercase tracking-wide text-gray-400">boot</span>}</>} about={<span className="break-all font-mono">{disk.storage}</span>}>
               <span className="font-mono text-xs text-gray-200">{disk.size}</span>
+              {vm.canGrowDisk && canGrow(disk) && <Button onClick={() => setGrowing(disk)} aria-label={`Grow disk ${disk.name}`}>Grow</Button>}
             </Row>
           ))}
         </Rows>
       </Section>
+      {growing && <GrowDiskModal vm={vm} disk={growing} onClose={() => setGrowing(null)} onSaved={onDiskGrown} />}
 
       {(agent?.settings || canResetLogin) && (
         <Section title="Guest">

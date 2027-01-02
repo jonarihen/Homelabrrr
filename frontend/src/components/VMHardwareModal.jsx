@@ -19,9 +19,6 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  // Disk resize state
-  const [selectedDisk, setSelectedDisk] = useState(disks[0]?.name || '');
-  const [diskAddGb, setDiskAddGb] = useState(10);
   const [diskSaving, setDiskSaving] = useState(false);
 
   const isRunning = vm.status === 'running';
@@ -61,28 +58,6 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
     }
   };
 
-  const resizeDisk = async () => {
-    if (!selectedDisk || !diskAddGb || diskAddGb < 1) {
-      setError('Select a disk and enter a valid size');
-      return;
-    }
-    setDiskSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      await api.put(`/vms/${vmNode}/${vm.vmid}/resize-disk`, {
-        disk: selectedDisk,
-        size: `+${parseInt(diskAddGb)}G`,
-      });
-      setSuccess(`Disk ${selectedDisk} expanded by +${diskAddGb}G`);
-      onSaved?.();
-    } catch (e) {
-      setError(e.response?.data?.error || 'Failed to resize disk');
-    } finally {
-      setDiskSaving(false);
-    }
-  };
-
   const removeDisk = async (d) => {
     if (!await confirm({
       title: `Remove ${diskLabel(d)}?`,
@@ -95,7 +70,6 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
     setSuccess('');
     try {
       await api.delete(`/vms/${vmNode}/${vm.vmid}/disks/${d.name}`);
-      if (selectedDisk === d.name) setSelectedDisk(disks.find((x) => x.name !== d.name)?.name || '');
       setSuccess(`Disk ${d.name} removed and deleted`);
       onSaved?.();
     } catch (e) {
@@ -121,7 +95,7 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               tab === 'disk' ? 'bg-blue-600 text-gray-950' : 'text-gray-400 hover:text-white hover:bg-gray-800'
             }`}
-          >Disks</button>
+          >Remove a disk</button>
         </div>
 
         {/* Body */}
@@ -199,69 +173,28 @@ export default function VMHardwareModal({ vm, disks, onClose, onSaved }) {
               {disks.length === 0 ? (
                 <p className="text-gray-500 text-sm text-center py-4">No disks found</p>
               ) : (
-                <>
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1.5">Disk</label>
-                    <select
-                      value={selectedDisk}
-                      onChange={(e) => setSelectedDisk(e.target.value)}
-                      className="input"
-                    >
-                      {disks.map((d) => (
-                        <option key={d.name} value={d.name}>
-                          {diskLabel(d)}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-[11px] text-gray-500 mt-1 font-mono break-all">
-                      {selectedDisk} {disks.find((d) => d.name === selectedDisk)?.storage}
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1.5">Expand by (GB)</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={diskAddGb}
-                      onChange={(e) => setDiskAddGb(e.target.value)}
-                      className="input"
-                    />
-                    <p className="text-[11px] text-gray-500 mt-1">Disk resize is incremental and cannot be undone</p>
-                  </div>
-
-                  <button
-                    onClick={resizeDisk}
-                    disabled={diskSaving}
-                    className="w-full btn-primary rounded-lg py-2.5 text-sm font-medium"
-                  >
-                    {diskSaving ? 'Resizing...' : `Expand ${selectedDisk} by +${diskAddGb}G`}
-                  </button>
-
-                  <div className="pt-3 border-t border-gray-800">
-                    <p className="text-xs text-gray-400 mb-1.5">Remove a disk</p>
-                    <ul className="space-y-1.5">
-                      {disks.map((d) => {
-                        const blocker = diskRemoveBlocker(d, { vmid: vm.vmid, isRunning, canRemove: !!vm.canDelete });
-                        return (
-                          <li key={d.name} className="flex items-center justify-between gap-3 bg-gray-900/50 rounded-lg px-3 py-2">
-                            <span className="text-xs text-gray-300 truncate" title={`${d.name} ${d.storage}`}>{diskLabel(d)}</span>
-                            <span title={blocker || undefined}>
-                              <button
-                                type="button"
-                                onClick={() => removeDisk(d)}
-                                disabled={!!blocker || diskSaving}
-                                aria-label={`Remove ${d.name}`}
-                                className="text-[11px] px-2 py-1 rounded-md border border-red-700/50 text-red-400 hover:bg-red-900/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-                              >Remove</button>
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    <p className="text-[11px] text-gray-500 mt-1">The VM must be stopped and have no snapshots.</p>
-                  </div>
-                </>
+                <div>
+                  <ul className="space-y-1.5">
+                    {disks.map((d) => {
+                      const blocker = diskRemoveBlocker(d, { vmid: vm.vmid, isRunning, canRemove: !!vm.canDelete });
+                      return (
+                        <li key={d.name} className="flex items-center justify-between gap-3 bg-gray-900/50 rounded-lg px-3 py-2">
+                          <span className="text-xs text-gray-300 truncate" title={`${d.name} ${d.storage}`}>{diskLabel(d)}</span>
+                          <span title={blocker || undefined}>
+                            <button
+                              type="button"
+                              onClick={() => removeDisk(d)}
+                              disabled={!!blocker || diskSaving}
+                              aria-label={`Remove ${d.name}`}
+                              className="text-[11px] px-2 py-1 rounded-md border border-red-700/50 text-red-400 hover:bg-red-900/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                            >Remove</button>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="text-[11px] text-gray-500 mt-1">The VM must be stopped and have no snapshots.</p>
+                </div>
               )}
             </>
           )}

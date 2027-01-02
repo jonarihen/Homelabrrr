@@ -112,7 +112,8 @@ router.get('/:node/:vmid/status', async (req, res) => {
     // Lets the UI hide Delete from users who can see but not own the VM.
     const canDelete = await allowOp(req, node, vmid, 'vm.delete');
     try {
-      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', lease, canDelete });
+      const canGrowDisk = await allowOp(req, node, vmid, 'vm.disk.resize');
+      res.json({ ...(await getVMStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'qemu', lease, canDelete, canGrowDisk });
     } catch {
       res.json({ ...(await getLXCStatus(node, vmid)), ...nodeIdentity, hostName, vmid: parseInt(vmid, 10), type: 'lxc', lease, canDelete });
     }

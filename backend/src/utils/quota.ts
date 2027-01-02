@@ -262,7 +262,15 @@ export function diskSizeGb(value: unknown): number | null {
   return sizeToGb(String(value ?? '').match(/(?:^|,)size=(\d+(?:\.\d+)?[MGT])(?:,|$)/i)?.[1]);
 }
 
-/** Sizes of a VM's real disks (no CD-ROM / cloud-init / empty slots), plus how many lack a usable size. */
+/** Whether a drive in a VM config holds data: no CD-ROM, cloud-init drive or empty slot. */
+export function isDataDisk(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const [volume, ...options] = value.split(',');
+  // A storage pool can itself have "cloudinit" in its name.
+  return volume !== 'none' && !/(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(volume) && !options.includes('media=cdrom');
+}
+
+/** Sizes of a VM's real disks, plus how many lack a usable size. */
 function measureConfigDisks(config: Record<string, unknown>) {
   const disks = new Map<string, number>();
   let unmeasured = 0;
@@ -273,9 +281,7 @@ function measureConfigDisks(config: Record<string, unknown>) {
       unmeasured += 1;
       continue;
     }
-    const [volume, ...options] = value.split(',');
-    // A storage pool can itself have "cloudinit" in its name.
-    if (volume === 'none' || /(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(volume) || options.includes('media=cdrom')) continue;
+    if (!isDataDisk(value)) continue;
     const gb = diskSizeGb(value);
     if (gb === null || gb <= 0) unmeasured += 1;
     else disks.set(key, gb);

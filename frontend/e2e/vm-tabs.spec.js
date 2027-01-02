@@ -187,3 +187,31 @@ test('settings say what is missing, and hide what the user may not do', async ({
   await expect(page.getByText('ide2')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete VM' })).toHaveCount(0);
 });
+
+test('the owner grows a disk without the hardware right, and is told what it does not do', async ({ page }) => {
+  await openVm(page, '/settings', { vm: { canDelete: true, canGrowDisk: true } });
+  const sizes = [];
+  await page.route('**/api/provision/quota', (route) => route.fulfill({ json: { usage: { cores: 4, memoryGb: 4, diskGb: 32 }, limits: { maxCores: null, maxMemoryGb: null, maxStorageGb: 100 } } }));
+  await page.route('**/resize-disk', (route) => {
+    sizes.push(route.request().postDataJSON());
+    return sizes.length === 1 ? route.fulfill({ status: 403, json: { error: 'Storage quota exceeded: 32/100 GB allocated, request needs 168 GB more' } }) : route.fulfill({ json: { ok: true } });
+  });
+  await expect(page.getByRole('button', { name: 'Change hardware' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Grow disk scsi0' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Grow disk scsi0 of web-01' });
+  await expect(dialog.getByText('It has 32 GB now. Your storage quota has 68 GB left.')).toBeVisible();
+  await expect(dialog.getByText(/cannot be undone/)).toBeVisible();
+  await expect(dialog.getByText(/not the file system on it/)).toBeVisible();
+  await dialog.getByLabel('New size in GB').fill('200');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Storage quota exceeded');
+  // Smaller is not possible at all.
+  await dialog.getByLabel('New size in GB').fill('16');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  expect(sizes).toHaveLength(1);
+  await dialog.getByLabel('New size in GB').fill('64');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('scsi0 of web-01 now has 64 GB.')).toBeVisible();
+  expect(sizes.at(-1)).toEqual({ disk: 'scsi0', size: '64G' });
+});

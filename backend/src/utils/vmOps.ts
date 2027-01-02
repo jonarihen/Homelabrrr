@@ -76,8 +76,8 @@ export const VM_OP_TIERS = {
 };
 
 // Operations that additionally require the separate `can_edit_vm_hardware`
-// axis — even the VM's own assignee needs it (matching the existing
-// requirePermission('can_edit_vm_hardware') middleware on those routes).
+// axis. Even the VM's own assignee needs it, except to grow a disk: that takes
+// nothing away from the VM, and their storage quota is the limit.
 export const HARDWARE_OPS = new Set(['vm.hardware', 'vm.disk.resize', 'vm.disk.remove']);
 
 /**
@@ -105,7 +105,7 @@ export function canPerformVmOp(op, {
   if (!tier) return false; // unknown operation — fail closed
 
   // Independent axis, checked before the tier so it also binds the assignee.
-  if (HARDWARE_OPS.has(op) && !canEditHardware) return false;
+  if (HARDWARE_OPS.has(op) && !canEditHardware && !(op === 'vm.disk.resize' && isAssigned)) return false;
 
   if (isAssigned) return true;
 
