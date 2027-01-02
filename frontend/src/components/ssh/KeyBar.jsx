@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 // Characters are sent as they are, the rest by name (utils/touchKeys.js).
 const ROWS = [
   [['Esc', 'escape'], ['Tab', 'tab'], ['/'], ['|'], ['-'], ['···', '+more', 'More keys'], ['↑', 'up', 'Arrow up'], ['keyboard', '+keyboard', 'Show or hide the keyboard']],
-  [['Ctrl', '+ctrl'], ['Alt', '+alt'], ['^C', 'c', 'Ctrl+C', { ctrl: true }], ['Paste', '+paste'], ['~'], ['←', 'left', 'Arrow left'], ['↓', 'down', 'Arrow down'], ['→', 'right', 'Arrow right']],
+  [['Ctrl', '+ctrl'], ['Alt', '+alt'], ['Shift', '+shift'], ['^C', 'c', 'Ctrl+C', { ctrl: true }], ['Paste', '+paste'], ['←', 'left', 'Arrow left'], ['↓', 'down', 'Arrow down'], ['→', 'right', 'Arrow right']],
 ];
 const ctrl = (letter) => [`^${letter.toUpperCase()}`, letter, `Ctrl+${letter.toUpperCase()}`, { ctrl: true }];
 const MORE = [
-  ['⇧Tab', 'tab', 'Shift+Tab', { shift: true }], ['Home', 'home'], ['End', 'end'], ['PgUp', 'pageup', 'Page up'], ['PgDn', 'pagedown', 'Page down'], ['Del', 'delete', 'Delete'],
+  ['⇧Tab', 'tab', 'Shift+Tab', { shift: true }], ['~'], ['Home', 'home'], ['End', 'end'], ['PgUp', 'pageup', 'Page up'], ['PgDn', 'pagedown', 'Page down'], ['Del', 'delete', 'Delete'],
   ...['d', 'z', 'r', 'l', 'a', 'e', 'w', 'u'].map(ctrl),
   ...['\\', '`', '$', '&', '*', '>', '<', '{', '}', '[', ']', '=', '_', '"', "'", ';'].map((character) => [character]),
   ...Array.from({ length: 12 }, (_, i) => [`F${i + 1}`, `f${i + 1}`]),
@@ -21,7 +21,8 @@ const KEYBOARD = <svg aria-hidden="true" className="h-5 w-5" fill="none" stroke=
 const base = 'flex h-10 min-w-0 items-center justify-center font-mono text-[13px] text-gray-200 active:bg-gray-700';
 
 /**
- * The keys a phone keyboard does not have. `modifiers` is { ctrl, alt }, each
+ * The keys a phone keyboard does not have, or does not tell a page about, like
+ * Shift. `modifiers` is { ctrl, alt, shift }, each
  * 'off', 'once' (for the next key) or 'lock'. Nothing here takes the focus, or
  * the phone would close its keyboard at every tap.
  */
@@ -32,9 +33,9 @@ export default function KeyBar({ onKey, modifiers, onModifier, onPaste, onKeyboa
   const stop = () => { clearInterval(timer.current); clearTimeout(timer.current); timer.current = null; };
   useEffect(() => stop, []);
 
-  const commands = { '+more': () => setMore((value) => !value), '+keyboard': onKeyboard, '+paste': onPaste, '+ctrl': () => onModifier('ctrl'), '+alt': () => onModifier('alt') };
+  const commands = { '+more': () => setMore((value) => !value), '+keyboard': onKeyboard, '+paste': onPaste, '+ctrl': () => onModifier('ctrl'), '+alt': () => onModifier('alt'), '+shift': () => onModifier('shift') };
   const key = ([label, name = label, spoken = label, held]) => {
-    const state = modifiers[name.slice(1)]; // only for +ctrl and +alt
+    const state = modifiers[name.slice(1)]; // only for +ctrl, +alt and +shift
     const pressed = state ? state !== 'off' : name === '+more' ? more : name === '+keyboard' ? keyboard : undefined;
     const send = () => onKey(name, held);
     return (

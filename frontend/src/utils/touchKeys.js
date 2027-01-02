@@ -17,11 +17,14 @@ export function keySequence(key, { ctrl, alt, shift } = none, applicationCursor 
   return `\x1b${applicationCursor || /^f\d/.test(key) ? 'O' : '['}${letter}`;
 }
 
-/** Ctrl or Alt held on the key bar while the phone's own keyboard types `text`. */
-export function modifyText(text, { ctrl, alt } = none) {
-  if (!text || (!ctrl && !alt)) return text;
+/** Ctrl, Alt or Shift held on the key bar while the phone's own keyboard types `text`. */
+export function modifyText(text, { ctrl, alt, shift } = none) {
+  if (!text || (!ctrl && !alt && !shift)) return text;
   const [first] = text;
   let key = first;
+  // Terminals have no Shift+Enter. People expect a new line of it, and Ctrl+J is
+  // that in Codex and Claude Code, and plain Enter in a shell.
+  if (shift && !ctrl) key = first === '\r' && !alt ? '\n' : first.toUpperCase();
   if (ctrl) {
     if (/[a-z@[\\\]^_]/i.test(first)) key = String.fromCharCode(first.toUpperCase().charCodeAt(0) & 31);
     else if (first === ' ') key = '\0';
@@ -33,8 +36,7 @@ export function modifyText(text, { ctrl, alt } = none) {
 
 // A modifier on the key bar: a tap holds it for one key, a second tap locks it.
 export const nextModifier = (state) => ({ off: 'once', once: 'lock', lock: 'off' })[state || 'off'];
-export const heldModifiers = (states) => ({ ctrl: states.ctrl !== 'off', alt: states.alt !== 'off' });
-export const releaseOnce = (states) => (states.ctrl !== 'once' && states.alt !== 'once' ? states : {
-  ctrl: states.ctrl === 'once' ? 'off' : states.ctrl,
-  alt: states.alt === 'once' ? 'off' : states.alt,
-});
+export const NO_MODIFIERS = { ctrl: 'off', alt: 'off', shift: 'off' };
+const each = (states, change) => Object.fromEntries(Object.entries(states).map(([name, state]) => [name, change(state)]));
+export const heldModifiers = (states) => each(states, (state) => state !== 'off');
+export const releaseOnce = (states) => (Object.values(states).includes('once') ? each(states, (state) => (state === 'once' ? 'off' : state)) : states);

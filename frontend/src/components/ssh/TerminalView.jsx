@@ -61,8 +61,8 @@ const shorten = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
  * the id of the tmux session it shows, if it was opened as one. `away` means that
  * the connection broke off, but the shell is still there to come back to.
  *
- * On a touch screen it takes `takeModifiers`: Ctrl and Alt from the key bar, for
- * the next key. The key bar calls `press`, `paste` and `toggleKeyboard`.
+ * On a touch screen it takes `takeModifiers`: Ctrl, Alt and Shift from the key
+ * bar, for the next key. The key bar calls `press`, `paste` and `toggleKeyboard`.
  */
 export default function TerminalView({ ref, connection, channel, session, settings, active, focused = true, ended, away, onReconnect, onTitle, onActivity, takeModifiers, onFontSize, onWrite }) {
   const boxRef = useRef(null);
@@ -167,7 +167,7 @@ export default function TerminalView({ ref, connection, channel, session, settin
     const term = termRef.current;
     if (!term) return;
     const { ctrl, alt, shift } = { ...takeModifiers?.(), ...held };
-    const text = key.length === 1 ? modifyText(key, { ctrl, alt }) : keySequence(key, { ctrl, alt, shift }, term.modes.applicationCursorKeysMode);
+    const text = key.length === 1 ? modifyText(key, { ctrl, alt, shift }) : keySequence(key, { ctrl, alt, shift }, term.modes.applicationCursorKeysMode);
     if (text) term.input(text, true);
     typing.current?.refill();
   };
@@ -442,10 +442,25 @@ export default function TerminalView({ ref, connection, channel, session, settin
             setPicking('');
             const held = live.current.takeModifiers?.() || {};
             term.input(modifyText(keys, held), true);
-            return !!(held.ctrl || held.alt);
+            return !!(held.ctrl || held.alt || held.shift);
           },
           pasted: (text) => { if (live.current.active) term.paste(text); },
         });
+        // The link under a finger. The terminal looks links up when the mouse
+        // comes to another row, so go there from the next one; that also makes it
+        // look again at a row that has changed. Without bubbling, a program that
+        // follows the mouse hears nothing of this.
+        const screen = term.element.querySelector('.xterm-screen');
+        const linkAt = ({ x, y }) => {
+          const { bottom, cellHeight } = grid();
+          const look = (type, clientY) => screen.dispatchEvent(new MouseEvent(type, { clientX: x, clientY }));
+          look('mousemove', y + cellHeight < bottom ? y + cellHeight : y - cellHeight);
+          look('mousemove', y);
+          const uri = link;
+          look('mouseleave', y);
+          leave();
+          return uri;
+        };
         // Whatever a finger does not mean for us goes on as a mouse event.
         const mouse = (type, at, more) => term.element.dispatchEvent(new MouseEvent(type, { clientX: at.x, clientY: at.y, bubbles: true, cancelable: true, ...more }));
         let wheel = 0;
@@ -471,11 +486,8 @@ export default function TerminalView({ ref, connection, channel, session, settin
           tap: (at) => {
             setPicking('');
             if (term.hasSelection()) { term.clearSelection(); return; }
-            // Moving there first tells whether it is on a link.
-            mouse('mousemove', at);
-            const uri = link;
-            mouse('mouseleave', at, { bubbles: false });
-            if (uri) { leave(); openLink(uri); return; }
+            const uri = linkAt(at);
+            if (uri) { openLink(uri); return; }
             if (mouseReported()) { mouse('mousedown', at, { buttons: 1 }); mouse('mouseup', at); }
             live.current.openKeyboard();
           },

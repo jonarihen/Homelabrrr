@@ -28,17 +28,24 @@ export function trimUrl(url) {
 
 // Programs that draw their own screen break long lines themselves, so nothing
 // marks the next row as a continuation. Treat it as one when the address runs
-// into the right edge and the next row carries on like an address.
+// into the right edge and the next row carries on like an address. Many break
+// it earlier, after a slash or a hyphen: then the next piece up to such a place
+// must not have fitted any more, or they would have put it there.
+const PIECE = /^.*?(?:\/(?=[A-Za-z])|-|$)/;
 function continuation(previous, next, columnCount) {
   if (!next) return null;
   if (next.wrapped) {
     const match = new RegExp(`^()([${URL_CHARS}]+)`).exec(next.text);
     return match && { offset: 0, text: match[2] };
   }
-  const lastColumn = previous.columns[previous.text.trimEnd().length - 1] ?? 0;
-  if (lastColumn < columnCount - 3) return null;
+  const row = previous.text.trimEnd();
+  const lastColumn = previous.columns[row.length - 1] ?? 0;
   const match = CONTINUATION.exec(next.text);
   if (!match || /^https?:/i.test(match[2])) return null;
+  if (lastColumn < columnCount - 3) {
+    const piece = PIECE.exec(match[2])[0];
+    if (!/[/-]$/.test(row) || lastColumn + 1 + piece.length <= columnCount) return null;
+  }
   const alone = next.text.trimEnd().length === match[0].length;
   // A plain word that starts a longer line is the next word of the sentence.
   if (!alone && /^[A-Za-z]+[.,;:!?)]*$/.test(match[2])) return null;

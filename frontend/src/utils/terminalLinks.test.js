@@ -40,6 +40,16 @@ test('an address a program broke across rows itself is joined at the edge', () =
   assert.deepEqual(urls(get, 2, 31), []);
 });
 
+test('an address broken after a slash or hyphen is one link from every row, if the next piece had no room', () => {
+  const rows = ['Failed to open browser for https://github.com/', 'operators/store-app/', 'blob/1ae5780400e826e3e65a19b3c769917b9a383209/docs/', 'listening-experience.md#stopped-books: No valid', 'browsers detected.'];
+  const whole = 'https://github.com/operators/store-app/blob/1ae5780400e826e3e65a19b3c769917b9a383209/docs/listening-experience.md#stopped-books';
+  for (const y of [0, 1, 2, 3]) assert.deepEqual(urls(screen(...rows), y, 53), [whole], `row ${y}`);
+  assert.deepEqual(urls(screen(...rows), 4, 53), []);
+  // There was room for "src/", so this row starts something else.
+  assert.deepEqual(urls(screen('https://x.dev/a/', 'src/index.js'), 0, 80), ['https://x.dev/a/']);
+  assert.deepEqual(urls(screen('the docs are at https://x.dev/', 'and they are short'), 0, 32), ['https://x.dev/']);
+});
+
 test('the next line of a sentence is not glued to an address', () => {
   // Far from the edge: the line simply ended.
   assert.deepEqual(urls(screen('https://x.dev/a', 'b/c'), 0, 80), ['https://x.dev/a']);
