@@ -6,8 +6,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseCapture, parseLayout, parseScrolled,
-  parseSessions,
+  attachCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, listCommand, parseCapture, parseFolder, parseLayout,
+  parseScrolled, parseSessions,
 } from './tmux.ts';
 
 // A stand-in `tmux` that prints the arguments it received, one per line.
@@ -77,4 +77,10 @@ test('a capture says when a full-screen program is in the way', () => {
 test('only scrolling counts as scrolled back, also for a tmux that cannot name its mode', () => {
   for (const yes of ['1|copy-mode\n', '1|view-mode', '2|copy-mode', '1|']) assert.ok(parseScrolled(yes), yes);
   for (const no of ['0|\n', '0|copy-mode', '1|tree-mode', '1|clock-mode', '', '|']) assert.ok(!parseScrolled(no), no);
+});
+
+test('a folder is a whole path or nothing', () => {
+  assert.equal(parseFolder('/home/maja/My files \n'), '/home/maja/My files ');
+  assert.equal(parseFolder('\n'), '');
+  assert.equal(parseFolder('no such session\n'), '');
 });

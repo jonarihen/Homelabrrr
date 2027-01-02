@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import api from '../api.js';
 import { useConsoleSettings } from '../contexts/ConsoleSettingsContext.jsx';
+import { useConfirm } from '../contexts/FeedbackContext.jsx';
+import { UNSAVED_FILE } from '../hooks/useUnsavedChangesGuard.js';
 import { routeNode } from '../utils/nodeRef.js';
 import { CONNECTED, CONNECTING, CONNECTION_LOST, DISCONNECTED, canReconnect, isConnected } from '../utils/consoleStatus.js';
 import { isTouch, useKeyboardOpen, usePhone, useTouch } from '../utils/touchDevice.js';
@@ -30,8 +32,11 @@ const refused = (err) => !err.isAxiosError || (err.response && err.response.stat
  * and a file browser over the same login. `leading` and `trailing` are placed
  * in the toolbar, so a page needs no second bar of its own. A phone has room for
  * a single row: there `trailing` is left out, and `menu` adds to its actions.
+ * `files` goes to the file browser after signing in. `onUnsaved` hears whether a
+ * file is open there with changes that closing the console would lose.
  */
-export default function SSHSessionPanel({ vm, visible = true, leading, trailing, menu = [], workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest }) {
+export default function SSHSessionPanel({ vm, visible = true, leading, trailing, menu = [], workspace, workspaceId, onLayout, onStatus, focused = true, onActivity, tabRequest, files = false, onUnsaved }) {
+  const confirm = useConfirm();
   const { settings, update: updateSettings } = useConsoleSettings();
   const touch = useTouch();
   const phone = usePhone();
@@ -55,6 +60,8 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const [reconnecting, setReconnecting] = useState(false);
   const [tmux, setTmux] = useState({ installed: false, sessions: [] });
   const [sftp, setSftp] = useState({ token: null, connecting: false, error: '' });
+  const unsaved = useRef(false); // a file in the editor
+  const noteUnsaved = useCallback((value) => { unsaved.current = value; onUnsaved?.(value); }, [onUnsaved]);
   const [finding, setFinding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const terminals = useRef({});
@@ -233,9 +240,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     const mine = ++attempt.current;
     const current = () => mine === attempt.current;
     const fresh = async (notice) => {
-      setSftp({ token: null, connecting: false, error: '' });
+      // The files have a session of their own, so a text being edited can stay.
+      if (!unsaved.current) setSftp({ token: null, connecting: false, error: '' });
       setTabs((all) => (all.some((tab) => tab.id === 'main') ? all : [MAIN, ...all]));
-      setView((id) => (id === 'files' ? 'main' : id));
+      setView((id) => (id === 'files' && !unsaved.current ? 'main' : id));
       const token = await loginRef.current.mintToken();
       if (current()) start(token, { notice });
     };
@@ -265,7 +273,8 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   const setFontSize = useCallback((fontSize) => updateSettings({ fontSize }), [updateSettings]);
   const openWriting = useCallback(() => setWriting(true), []);
 
-  const changeDetails = () => {
+  const changeDetails = async () => {
+    if (unsaved.current && !await confirm(UNSAVED_FILE)) return;
     attempt.current += 1;
     loginRef.current = null;
     connectionRef.current?.end();
@@ -338,6 +347,13 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     }
     setView('files');
   };
+  const wantsFiles = useRef(files);
+  const startWithFiles = useEffectEvent(openFiles);
+  useEffect(() => {
+    if (!wantsFiles.current || !isConnected(status)) return;
+    wantsFiles.current = false;
+    startWithFiles();
+  }, [status]);
 
   if (!connection) {
     return (
@@ -366,6 +382,10 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
     const number = nextShell.current++;
     openTab({ kind: 'shell', title: `Shell ${number}`, number });
   };
+  // Only tmux knows where its terminal is. Nothing tells for a plain shell: its
+  // prompt could be that of another host or user.
+  const behindFiles = tabs.find((tab) => tab.id === lastTerminal.current);
+  const terminalFolder = connected && behindFiles?.session ? async () => (await connection.tmux('folder', { session: behindFiles.session })).folder : undefined;
   const toggleFiles = () => (view === 'files' ? setView(tabs.find((tab) => tab.id === lastTerminal.current)?.id ?? tabs[0].id) : openFiles());
   const copyItems = [
     { label: 'Last output', hint: 'What the last command printed', icon: 'M4 6h16M4 10h16M4 14h10M4 18h7', onSelect: () => terminals.current[view]?.copyPart('output') },
@@ -485,7 +505,7 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
             onWrite={openWriting}
           />
         ))}
-        {sftp.token && <div className={`absolute inset-0 bg-gray-950 ${view === 'files' ? '' : 'hidden'}`}><SFTPBrowser token={sftp.token} onReconnect={mintSftpToken} active={visible && view === 'files'} /></div>}
+        {sftp.token && <div className={`absolute inset-0 bg-gray-950 ${view === 'files' ? '' : 'hidden'}`}><SFTPBrowser vm={vm} token={sftp.token} onReconnect={mintSftpToken} active={visible && view === 'files'} focused={focused} onUnsaved={noteUnsaved} terminalFolder={terminalFolder} /></div>}
       </div>
 
       {touch && view !== 'files' && !(missing || (restoring && selected?.kind === 'tmux')) && (

@@ -7,8 +7,8 @@ import { log } from './logger.ts';
 import { OutputHistory, canHold, registerConsole, resumeConsole } from './consoleResume.ts';
 import { wasRevoked } from './consoleSockets.ts';
 import {
-  attachCommand, captureCommand, createCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand, leaveScrollCommand, listCommand,
-  parseCapture, parseLayout, parseScrolled, parseSessions, scrolledCommand,
+  attachCommand, captureCommand, createCommand, folderCommand, isTmuxSessionId, isTmuxSessionName, killCommand, layoutCommand,
+  leaveScrollCommand, listCommand, parseCapture, parseFolder, parseLayout, parseScrolled, parseSessions, scrolledCommand,
 } from './tmux.ts';
 
 // Decrypting a passphrase-protected key runs a deliberately slow KDF on the
@@ -99,6 +99,9 @@ export function createSshConnection({ host, port, username, privateKey, passphra
           return true;
         },
       });
+      // ssh2 writes a packet in two parts. Without this the second one waits for
+      // the server to confirm the first: 40 ms for every answer, or key typed.
+      conn.setNoDelay(true);
     } catch (err) {
       reject(err);
     }
@@ -157,6 +160,11 @@ async function runTmux(conn, msg) {
     const { code, output } = await runCommand(conn, ask ? scrolledCommand(msg.session) : leaveScrollCommand(msg.session));
     if (code !== 0) return { error: 'tmux did not answer. The session may have ended.' };
     return { scrolled: ask && parseScrolled(output) };
+  }
+  if (msg.action === 'folder') {
+    if (!isTmuxSessionId(msg.session)) return { error: 'Unknown tmux session' };
+    const { code, output } = await runCommand(conn, folderCommand(msg.session));
+    return code === 0 ? { folder: parseFolder(output) } : { error: 'tmux did not answer. The session may have ended.' };
   }
   if (msg.action === 'create') {
     if (!isTmuxSessionName(msg.name)) return { error: 'Use letters, digits, - and _ in the name (at most 50)' };

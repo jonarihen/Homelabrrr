@@ -43,6 +43,11 @@ export const captureCommand = (id: string) => inShell(
   `tmux display-message -p -t ${quote(id)} ${quote('#{alternate_on}')} && tmux capture-pane -p -J -S -${HISTORY_LINES} -t ${quote(id)}`,
 );
 
+// The folder the active pane is in: that of the program in front, as the kernel
+// has it, so not a guess from the prompt.
+export const folderCommand = (id: string) => inShell(`tmux display-message -p -t ${quote(id)} ${quote('#{pane_current_path}')}`);
+export const parseFolder = (output: string) => { const folder = output.replace(/\n$/, ''); return folder.startsWith('/') ? folder : ''; };
+
 export interface TmuxPane { left: number; top: number; right: number; bottom: number }
 
 /** Panes in rows and columns of the terminal, counted from 0. */

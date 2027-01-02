@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Writable } from 'node:stream';
+import { createHash } from 'node:crypto';
+import { Readable, Writable } from 'node:stream';
 import { request as httpRequest } from 'node:http';
 import { posix } from 'node:path';
 import express from 'express';
@@ -8,7 +9,7 @@ import request from 'supertest';
 import ssh2 from 'ssh2';
 import { requestContext } from '../utils/logger.ts';
 import { createTestDatabase } from '../testUtils/pgTestDb.ts';
-import { sessions, users, vmAssignments } from '../db/schema/index.ts';
+import { auditLog, sessions, users, vmAssignments } from '../db/schema/index.ts';
 
 process.env.SECRET_ENCRYPTION_KEY = '88'.repeat(32);
 const testDb = await createTestDatabase();
@@ -86,6 +87,8 @@ type Plan = {
   changeAtRead?: number;
   tempStatError?: boolean;
   umask?: number;
+  link?: string;
+  editDuringSave?: Buffer;
 };
 
 function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
@@ -127,6 +130,14 @@ function fixture(t: test.TestContext, plan: Plan = {}, existing = true) {
   };
 
   const sftp = {
+    on() {},
+    realpath(path: string, cb: (err: Error | null, path?: string) => void) {
+      queueMicrotask(() => cb(null, path === plan.link ? REMOTE_PATH : path));
+    },
+    createReadStream(path: string) {
+      if (plan.editDuringSave) files.set(path, plan.editDuringSave);
+      return Readable.from([files.get(path)!]);
+    },
     lstat(path: string, cb: (err: Error | null, attrs?: Metadata & { isFile(): boolean; isSymbolicLink(): boolean }) => void) {
       inspected.push(path);
       if (path === REMOTE_PATH) {
@@ -651,3 +662,90 @@ test('unexpected, oversized or excess form fields are refused', async (t) => {
   assert.equal(await rawUpload(t, `${part('token', 'a')}${part('path', '/tmp')}${part('replace', '1')}${part('path', '/etc')}--upload-boundary--\r\n`), 400);
 });
 
+
+// Saving from the editor: an upload that replaces, if the file is still the one that was opened.
+const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+function save(fields: Record<string, string>, path = REMOTE_PATH) {
+  const pending = request(app()).post('/api/sftp/save').field('token', TOKEN).field('path', path);
+  for (const [name, value] of Object.entries(fields)) pending.field(name, value);
+  return pending.attach('file', REPLACEMENT, 'file');
+}
+
+test('saving replaces the file that was opened, with its owner and mode, and is audited without its name', async (t) => {
+  const f = fixture(t);
+  await testDb.db.delete(auditLog);
+  const response = await save({ hash: sha256(ORIGINAL) });
+  assert.equal(response.status, 200);
+  // The hash is what the next save starts from.
+  assert.deepEqual(response.body, { ok: true, path: REMOTE_PATH, size: REPLACEMENT.length, hash: sha256(REPLACEMENT) });
+  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+  assert.equal(f.files.size, 1);
+  assert.deepEqual(f.events, ['chown', 'chmod', 'closed', 'renamed', 'ended']);
+  assert.deepEqual(f.metadata.get(REMOTE_PATH), { ...ORIGINAL_METADATA, size: REPLACEMENT.length, mtime: UPLOADER_METADATA.mtime });
+  let rows: Array<typeof auditLog.$inferSelect> = [];
+  for (let attempt = 0; attempt < 100 && !rows.length; attempt += 1) {
+    rows = await testDb.db.select().from(auditLog);
+    if (!rows.length) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(rows.map((row) => [row.action, row.target, row.detail]), [['sftp_save', 'host1~pve1/101', `pathDepth=3; bytes=${REPLACEMENT.length}`]]);
+});
+
+test('a file whose content changed since it was opened is not saved over, even with the same size and time', async (t) => {
+  const theirs = Buffer.from('original CONTENTS');
+  assert.equal(theirs.length, ORIGINAL.length);
+  const f = fixture(t, { editDuringSave: theirs });
+  const response = await save({ hash: sha256(ORIGINAL) });
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, 'SFTP_DESTINATION_CHANGED');
+  await waitFor(() => f.ends === 1);
+  assert.deepEqual(f.files.get(REMOTE_PATH), theirs);
+  assert.deepEqual(f.removed, f.opened);
+  assert.deepEqual(f.renamed, []);
+});
+
+test('a changed file is saved over when asked to', async (t) => {
+  const f = fixture(t, { editDuringSave: Buffer.from('theirs') });
+  assert.equal((await save({ replace: '1' })).status, 200);
+  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+});
+
+test('a file that is gone counts as changed, and comes back when asked to', async (t) => {
+  const f = fixture(t, {}, false);
+  const response = await save({ hash: sha256(ORIGINAL) });
+  assert.deepEqual([response.status, response.body.code], [409, 'SFTP_DESTINATION_CHANGED']);
+  assert.deepEqual(f.opened, []);
+  assert.equal((await save({ replace: '1' })).status, 200);
+  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+});
+
+test('saving through a link replaces the file behind it', async (t) => {
+  const link = '/etc/enabled/example.txt';
+  const f = fixture(t, { link });
+  const response = await save({ hash: sha256(ORIGINAL) }, link);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.path, REMOTE_PATH);
+  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+  assert.equal(f.files.has(link), false);
+});
+
+test('without the content it started from, saving only makes new files', async (t) => {
+  const f = fixture(t);
+  for (const fields of [{}, { replace: '0' }, { hash: '' }]) {
+    const response = await save(fields);
+    assert.deepEqual([response.status, response.body.code], [409, 'SFTP_DESTINATION_EXISTS']);
+  }
+  assert.equal((await request(app()).post('/api/sftp/upload').field('token', TOKEN).field('path', '/srv/files').field('hash', 'x').attach('file', REPLACEMENT, 'new')).status, 400, 'an upload takes no hash');
+  assert.deepEqual(f.opened, []);
+  f.files.delete(REMOTE_PATH);
+  f.metadata.delete(REMOTE_PATH);
+  assert.equal((await save({})).status, 200);
+  assert.deepEqual(f.files.get(REMOTE_PATH), REPLACEMENT);
+});
+
+test('a refused save leaves the file alone and says it was permission', async (t) => {
+  const f = fixture(t, { chownError: true });
+  const response = await save({ hash: sha256(ORIGINAL) });
+  assert.equal(response.body.code, 'SFTP_PERMISSION_DENIED');
+  await waitFor(() => f.ends === 1);
+  assertCleaned(f);
+});

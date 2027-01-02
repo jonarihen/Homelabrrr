@@ -268,9 +268,10 @@ test('tmux sessions are listed, created, ended and attached beside the shell', a
   assert.equal(ws.readyState, 1);
 });
 
-test('the panes and the history of a tmux session can be read', async (t) => {
+test('the panes, the history and the folder of a tmux session can be read', async (t) => {
   const euro = Buffer.from('x€');
   answer = (command) => (command.includes('list-panes') ? { code: 0, output: 'on|top\n0|0|79|19\n0|21|79|39\n' }
+    : command.includes('pane_current_path') ? { code: 0, output: '/srv/My site\n' }
     : command.includes('$2') ? { code: 1 } : { code: 0, output: `0\none  \n${euro.toString()}\n\n\n` });
   const { say, ws } = await openConsole(t);
   const ask = async (msg: Record<string, unknown>) => {
@@ -282,6 +283,8 @@ test('the panes and the history of a tmux session can be read', async (t) => {
   assert.deepEqual(await ask({ id: 2, action: 'capture', session: '$1' }), { type: 'tmux', id: 2, fullScreen: false, text: 'one\nx€' });
   assert.match((await ask({ id: 3, action: 'capture', session: '$2' })).error, /may have ended/);
   assert.match((await ask({ id: 4, action: 'capture', session: '$1; reboot' })).error, /Unknown/);
+  assert.equal((await ask({ id: 5, action: 'folder', session: '$1' })).folder, '/srv/My site');
+  assert.match((await ask({ id: 6, action: 'folder', session: '$1; reboot' })).error, /Unknown/);
 });
 
 test('the console can ask whether tmux is scrolled back, and leave that', async (t) => {

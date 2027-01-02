@@ -6,6 +6,12 @@ const entries = [
   { name: 'x.txt', type: 'file', size: 8 },
 ];
 
+// What can be done with one file is in the menu of its row.
+async function act(page, name, action) {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
 async function openFiles(page) {
   await page.route('**/api/auth/me', route => route.fulfill({ json: {
     id: 11, username: 'operator', isAdmin: false, twoFactorEnabled: true, require2fa: false, permissions: {},
@@ -53,7 +59,7 @@ for (const operation of ['ls', 'download', 'upload', 'mkdir', 'delete', 'rename'
     if (operation === 'ls') {
       await page.getByRole('button', { name: 'Refresh', exact: true }).click();
     } else if (operation === 'download') {
-      await page.getByRole('button', { name: 'Download', exact: true }).click();
+      await act(page, 'x.txt', 'Download');
     } else if (operation === 'upload') {
       await page.locator('input[type="file"]').setInputFiles([
         { name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('first') },
@@ -64,10 +70,10 @@ for (const operation of ['ls', 'download', 'upload', 'mkdir', 'delete', 'rename'
       await page.getByPlaceholder('New folder name').fill('new-folder');
       await page.getByRole('button', { name: 'Create', exact: true }).click();
     } else if (operation === 'delete') {
-      await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Delete', exact: true }).click();
+      await act(page, 'x.txt', 'Delete');
       await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     } else {
-      await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Rename', exact: true }).click();
+      await act(page, 'x.txt', 'Rename');
       await page.getByLabel('New name for x.txt').fill('renamed.txt');
       await page.keyboard.press('Enter');
     }
@@ -166,9 +172,9 @@ for (const oldMutationStatus of [200, 410]) {
       }
       await route.fulfill({ json: { path: body.path, entries } });
     });
-    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    await act(page, 'x.txt', 'Download');
     await downloadStarted.promise;
-    await page.getByRole('row').filter({ hasText: 'x.txt' }).getByRole('button', { name: 'Delete', exact: true }).click();
+    await act(page, 'x.txt', 'Delete');
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await deletionStarted.promise;
     await page.getByRole('button', { name: 'folder', exact: true }).click();
@@ -213,7 +219,7 @@ test('an old-token upload batch cannot send more files or refresh after reconnec
   ]);
   await uploadStarted.promise;
   await page.route('**/api/sftp/download?*', route => route.fulfill({ status: 410, json: expired }));
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await act(page, 'x.txt', 'Download');
   await expect(page.getByText('The file browser session expired. Reconnect to keep browsing.')).toBeVisible();
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click();
   await expect(page.getByText('The file browser session expired. Reconnect to keep browsing.')).toHaveCount(0);
@@ -229,7 +235,7 @@ test('an old-token upload batch cannot send more files or refresh after reconnec
 test('a revoked-access download stays on the portal without offering token reconnect', async ({ page }) => {
   const { connectBodies } = await openFiles(page);
   await page.route('**/api/sftp/download?*', route => route.fulfill({ status: 403, json: { error: 'Access denied' } }));
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await act(page, 'x.txt', 'Download');
   await expect(page.getByRole('alert')).toContainText('Access denied');
   await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(/\/ssh\/1~pve\/101$/);
@@ -252,6 +258,6 @@ test('a real portal-auth 401 from a Blob download still leaves for login', async
   await openFiles(page);
   await page.route('**/api/auth/me', route => route.fulfill({ status: 401, json: { error: 'Unauthorized' } }));
   await page.route('**/api/sftp/download?*', route => route.fulfill({ status: 401, json: { error: 'Unauthorized' } }));
-  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  await act(page, 'x.txt', 'Download');
   await expect(page).toHaveURL(/\/login$/);
 });

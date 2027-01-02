@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+import { Socket } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import ssh2 from 'ssh2';
@@ -34,6 +35,8 @@ let plan: Record<string, { code: number; message?: string }> = {};
 /** Per-event replies that replace the status answer (used to serve real file data). */
 let replies: Record<string, (sftp: any, reqid: number, ...args: any[]) => void> = {};
 let liveConnections = 0;
+let signIns = 0;
+let lastClient;
 let authDelayMs = 0;
 let transportFailure: { category: string; name: string; code: string } | undefined;
 const originalConnect = ssh2.Client.prototype.connect;
@@ -65,6 +68,8 @@ const hostFingerprint = `SHA256:${createHash('sha256')
 
 const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
   liveConnections += 1;
+  signIns += 1;
+  lastClient = client;
   let closed = false;
   client.on('close', () => { closed = true; liveConnections -= 1; });
   client.on('error', () => { /* the route hangs up mid-session on failure */ });
@@ -291,6 +296,118 @@ test('listing, mkdir and delete succeed, even when the guest never acknowledges 
   assert.deepEqual(listing.body.entries.map((entry) => entry.name), ['notes.txt']);
   assert.equal((await request(app()).post('/api/sftp/mkdir').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
   assert.equal((await request(app()).post('/api/sftp/delete').send({ token: TOKEN, path: '/tmp/new' })).status, 200);
+  replies = {};
+});
+
+const keepSession = (token = 'reuse-token') => { sftpSessions.set(token, { ...sftpSessions.get(TOKEN)!, kept: undefined }); return token; };
+const ok = (sftp, id) => sftp.status(id, STATUS_CODE.OK);
+const mkdir = (token) => request(app()).post('/api/sftp/mkdir').send({ token, path: '/tmp/new' });
+
+test('operations after one that worked use its connection, and it ends with the session', async () => {
+  sftpSessions.get(TOKEN)!.kept?.conn.end();
+  await waitForConnectionsToClose();
+  const token = keepSession();
+  replies = { MKDIR: ok, RMDIR: (sftp, id) => sftp.status(id, STATUS_CODE.PERMISSION_DENIED) };
+  const before = signIns;
+  for (let i = 0; i < 4; i += 1) assert.equal((await mkdir(token)).status, 200);
+  assert.equal(signIns, before + 1);
+  assert.equal(liveConnections, 1);
+  // At the same time each needs its own, and only one stays.
+  replies.MKDIR = (sftp, id) => { setTimeout(() => ok(sftp, id), 200); };
+  await Promise.all([mkdir(token), mkdir(token), mkdir(token)]);
+  assert.equal(signIns, before + 3);
+  for (let attempt = 0; attempt < 100 && liveConnections > 1; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(liveConnections, 1);
+  replies.MKDIR = ok;
+  // One that failed is not trusted any further.
+  assert.equal((await request(app()).post('/api/sftp/delete').send({ token, path: '/x', isDirectory: true })).status, 403);
+  await waitForConnectionsToClose();
+  await mkdir(token);
+  assert.equal(liveConnections, 1);
+  sftpSessions.delete(token); // what logging out, losing the VM or a deleted user do
+  await waitForConnectionsToClose();
+  replies = {};
+});
+
+test('requests are not held back to be sent together', async (t) => {
+  const noDelay = t.mock.method(Socket.prototype, 'setNoDelay');
+  const token = keepSession();
+  replies = { MKDIR: ok };
+  assert.equal((await mkdir(token)).status, 200);
+  const ours = noDelay.mock.calls.filter((call) => (call.this as Socket).remotePort === port);
+  assert.deepEqual(ours.map((call) => call.arguments[0]), [true]);
+  sftpSessions.delete(token);
+  await waitForConnectionsToClose();
+  replies = {};
+});
+
+test('a kept connection that the server ended is not used again', async () => {
+  const token = keepSession();
+  replies = { MKDIR: ok };
+  assert.equal((await mkdir(token)).status, 200);
+  const before = signIns;
+  lastClient.end();
+  await waitForConnectionsToClose();
+  assert.equal(sftpSessions.get(token)!.kept, undefined);
+  assert.equal((await mkdir(token)).status, 200);
+  assert.equal(signIns, before + 1);
+  sftpSessions.delete(token);
+  await waitForConnectionsToClose();
+  replies = {};
+});
+
+test('a listing says where links lead', async () => {
+  const token = keepSession();
+  const at = (mode, size) => ({ mode, size, uid: 0, gid: 0, atime: 0, mtime: 7 });
+  const link = (filename) => ({ filename, longname: '', attrs: at(0o120777, 4) });
+  let reads = 0;
+  replies = {
+    REALPATH: (sftp, id) => sftp.name(id, [{ filename: '/srv', longname: '', attrs: {} }]),
+    OPENDIR: (sftp, id) => sftp.handle(id, Buffer.from('h')),
+    READDIR: (sftp, id) => (reads++ ? sftp.status(id, STATUS_CODE.EOF) : sftp.name(id, [link('bin'), link('site.conf'), link('broken')])),
+    STAT: (sftp, id, path) => {
+      if (path === '/srv/bin') return sftp.attrs(id, at(0o040755, 4096));
+      if (path === '/srv/site.conf') return sftp.attrs(id, at(0o100644, 812));
+      return sftp.status(id, STATUS_CODE.NO_SUCH_FILE);
+    },
+    CLOSE: ok,
+  };
+  const { body } = await request(app()).post('/api/sftp/ls').send({ token, path: '/srv' });
+  assert.deepEqual(body.entries.map(({ name, type, target, size }) => [name, type, target, size]), [
+    ['bin', 'symlink', 'directory', 4096], ['broken', 'symlink', undefined, 4], ['site.conf', 'symlink', 'file', 812],
+  ]);
+  sftpSessions.delete(token);
+  await waitForConnectionsToClose();
+  replies = {};
+});
+
+test('a small file is read with its hash, and only a regular one up to the limit', async () => {
+  const token = keepSession();
+  const content = Buffer.from('port = 8080\n');
+  const state = { mode: 0o100644, size: 0 }; // as /proc has it: made up while it is read
+  replies = {
+    STAT: (sftp, id) => sftp.attrs(id, { ...state, uid: 0, gid: 0, atime: 0, mtime: 0 }),
+    OPEN: (sftp, id) => sftp.handle(id, Buffer.from('h')),
+    READ: (sftp, id, _handle, offset) => (offset < content.length ? sftp.data(id, content.subarray(offset)) : sftp.status(id, STATUS_CODE.EOF)),
+    CLOSE: ok,
+  };
+  const read = (max?: number) => request(app()).post('/api/sftp/read').send({ token, path: '/etc/app.conf', max }).buffer(true).parse((res, done) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    res.on('end', () => done(null, Buffer.concat(chunks)));
+  });
+  const response = await read();
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, content);
+  assert.equal(response.headers['x-file-hash'], createHash('sha256').update(content).digest('hex'));
+  assert.match(response.headers['content-type'], /octet-stream/);
+  const refusal = async (pending) => { const { status, body } = await pending; return [status, JSON.parse(body).code]; };
+  assert.deepEqual(await refusal(read(5)), [413, 'SFTP_FILE_TOO_LARGE']);
+  state.size = 1e12;
+  assert.deepEqual(await refusal(read()), [413, 'SFTP_FILE_TOO_LARGE']);
+  state.mode = 0o010644; // a pipe
+  assert.deepEqual(await refusal(read()), [400, 'SFTP_NOT_A_FILE']);
+  sftpSessions.delete(token);
   await waitForConnectionsToClose();
   replies = {};
 });
