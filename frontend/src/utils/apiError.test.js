@@ -93,3 +93,10 @@ test('href labels match the hrefs the backend emits', () => {
   assert.equal(errorHrefLabel('/admin/firewalls'), 'Firewalls');
   assert.equal(errorHrefLabel('/somewhere/else'), 'settings');
 });
+
+test('the limits it would take survive, also when the result is normalized once more', () => {
+  const needs = { userId: 7, storageGb: 300 };
+  const once = normalizeApiError({ response: { data: { error: 'Storage quota exceeded', needs } } });
+  assert.deepEqual(once.needs, needs);
+  assert.deepEqual(normalizeApiError(once).needs, needs);
+});

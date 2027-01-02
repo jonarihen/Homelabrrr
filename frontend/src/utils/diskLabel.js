@@ -6,13 +6,22 @@ export function diskLabel(d) {
   return `${slot} · ${store} · ${d.size}`;
 }
 
+/** "32G" in GB, or null for a size nobody can read. */
+export function sizeInGb(size) {
+  const m = /^(\d+(?:\.\d+)?)([KMGT])$/i.exec(size || '');
+  return m ? Number(m[1]) * { K: 1 / 1024 / 1024, M: 1 / 1024, G: 1, T: 1024 }[m[2].toUpperCase()] : null;
+}
+
+// Proxmox resizes the drives of a VM, not its EFI disk or a container's volumes.
+export const canGrow = (disk) => /^(scsi|virtio|sata|ide)\d+$/.test(disk.name) && sizeInGb(disk.size) !== null;
+
 // The VM's disks from its configuration: no CD drives, and not the small drive that
 // hands cloud-init its settings (a storage may have "cloudinit" in its name, too).
 export function vmDisks(config) {
   const boot = bootDiskKeys(config);
   return Object.entries(config || {})
     .filter(([key, value]) => /^(scsi|virtio|sata|ide|efidisk|tpmstate|rootfs|mp)\d*$/.test(key) && typeof value === 'string')
-    .map(([name, value]) => ({ name, value, storage: value.split(',')[0], size: value.match(/size=(\d+[A-Z]?)/i)?.[1] || '—', boot: boot.has(name) }))
+    .map(([name, value]) => ({ name, value, storage: value.split(',')[0], size: value.match(/(?:^|,)size=(\d+(?:\.\d+)?[A-Z]?)/i)?.[1] || '—', boot: boot.has(name) }))
     .filter(({ value, storage }) => !value.split(',').includes('media=cdrom') && storage !== 'none' && !/(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(storage))
     .map(({ value: _value, ...disk }) => disk);
 }

@@ -8,7 +8,8 @@ import { httpError } from './httpError.ts';
 
 const GB = 1024 ** 3;
 
-const quotaError = (message: string) => httpError(403, message);
+// `needs` is what the limits would have to be, so that the page can offer to ask for it.
+const quotaError = (message: string, needs: Record<string, number>) => Object.assign(httpError(403, message), { needs });
 
 export interface ResourceUsage {
   cores: number;
@@ -228,20 +229,25 @@ export async function assertUserQuota(
 
   const usage = await getUserResourceUsage(userId, database, liveVms, diskFloor);
   const addMemoryGb = addMemoryMb / 1024;
+  const needs: Record<string, number> = { userId };
+  const over = (key: string, limit: number | null, total: number) => { if (limit != null && total > limit) needs[key] = Math.ceil(total); };
+  over('cores', quota.maxCores, usage.cores + addCores);
+  over('memoryGb', quota.maxMemoryGb, usage.memoryGb + addMemoryGb);
+  over('storageGb', quota.maxStorageGb, usage.diskGb + addDiskGb);
 
   if (quota.maxCores != null && usage.cores + addCores > quota.maxCores) {
     throw quotaError(
-      `CPU quota exceeded: ${usage.cores}/${quota.maxCores} cores allocated, request needs ${addCores} more`
+      `CPU quota exceeded: ${usage.cores}/${quota.maxCores} cores allocated, request needs ${addCores} more`, needs,
     );
   }
   if (quota.maxMemoryGb != null && usage.memoryGb + addMemoryGb > quota.maxMemoryGb) {
     throw quotaError(
-      `Memory quota exceeded: ${usage.memoryGb}/${quota.maxMemoryGb} GB allocated, request needs ${Math.round(addMemoryGb * 10) / 10} GB more`
+      `Memory quota exceeded: ${usage.memoryGb}/${quota.maxMemoryGb} GB allocated, request needs ${Math.round(addMemoryGb * 10) / 10} GB more`, needs,
     );
   }
   if (quota.maxStorageGb != null && usage.diskGb + addDiskGb > quota.maxStorageGb) {
     throw quotaError(
-      `Storage quota exceeded: ${usage.diskGb}/${quota.maxStorageGb} GB allocated, request needs ${addDiskGb} GB more`
+      `Storage quota exceeded: ${usage.diskGb}/${quota.maxStorageGb} GB allocated, request needs ${addDiskGb} GB more`, needs,
     );
   }
 }
@@ -259,10 +265,18 @@ export function cloneDiskAllocation(config: Record<string, unknown>, requestedGb
 
 /** GB from a PVE disk config value ("local:vm-1-disk-0,size=32G"), or null. */
 export function diskSizeGb(value: unknown): number | null {
-  return sizeToGb(String(value ?? '').match(/(?:^|,)size=(\d+(?:\.\d+)?[MGT])(?:,|$)/i)?.[1]);
+  return sizeToGb(String(value ?? '').match(/(?:^|,)size=(\d+(?:\.\d+)?[KMGT])(?:,|$)/i)?.[1]);
 }
 
-/** Sizes of a VM's real disks (no CD-ROM / cloud-init / empty slots), plus how many lack a usable size. */
+/** Whether a drive in a VM config holds data: no CD-ROM, cloud-init drive or empty slot. */
+export function isDataDisk(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const [volume, ...options] = value.split(',');
+  // A storage pool can itself have "cloudinit" in its name.
+  return volume !== 'none' && !/(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(volume) && !options.includes('media=cdrom');
+}
+
+/** Sizes of a VM's real disks, plus how many lack a usable size. */
 function measureConfigDisks(config: Record<string, unknown>) {
   const disks = new Map<string, number>();
   let unmeasured = 0;
@@ -273,9 +287,7 @@ function measureConfigDisks(config: Record<string, unknown>) {
       unmeasured += 1;
       continue;
     }
-    const [volume, ...options] = value.split(',');
-    // A storage pool can itself have "cloudinit" in its name.
-    if (volume === 'none' || /(?:^|[:/])(?:vm-\d+-)?cloudinit(?:\.\w+)?$/.test(volume) || options.includes('media=cdrom')) continue;
+    if (!isDataDisk(value)) continue;
     const gb = diskSizeGb(value);
     if (gb === null || gb <= 0) unmeasured += 1;
     else disks.set(key, gb);
@@ -289,12 +301,13 @@ export function configDiskGb(config: Record<string, unknown>): { diskGb: number;
   return { diskGb: [...disks.values()].reduce((sum, size) => sum + size, 0), complete: unmeasured === 0 };
 }
 
-/** Parse a PVE disk size string ("32G", "512M", "1T") to GB. */
+/** Parse a PVE disk size string ("32G", "512M", "1T") to GB. Imported disks often have odd sizes in K. */
 export function sizeToGb(value: unknown): number | null {
-  const m = String(value ?? '').match(/^(\d+(?:\.\d+)?)([MGT])$/i);
+  const m = String(value ?? '').match(/^(\d+(?:\.\d+)?)([KMGT])$/i);
   if (!m) return null;
   const n = parseFloat(m[1]);
   const unit = m[2].toUpperCase();
+  if (unit === 'K') return n / 1024 / 1024;
   if (unit === 'M') return n / 1024;
   if (unit === 'T') return n * 1024;
   return n;

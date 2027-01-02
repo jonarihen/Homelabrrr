@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import Layout from '../components/Layout.jsx';
 import PrereqCallout from '../components/PrereqCallout.jsx';
 import ErrorCallout from '../components/ErrorCallout.jsx';
+import AskButton from '../components/requests/AskButton.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import api from '../api.js';
@@ -49,7 +50,10 @@ function QuotaBanner({ quota }) {
 
   return (
     <div className="bg-gray-900 border border-gray-800 rounded-2xl px-5 py-4">
-      <p className="text-[11px] uppercase tracking-[0.22em] text-gray-500 mb-3">Your resource quota</p>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium text-gray-100">Your limits</p>
+        <AskButton kind="quota">Ask for a higher limit</AskButton>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {rows.map(row => {
           const pct = Math.min(100, Math.round((row.used / row.limit) * 100));
@@ -121,8 +125,9 @@ export default function ProvisionPage() {
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-8 text-center">
             <p className="text-white font-semibold">Provisioning access required</p>
             <p className="text-sm text-gray-500 mt-2">
-              Ask an admin to grant provisioning access if you need to create VMs through the portal.
+              An administrator has to allow your account to create VMs.
             </p>
+            <div className="mt-4"><AskButton kind="right" wanted={{ right: 'can_provision' }} buttonKind="primary">Ask to create VMs</AskButton></div>
           </div>
         </div>
       </Layout>
@@ -399,7 +404,7 @@ function VlanField({ vlans, isAdmin, value, onChange }) {
         card={false}
         title="No VLAN assigned to your account"
         detail="Every VM you deploy has to be placed on one of your VLANs."
-        fallback="Ask an admin to assign you a VLAN."
+        ask={{ kind: 'access', wanted: { what: 'network' }, label: 'Ask for a network' }}
       />
     );
   }
@@ -676,7 +681,7 @@ function CloudImageForm({ onStarted, lease }) {
         detail="Deploying from a cloud image needs one downloaded onto a Proxmox storage as import content first. Only images that finished downloading show up here."
         to={canManageTemplates ? '/admin/templates' : undefined}
         actionLabel="Add a cloud image"
-        fallback="Ask an admin to download a cloud image under Admin → Templates → Cloud Images."
+        ask={{ kind: 'other', wanted: { subject: 'A cloud image to create VMs from' }, label: 'Ask for an image' }}
       />
     );
   }
@@ -991,7 +996,7 @@ function CloneForm({ onStarted, lease }) {
         detail="Cloning needs a Proxmox VM registered as an enabled template in the portal. A template that exists in Proxmox but was never registered here will not appear."
         to={canManageTemplates ? '/admin/templates' : undefined}
         actionLabel="Register a template"
-        fallback="Ask an admin to register a VM template under Admin → Templates."
+        ask={{ kind: 'other', wanted: { subject: 'A template to create VMs from' }, label: 'Ask for a template' }}
       />
     );
   }

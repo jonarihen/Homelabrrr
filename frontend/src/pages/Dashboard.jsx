@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import AskForVm from '../components/requests/AskForVm.jsx';
 import Layout from '../components/Layout.jsx';
 import VMCard from '../components/VMCard.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
@@ -523,7 +524,8 @@ export default function Dashboard() {
             ) : (
               <>
                 <p className="text-sm text-gray-400 mt-1">An administrator can assign you a VM, or let you create your own.</p>
-                <p className="text-sm text-gray-400 mt-1">Until then, you can <Link to="/ssh-keys" className="text-orange-400 hover:text-orange-300">add the SSH key</Link> you will sign in with.</p>
+                <AskForVm className="mt-4 justify-center" />
+                <p className="text-sm text-gray-400 mt-4">Until then, you can <Link to="/ssh-keys" className="text-orange-400 hover:text-orange-300">add the SSH key</Link> you will sign in with.</p>
               </>
             )}
           </div>

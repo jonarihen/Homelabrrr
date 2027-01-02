@@ -120,6 +120,7 @@ function messageOf(err) {
 export function errorPayload(err, status = resolveErrorStatus(err), context) {
   if (status < 500 && isPortalAuthoredError(err)) {
     const payload = { error: messageOf(err) || 'Request failed' };
+    if (err?.needs) payload.needs = err.needs; // utils/quota.ts
     if (err?.name === 'ValidationError') {
       payload.code = String(err.code || 'VALIDATION_ERROR').slice(0, 64);
       if (err.field) payload.field = String(err.field).slice(0, 128);

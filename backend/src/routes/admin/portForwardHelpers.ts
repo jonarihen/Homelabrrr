@@ -1,14 +1,15 @@
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, inArray } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
-import { users, vmAssignments, vmSshConfigs, vlans, userVlans, firewallVlanSync } from '../../db/schema/index.ts';
+import { publicIpAssignments, pveHosts, users, vmAssignments, vmDetectedIps, vmSshConfigs, vlans, userVlans, firewallVlanSync } from '../../db/schema/index.ts';
 import { getAllVMs, getLXCConfig, getVMConfig } from '../../proxmox.ts';
 import { createClient } from '../../fortigate.ts';
 import { userCanAccessVm } from '../../utils/vmAccess.ts';
 import { userHasPermission } from '../../utils/permissions.ts';
-import { buildPortForwardTargets, dhcpAddressFor } from '../../utils/portForwardTargets.ts';
+import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
+import { buildPortForwardTargets, dhcpAddressFor, dhcpHolders } from '../../utils/portForwardTargets.ts';
 import { parseVmNetworkInterfaces } from '../../utils/detectedIps.ts';
 import { userVlanCidrs } from '../../utils/vlanSubnets.ts';
-import { explicitlyAssignedAddresses } from '../../services/sshTargetPolicy.ts';
+import { explicitlyAssignedAddresses, standsFor } from '../../services/sshTargetPolicy.ts';
 import { canManageAllPortForwards } from './shared.ts';
 
 export async function getScopedFirewallSyncs(userId, firewallId, unrestricted = false) {
@@ -61,10 +62,9 @@ export async function getScopedPortForwardTargets(req, fw) {
   const accessibleVms = vms.filter((_vm, i) => accessChecks[i]);
   const accessibleKeys = accessibleVms.map(vm => `${vm.nodeRef || vm.node}/${vm.vmid}`);
 
-  // A VM with an SSH host needs its config for the VLAN tag. A VM without one
-  // needs it too when any VLAN is synced here: its net0 MAC + tag is how the
-  // firewall's DHCP reservation/lease is found. With no synced VLAN, a VM
-  // without an SSH host is `no_ip` regardless, so its config is not fetched.
+  // The config has the VLAN tag and the MAC of net0, which is how the firewall's
+  // DHCP reservation/lease is found. With no synced VLAN, a VM without an SSH
+  // host is `no_ip` regardless, so its config is not fetched.
   const sshKeys = new Set(sshConfigs.filter(c => String(c.host || '').trim()).map(c => `${c.node}/${c.vmid}`));
   const rawVmCounts = new Map();
   for (const vm of vms) {
@@ -78,63 +78,91 @@ export async function getScopedPortForwardTargets(req, fw) {
   };
   const configTargets = accessibleVms.filter(vm => vlanSyncs.length > 0 || hasSshHost(vm));
 
+  const cardsOf = async (vm) => parseVmNetworkInterfaces(await (vm.type === 'lxc' ? getLXCConfig : getVMConfig)(vm.nodeRef || vm.node, vm.vmid));
   const configResults = await Promise.allSettled(
     configTargets.map(async vm => {
       const routeNode = vm.nodeRef || vm.node;
       try {
-        const cfg = await (vm.type === 'lxc' ? getLXCConfig : getVMConfig)(routeNode, vm.vmid);
-        const net0 = parseVmNetworkInterfaces(cfg).find(n => n.name === 'net0');
-        return { key: `${routeNode}/${vm.vmid}`, vlanTag: net0?.vlanTag ?? null, mac: net0?.mac || '' };
+        const cards = await cardsOf(vm);
+        const net0 = cards.find(n => n.name === 'net0');
+        return { key: `${routeNode}/${vm.vmid}`, vlanTag: net0?.vlanTag ?? null, mac: net0?.mac || '', macs: cards.map(n => n.mac).filter(Boolean) };
       } catch {
-        return { key: `${routeNode}/${vm.vmid}`, vlanTag: null, mac: '' };
+        return { key: `${routeNode}/${vm.vmid}`, vlanTag: null, mac: '', macs: [] };
       }
     })
   );
 
   const vlanTagMap = new Map();
   const macMap = new Map();
+  const macs = new Map();
   for (const result of configResults) {
     if (result.status === 'fulfilled') {
       vlanTagMap.set(result.value.key, result.value.vlanTag);
       macMap.set(result.value.key, result.value.mac);
+      macs.set(result.value.key, result.value.macs);
     }
   }
 
-  // Firewall DHCP stands in for a missing SSH host. One fetch per page load,
-  // only when some VM actually needs it; an unreachable firewall just leaves
-  // those VMs at `no_ip`.
+  // The firewall's DHCP is the first source of an address. One fetch per page load;
+  // an unreachable firewall leaves the VMs at what the portal has on record.
   const interfaceByTag = new Map(vlanSyncs.map(s => [s.vlan_tag, s.interface_name]));
-  const needDhcp = accessibleVms.filter(vm => {
+  const onSyncedVlan = accessibleVms.filter(vm => {
     const key = `${vm.nodeRef || vm.node}/${vm.vmid}`;
-    return macMap.get(key) && interfaceByTag.has(vlanTagMap.get(key)) && !hasSshHost(vm);
+    return macMap.get(key) && interfaceByTag.has(vlanTagMap.get(key));
   });
   const dhcpIps = new Map();
-  if (needDhcp.length) {
+  let holders = [];
+  if (onSyncedVlan.length) {
     // Each source fails on its own, so reservations still count if the lease monitor is down.
     let servers = [];
     let leases = [];
     try {
       const client = createClient(fw);
       [servers, leases] = await Promise.all([client.getDhcpServers().catch(() => []), client.getDhcpLeases().catch(() => [])]);
-    } catch { /* no client: every VM stays at `no_ip` */ }
-    for (const vm of needDhcp) {
+    } catch { /* no client: only what the portal has on record */ }
+    holders = dhcpHolders(servers, leases);
+    for (const vm of onSyncedVlan) {
       const key = `${vm.nodeRef || vm.node}/${vm.vmid}`;
       const found = dhcpAddressFor({ mac: macMap.get(key), interfaceName: interfaceByTag.get(vlanTagMap.get(key)), servers, leases });
       if (found) dhcpIps.set(key, found);
     }
   }
 
+  // Everything the portal knows about who has the saved addresses.
+  const saved = [...new Set(sshConfigs.map(c => String(c.host || '').trim()).filter(Boolean))];
+  // Only those of this firewall: another one leads to a card in another network.
+  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid }).from(publicIpAssignments).where(eq(publicIpAssignments.firewall_id, fw.id));
+  const [{ hosts }] = await db.select({ hosts: count() }).from(pveHosts);
+  const known = [
+    ...sshConfigs.map(c => ({ ip: String(c.host || '').trim(), node: c.node, vmid: c.vmid })),
+    ...(saved.length ? await db.select({ ip: vmDetectedIps.ip, node: vmDetectedIps.node, vmid: vmDetectedIps.vmid }).from(vmDetectedIps).where(inArray(vmDetectedIps.ip, saved)) : []),
+    ...assignedIps,
+  ];
+  // Two isolated networks may use the same addresses. A claim is no conflict when every
+  // card of its VM is on a VLAN of another firewall only. Anything unclear stays one.
+  const synced = await db.select({ firewallId: firewallVlanSync.firewall_id, tag: vlans.tag }).from(firewallVlanSync).innerJoin(vlans, eq(vlans.id, firewallVlanSync.vlan_id));
+  const tagsHere = new Set(synced.filter(s => s.firewallId === fw.id).map(s => s.tag));
+  const tagsElsewhere = new Set(synced.map(s => s.tag).filter(tag => !tagsHere.has(tag)));
+  const isElsewhere = async (claim) => {
+    const found = vms.filter(vm => Number(vm.vmid) === Number(claim.vmid) && nodeLookupCandidates(vm.nodeRef || vm.node).includes(claim.node));
+    if (found.length !== 1) return false;
+    const cards = await cardsOf(found[0]).catch(() => []);
+    return cards.length > 0 && cards.every(card => tagsElsewhere.has(Number(card.vlanTag)));
+  };
+  const shared = (claim) => known.some(other => other.ip === claim.ip && !(other.node === claim.node && other.vmid === claim.vmid));
+  const claims = (await Promise.all(known.map(async claim => (tagsElsewhere.size && shared(claim) && await isElsewhere(claim) ? null : claim)))).filter(claim => claim !== null);
+
   // Restricted users publish only into their own VLAN networks or onto an
   // address an admin assigned to the VM — the browser-SSH trust model.
   let trustedNetworks = null;
   const trustedAddresses = new Map();
-  if (!unrestricted) {
-    trustedNetworks = await userVlanCidrs(db, req.session.userId);
-    await Promise.all(accessibleVms.map(async (vm) => {
-      const routeNode = vm.nodeRef || vm.node;
-      trustedAddresses.set(`${routeNode}/${vm.vmid}`, await explicitlyAssignedAddresses(req.session.userId, routeNode, vm.vmid));
-    }));
-  }
+  if (!unrestricted) trustedNetworks = await userVlanCidrs(db, req.session.userId);
+  await Promise.all(accessibleVms.map(async (vm) => {
+    const routeNode = vm.nodeRef || vm.node;
+    trustedAddresses.set(`${routeNode}/${vm.vmid}`, unrestricted
+      ? assignedIps.filter(a => a.vmid === Number(vm.vmid) && standsFor(a, routeNode, hosts)).map(a => a.ip)
+      : await explicitlyAssignedAddresses(req.session.userId, routeNode, vm.vmid, fw.id));
+  }));
 
   return buildPortForwardTargets({
     vms,
@@ -151,6 +179,9 @@ export async function getScopedPortForwardTargets(req, fw) {
     dhcpIps,
     trustedNetworks,
     trustedAddresses,
+    claims,
+    holders,
+    macs,
   });
 }
 

@@ -372,7 +372,7 @@ export default function VMPage() {
             onWindow={openConsole} page={consolePage}
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
-          {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
+          {tab === 'networking' && <NetworkingTab vm={vm} node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
           {tab === 'backups' && <div key={`${node}/${vmid}`} className="space-y-8"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupCare node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
           {tab === 'power' && (
             <PowerTab
@@ -383,7 +383,7 @@ export default function VMPage() {
           {tab === 'alarms' && <AlarmsTab vm={vm} node={node} vmid={vmid} agent={agent} />}
           {tab === 'settings' && (
             <SettingsTab
-              vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onAgent={() => setAgentModal(true)}
+              vm={vm} disks={disks} agent={agent} canEditHardware={canEditHw} onHardware={() => setHardwareModal(true)} onDiskGrown={() => { loadVm(); loadConfig(); }} onAgent={() => setAgentModal(true)}
               canResetLogin={cloudInit.canReset} onResetLogin={() => setCredModal(true)} onDelete={vm.canDelete === false ? null : () => setDeleteModal(true)}
             />
           )}

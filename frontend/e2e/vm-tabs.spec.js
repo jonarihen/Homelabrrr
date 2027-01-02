@@ -70,7 +70,7 @@ test('the networking tab shows each card and reserves an address', async ({ page
   await expect(page.getByText('203.0.113.10:8443/tcp → 10.0.0.21:443')).toBeVisible();
   await expect(page.getByRole('link', { name: 'app.example.com' })).toHaveAttribute('href', 'https://app.example.com');
   // Without the permission there is no way to the firewall page.
-  await expect(page.getByRole('link', { name: 'Port forwarding' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'New port forward' })).toHaveCount(0);
 
   await page.getByLabel('Reserved address').fill('10.0.0.30');
   await page.getByRole('button', { name: 'Reserve address' }).click();
@@ -181,9 +181,38 @@ test('the Power menu works by keyboard, and stays on screen on a phone', async (
 
 test('settings say what is missing, and hide what the user may not do', async ({ page }) => {
   await openVm(page, '/settings', { vm: { canDelete: false } });
-  await expect(page.getByRole('button', { name: 'Change hardware' })).toBeDisabled();
-  await expect(page.getByText(/Ask an administrator/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change hardware' })).toHaveCount(0);
+  await expect(page.getByText(/needs a permission that your account does not have/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask for it' })).toBeVisible();
+  await expect(page.getByText('This VM is not assigned to you')).toBeVisible();
   await expect(page.getByText('4 vCPU, 4.00 GB')).toBeVisible();
   await expect(page.getByText('ide2')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete VM' })).toHaveCount(0);
+});
+
+test('the owner grows a disk without the hardware right, and is told what it does not do', async ({ page }) => {
+  await openVm(page, '/settings', { vm: { canDelete: true, canGrowDisk: true } });
+  const sizes = [];
+  await page.route('**/api/provision/quota', (route) => route.fulfill({ json: { usage: { cores: 4, memoryGb: 4, diskGb: 32 }, limits: { maxCores: null, maxMemoryGb: null, maxStorageGb: 100 } } }));
+  await page.route('**/resize-disk', (route) => {
+    sizes.push(route.request().postDataJSON());
+    return sizes.length === 1 ? route.fulfill({ status: 403, json: { error: 'Storage quota exceeded: 32/100 GB allocated, request needs 168 GB more' } }) : route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole('button', { name: 'Grow disk scsi0' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Grow disk scsi0 of web-01' });
+  await expect(dialog.getByText('It has 32 GB now. Your storage quota has 68 GB left.')).toBeVisible();
+  await expect(dialog.getByText(/cannot be undone/)).toBeVisible();
+  await expect(dialog.getByText(/not the file system on it/)).toBeVisible();
+  await dialog.getByLabel('New size in GB').fill('200');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Storage quota exceeded');
+  // Smaller is not possible at all.
+  await dialog.getByLabel('New size in GB').fill('16');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  expect(sizes).toHaveLength(1);
+  await dialog.getByLabel('New size in GB').fill('64');
+  await dialog.getByRole('button', { name: 'Grow disk' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('scsi0 of web-01 now has 64 GB.')).toBeVisible();
+  expect(sizes.at(-1)).toEqual({ disk: 'scsi0', size: '64G' });
 });

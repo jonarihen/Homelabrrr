@@ -85,6 +85,8 @@ test('assertUserQuota rejects allocations over a limit with a 403-tagged error',
   });
   await assert.rejects(quota.assertUserQuota(2, { addMemoryMb: 17 * 1024 }), /Memory quota exceeded/);
   await assert.rejects(quota.assertUserQuota(2, { addDiskGb: 101 }), /Storage quota exceeded/);
+  // Everything that is missing, so that one request can ask for all of it.
+  await assert.rejects(quota.assertUserQuota(2, { addMemoryMb: 16.5 * 1024, addDiskGb: 120 }), { needs: { userId: 2, memoryGb: 17, storageGb: 120 } });
 });
 
 test('clone allocation sums actual disks, includes growth, and never shrinks or resizes a fallback disk', () => {
@@ -106,6 +108,7 @@ test('sizeToGb parses PVE disk size strings', () => {
   assert.equal(quota.sizeToGb('512M'), 0.5);
   assert.equal(quota.sizeToGb('1T'), 1024);
   assert.equal(quota.sizeToGb('1.5g'), 1.5);
+  assert.equal(quota.sizeToGb('3670016K'), 3.5);
   assert.equal(quota.sizeToGb('bogus'), null);
   assert.equal(quota.sizeToGb(undefined), null);
 });
@@ -114,6 +117,7 @@ test('diskSizeGb reads the size= field of a PVE disk config value', () => {
   assert.equal(quota.diskSizeGb('local-lvm:vm-100-disk-0,size=32G'), 32);
   assert.equal(quota.diskSizeGb('local:100/vm-100-disk-0.qcow2,cache=none,size=512M,ssd=1'), 0.5);
   assert.equal(quota.diskSizeGb('size=1.5T'), 1536);
+  assert.equal(quota.diskSizeGb('local-lvm:vm-100-disk-0,size=3670016K'), 3.5);
   assert.equal(quota.diskSizeGb('local-lvm:vm-100-disk-0,discard=on'), null);
   assert.equal(quota.diskSizeGb(undefined), null);
 });

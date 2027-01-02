@@ -239,6 +239,13 @@
       "when": 1798899517298,
       "tag": "0033_vm_backup_care",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798901788314,
+      "tag": "0034_member_requests",
+      "breakpoints": true
     }
   ]
 }

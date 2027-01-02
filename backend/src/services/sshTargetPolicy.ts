@@ -36,32 +36,37 @@ async function assignedNetworks(userId: number): Promise<string[]> {
   return userVlanCidrs(db, userId);
 }
 
-export async function explicitlyAssignedAddresses(userId: number, node: string, vmid: number | string): Promise<string[]> {
+export async function explicitlyAssignedAddresses(userId: number, node: string, vmid: number | string, firewallId: number | null = null): Promise<string[]> {
   // NaN matched nothing in SQLite; PostgreSQL rejects it as an integer
   // parameter, so keep the same fail-closed outcome without a round trip.
   const parsedVmid = Number.parseInt(String(vmid), 10);
   if (!Number.isInteger(parsedVmid)) return [];
-  const { hostId, nodeName } = decodeNodeRef(node);
+  const { nodeName } = decodeNodeRef(node);
   const rows = await db
     .select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id })
     .from(publicIpAssignments)
     .where(and(
       eq(publicIpAssignments.user_id, userId),
+      firewallId === null ? undefined : eq(publicIpAssignments.firewall_id, firewallId),
       // Legacy assignment rows may store the bare node name (utils/nodeRef.ts).
       inArray(publicIpAssignments.node, [String(node), nodeName]),
       eq(publicIpAssignments.vmid, parsedVmid),
     ));
-  // A bare legacy row only stands for a host-qualified request when that host
-  // is unambiguous: '2~pve' must not match another cluster's 'pve'.
-  let singleHost: boolean | undefined;
-  const matches: string[] = [];
-  for (const row of rows) {
-    if (hostId == null || row.node === String(node)) { matches.push(row.ip); continue; }
-    if (row.hostId != null) { if (row.hostId === hostId) matches.push(row.ip); continue; }
-    singleHost ??= (await db.select({ c: count() }).from(pveHosts))[0].c === 1;
-    if (singleHost) matches.push(row.ip);
-  }
-  return matches;
+  const [{ c: hosts }] = await db.select({ c: count() }).from(pveHosts);
+  return rows.filter((row) => standsFor(row, String(node), hosts)).map((row) => row.ip);
+}
+
+/**
+ * Whether an address assignment is for a VM on this node, when the number matches. A
+ * bare legacy row only stands for a host-qualified node when that host is unambiguous:
+ * '2~pve' must not match another cluster's 'pve'.
+ */
+export function standsFor(row: { node: string; hostId: number | null }, node: string, hosts: number): boolean {
+  const { hostId, nodeName } = decodeNodeRef(node);
+  if (row.node === node) return true;
+  if (row.node !== nodeName) return false;
+  if (hostId == null) return true;
+  return row.hostId != null ? row.hostId === hostId : hosts === 1;
 }
 
 export async function authorizeSshTarget({ userId, isAdmin, node, vmid, host, port }) {
