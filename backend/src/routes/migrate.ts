@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { db, type DbOrTx } from '../db/client.ts';
 import {
   vmMigrations, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates, provisionedVms,
-  vmAlarms, vmLeases, vmReboots, vmSchedules, publicIpAssignments, vmDetectedIps,
+  vmAlarms, vmBackupSchedules, vmBackupWaivers, vmLeases, vmReboots, vmSchedules, publicIpAssignments, vmDetectedIps,
 } from '../db/schema/index.ts';
 import {
   getAllVMs, getHost, getHosts, remoteMigrateVm, getTaskStatus, getTaskLog,
@@ -63,7 +63,7 @@ async function repointVmRowsInTransaction(sourceNode, vmid, targetNode, tx: DbOr
   const candidates = nodeLookupCandidates(sourceNode);
   if (candidates.length === 0) return;
   const policyCandidates = [...new Set([...candidates, ...nodeLookupCandidates(targetNode)])];
-  for (const table of [vmLeases, vmSchedules, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates]) {
+  for (const table of [vmLeases, vmSchedules, vmBackupSchedules, vmBackupWaivers, vmAssignments, vmSshConfigs, vmSshUserConfigs, vmTemplates]) {
     const rows = await tx.select().from(table)
       .where(and(eq(table.vmid, Number(vmid)), inArray(table.node, policyCandidates)))
       .orderBy(table.id).for('update');

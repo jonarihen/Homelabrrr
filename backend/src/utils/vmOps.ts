@@ -54,6 +54,8 @@ export const VM_OP_TIERS = {
   'vm.snapshots.delete': 'operate',
   'vm.backups.create': 'operate',
   'vm.backups.delete': 'operate',
+  // Makes and deletes backups, so it takes no more and no less than doing it by hand.
+  'vm.backups.schedule': 'operate',
   // Reading files out of a backup archive is the same capability as pulling
   // them over SFTP — it must not be looser than the SFTP gate.
   'vm.backups.browse': 'operate',
@@ -69,6 +71,7 @@ export const VM_OP_TIERS = {
   'vm.cloudinit.credentials': 'own',
   'vm.lease.renew': 'own',
   'vm.schedule.write': 'own',
+  'vm.backups.reminder': 'own',
   // An alarm may tell a shared Discord channel about the VM.
   'vm.alarms.write': 'own',
   // Deletes the disk's volume outright.

@@ -16,6 +16,8 @@ const NODE_DEPENDENCIES = [
   ['power schedules', 'vm_schedules', 'node'],
   ['scheduled reboots', 'vm_reboots', 'node'],
   ['VM alarms', 'vm_alarms', 'node'],
+  ['backup schedules', 'vm_backup_schedules', 'node'],
+  ['VMs without backup reminders', 'vm_backup_waivers', 'node'],
 ] as const;
 
 const HOST_ID_DEPENDENCIES = [

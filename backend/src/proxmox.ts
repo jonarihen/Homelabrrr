@@ -1219,6 +1219,7 @@ export async function createVMBackup(node, vmid, opts = {}) {
     compress: opts.compress || 'zstd',
     ...(opts.storage && { storage: opts.storage }),
     ...(opts.notes && { 'notes-template': opts.notes }),
+    ...(opts.remove !== undefined && { remove: opts.remove }),
   };
   return makeRequest(host, 'POST', `/nodes/${encodeURIComponent(nodeName)}/vzdump`, body);
 }

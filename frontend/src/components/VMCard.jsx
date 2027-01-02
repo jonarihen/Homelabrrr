@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import StatusBadge from './StatusBadge.jsx';
 import LeaseBadge from './LeaseBadge.jsx';
+import AttentionMark from './AttentionMark.jsx';
 import { displayNode, routeNode } from '../utils/nodeRef.js';
 import { sleepLabel } from '../utils/schedule.js';
 
@@ -88,6 +89,7 @@ export default function VMCard({ vm, selected, onSelect }) {
         </div>
         <StatusBadge status={vm.status} />
       </div>
+      <AttentionMark problems={vm.problems} />
 
       {/* Mini resource bars */}
       {isRunning ? (

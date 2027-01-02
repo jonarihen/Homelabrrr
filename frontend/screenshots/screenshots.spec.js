@@ -97,7 +97,7 @@ const notificationSettings = {
   mail: { available: true, address: 'operator@example.com', pending: null, topics: { maintenance: true, critical: true, alarms: true, announcements: false, activity: false } },
   topics: [
     { key: 'maintenance', label: 'Maintenance', about: 'Planned work on hosts and services.' },
-    { key: 'critical', label: 'Critical alerts', about: 'A host with your VMs is down or back, a backup or deployment of yours failed, warnings from administrators, or your account was locked after failed sign-ins.' },
+    { key: 'critical', label: 'Critical alerts', about: 'A host with your VMs is down or back, a backup or deployment of yours failed, the lease of a VM ends, warnings from administrators, or your account was locked after failed sign-ins.' },
     { key: 'alarms', label: 'VM alarms', about: 'The alarms you set on your VMs. Switching this off silences all of them.' },
     { key: 'announcements', label: 'Other announcements', about: 'News that administrators publish.' },
     { key: 'activity', label: 'Finished work', about: 'Backups and deployments of your VMs that went well.' },

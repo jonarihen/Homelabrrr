@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-02 — The portal looks after your VMs
+
+- **Needs attention** on the overview lists full disks, missing backups and leases that end soon, without any setup. Each line leads to the tab that solves it, and the cards in My VMs show the same.
+- A VM that needs no backup? Choose **No backup needed**. You can switch the reminder on again on its Backups tab.
+- **Automatic backups:** choose days, a time, a storage and how many to keep on the Backups tab. Only backups the schedule made are ever deleted.
+- You get a message when a scheduled backup fails, when the lease of your VM ends in 3 days, and when it has ended.
+
+![What needs attention, at the top of the overview](docs/screenshots/changelog/2027-01-02-needs-attention.png)
+![VM cards marked with a full disk and a missing backup](docs/screenshots/changelog/2027-01-02-needs-attention-cards.png)
+![A backup schedule with its next run and last result](docs/screenshots/changelog/2027-01-02-automatic-backups.png)
+![Setting up automatic backups](docs/screenshots/changelog/2027-01-02-automatic-backups-setup.png)
+
 ## 2027-01-02 — Clearer terminals, first steps and keyboard use
 
 - Scrolled back in tmux, **Jump to the end** brings you back to the prompt. Pasting does it by itself.

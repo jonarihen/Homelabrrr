@@ -28,6 +28,7 @@ import CloudInitCredentialsModal from './vm/CloudInitCredentialsModal.jsx';
 import DeleteVMModal from './vm/DeleteVMModal.jsx';
 import SnapshotsSection from './vm/SnapshotsSection.jsx';
 import BackupsSection from './vm/BackupsSection.jsx';
+import BackupCare from './vm/BackupCare.jsx';
 import OverviewTab from './vm/OverviewTab.jsx';
 import ConsoleTab from './vm/ConsoleTab.jsx';
 import NetworkingTab from './vm/NetworkingTab.jsx';
@@ -367,7 +368,7 @@ export default function VMPage() {
             view={view} onView={(kind) => navigate(`${base}/console/${kind}`, { replace: true })}
           />
           {tab === 'networking' && <NetworkingTab node={node} vmid={vmid} ip={shownIp} agent={agent} canForward={canForward} onChangeVlan={setVlanModal} reloadKey={networkVersion} />}
-          {tab === 'backups' && <div key={`${node}/${vmid}`} className="space-y-8"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupsSection node={node} vmid={vmid} /></div>}
+          {tab === 'backups' && <div key={`${node}/${vmid}`} className="space-y-8"><SnapshotsSection vm={vm} node={node} vmid={vmid} onRolledBack={() => { loadVm(); loadConfig(); }} /><BackupCare node={node} vmid={vmid} /><BackupsSection node={node} vmid={vmid} /></div>}
           {tab === 'power' && (
             <PowerTab
               vm={vm} node={node} vmid={vmid} autostart={config ? Number(config.onboot) === 1 : null} onAutostartChanged={loadConfig}

@@ -26,7 +26,7 @@ let stopping = false;
 const disksAsked = new Map<string, number>();
 
 // A VM keeps its id when it moves to another node of the same cluster.
-function findLive(vms: any[], node: string, vmid: number) {
+export function findLive(vms: any[], node: string, vmid: number) {
   const ref = decodeNodeRef(node);
   return vms.find((vm) => Number(vm.vmid) === vmid && (ref.hostId === null ? vm.node === ref.nodeName : vm.hostId === ref.hostId));
 }
@@ -59,7 +59,7 @@ async function checkLevel(alarm: Alarm, vm: any, level: Level, now: number) {
   await sendAlarm(alarm, nameOf(vm), { ...levelMessage(nameOf(vm), settings, level, event), url: linkTo(vm), tone: event === 'fired' ? 'warning' : 'success' });
 }
 
-async function filesystemsOf(vm: any) {
+export async function filesystemsOf(vm: any) {
   if (vm.type === 'lxc') return [{ mountpoint: '/', usedBytes: Number(vm.disk) || 0, totalBytes: Number(vm.maxdisk) || 0 }];
   return normalizeFilesystems(await getVMAgentData(vm.nodeRef, vm.vmid, 'get-fsinfo'));
 }

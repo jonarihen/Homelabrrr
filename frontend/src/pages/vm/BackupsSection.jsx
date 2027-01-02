@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import api from '../../api.js';
 import { Button } from '../../components/sections.jsx';
 import { useConfirm } from '../../contexts/FeedbackContext.jsx';
@@ -70,23 +70,29 @@ export default function BackupsSection({ node, vmid }) {
 
   useEffect(() => { loadBackups(); }, [loadBackups]);
 
+  // The newest task as last seen, and how often to load the archives again for it.
+  const followed = useRef({ task: null, reloads: 0 });
+  const newest = (list) => (list[0] ? `${list[0].id} ${list[0].status}` : '');
+
   // Picked up on mount too, so a dump that outlived the tab is still reported.
-  useEffect(() => { loadTasks(); }, [loadTasks]);
+  useEffect(() => { loadTasks().then((list) => { followed.current.task = newest(list); }); }, [loadTasks]);
 
   const latestTask = tasks[0] || null;
   const runningTask = tasks.find(t => t.status === 'running') || null;
   const runningTaskId = runningTask?.id ?? null;
 
-  // Poll only while something is running; the row id is stable across polls, so
-  // the interval isn't torn down and rebuilt on every tick.
+  // Often while something runs, now and then otherwise: a schedule starts backups
+  // by itself. The row id is stable across polls, so the interval isn't torn
+  // down and rebuilt on every tick.
   useEffect(() => {
-    if (runningTaskId == null) return undefined;
     const timer = setInterval(async () => {
-      const next = await loadTasks();
-      // Finished: refresh the list so the archive loses its in-progress flag
-      // and its real size and verification state show up.
-      if (!next.some(t => t.status === 'running')) loadBackups();
-    }, 5000);
+      const task = newest(await loadTasks());
+      const state = followed.current;
+      // Started or finished: the archive appears, or loses its in-progress flag
+      // and gets its real size. A schedule then deletes old ones, a moment later.
+      if (task !== state.task) followed.current = { task, reloads: 3 };
+      if (followed.current.reloads > 0) { followed.current.reloads -= 1; loadBackups(); }
+    }, runningTaskId == null ? 15_000 : 5000);
     return () => clearInterval(timer);
   }, [runningTaskId, loadTasks, loadBackups]);
 

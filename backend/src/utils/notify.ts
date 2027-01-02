@@ -35,10 +35,8 @@ export const EVENT_TYPES = [
   // Private owner alert: ElOverblik polling paused until the owner reconnects
   // or reselects the meter. Carries no meter ID, token or household data.
   { key: 'energy.meter_attention', label: 'Electricity meter sync needs attention', category: 'energy', ownerScoped: false },
-  // TIE-IN (#21 — lease expiry): the event type is registered now so admins can
-  // pre-select a channel for it, but the emit call site lives in the lease
-  // tracker from #21 and is wired in when that branch merges. See PR notes.
-  { key: 'lease.expiring', label: 'Lease expiry warning', category: 'lease', ownerScoped: true },
+  // Twice per lease: a few days before it ends, and when it has ended.
+  { key: 'lease.expiring', label: 'Lease of a VM ends or has ended', category: 'lease', ownerScoped: true },
 ];
 
 const EVENT_BY_KEY = new Map(EVENT_TYPES.map(e => [e.key, e]));
@@ -67,8 +65,9 @@ export interface NotifyPayload {
   nodeName?: string;
   /** Names of the host's nodes, to place assignments stored without a host. */
   hostNodes?: string[];
-  /** Discord only: replaces the event's own title and colour. */
+  /** Replaces the event's own title. */
   title?: string;
+  /** Discord only: replaces the event's own colour. */
   tone?: keyof typeof COLORS;
   [key: string]: unknown;
 }
@@ -287,7 +286,7 @@ async function toMail(eventType: string, meta: EventType, payload: NotifyPayload
   const message: Message = eventType === 'notice.published'
     ? noticeMessage(String(subject || meta.label), detail, payload.status)
     : {
-      title: `${meta.label}${subject ? `: ${subject}` : ''}`,
+      title: payload.title || `${meta.label}${subject ? `: ${subject}` : ''}`,
       body: detail.slice(0, 4000),
       facts: payload.status ? [['Status', String(payload.status).slice(0, 256)]] : [],
       reason: `You get this mail because "${topic.label}" is on.`,
