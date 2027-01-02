@@ -10,7 +10,8 @@ async function openBackups(page, { snapshots = [old], seconds = 30, fails = '', 
     const request = route.request();
     const path = decodeURIComponent(new URL(request.url()).pathname);
     const json = (value, status = 200) => route.fulfill({ status, json: value });
-    const now = await page.evaluate(() => Date.now());
+    const now = await page.evaluate(() => Date.now()).catch(() => null);
+    if (now === null) return route.abort().catch(() => {}); // the page that asked is being reloaded
     const start = (type, done) => { seen.working = { ends: now + seconds * 1000, type, done }; return json({ ok: true, upid: upid(type) }); };
     if (seen.working && now >= seen.working.ends) { if (!fails) seen.working.done(); seen.working = null; }
 
