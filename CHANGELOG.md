@@ -1,5 +1,22 @@
 # Changelog
 
+## 2027-01-02 — Ask for what you need, and grow your disks
+
+- New page Requests: ask for a higher limit, a port forward, access to a VM or network, a permission or something else. Places that said "Ask an admin" now have a button with the details filled in.
+- Administrators see open requests in the menu and on the overview, can give less than asked for, and approve or decline. Approving makes the change at once.
+- News for you on the overview: answers to your requests, and changes to your VMs, networks, role, limits and permissions. Also by mail, if you want.
+- Owners can grow a disk of their VM within their storage quota.
+- A port forward no longer needs SSH set up on the VM. Starting from the VM, the VM and a free port are filled in. An address saved for one VM that belongs to another is refused.
+
+![Open requests in the menu and on their page](docs/screenshots/changelog/2027-01-02-requests.png)
+![Giving less than asked for](docs/screenshots/changelog/2027-01-02-requests-answer.png)
+![Asking for a port forward on a phone](docs/screenshots/changelog/2027-01-02-request-form-phone.png)
+![Asking from the Networking tab](docs/screenshots/changelog/2027-01-02-ask-for-port-forward.png)
+![Reaching a limit offers to ask for more](docs/screenshots/changelog/2027-01-02-limit-reached.png)
+![News on the overview](docs/screenshots/changelog/2027-01-02-news-for-you.png)
+![Growing a disk](docs/screenshots/changelog/2027-01-02-grow-disk.png)
+![A port forward started from its VM](docs/screenshots/changelog/2027-01-02-port-forward-from-vm.png)
+
 ## 2027-01-02 — Find anything, and add a member in one go
 
 - **Search the portal** with **Ctrl+K** (Cmd+K on a Mac) or the search button: pages, VMs by name, number, address or owner, and for those who manage them users, networks, forwarded ports, websites and hosts.
