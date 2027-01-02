@@ -25,6 +25,7 @@ let session: Record<string, any>;
 const ids: Record<string, number> = {};
 const posts: any[] = [];
 let deleted = false;
+const tags: Record<string, number> = {}; // the VLAN of a VM, when it is not 300
 
 const NODE = '1~pve1';
 const as = (name: string, extra = {}) => {
@@ -107,6 +108,7 @@ after(async () => {
 beforeEach(async (t) => {
   posts.length = 0;
   deleted = false;
+  for (const vmid of Object.keys(tags)) delete tags[vmid];
   as('maja');
   const { db } = testDb;
   for (const table of [memberRequests, userNews, mailOutbox, managedVips, vmAssignments]) await db.delete(table);
@@ -127,7 +129,7 @@ beforeEach(async (t) => {
           callback(incoming);
           const data = path.endsWith('/cluster/resources') ? [vm(100, 'web-01'), vm(101, 'db-01'), vm(102, 'spare-01')]
             : path.endsWith('/nodes') ? [{ node: 'pve1', status: 'online' }]
-              : path.endsWith('/config') ? { name: 'web-01', net0: `virtio=BC:24:11:00:0${path.split('/').at(-2)!.at(0)}:${path.split('/').at(-2)!.slice(1)},bridge=vmbr0,tag=300` }
+              : path.endsWith('/config') ? { name: 'web-01', net0: `virtio=BC:24:11:00:0${path.split('/').at(-2)!.at(0)}:${path.split('/').at(-2)!.slice(1)},bridge=vmbr0,tag=${tags[path.split('/').at(-2)!] ?? 300}` }
                 : path.endsWith('/status/current') ? { status: 'stopped' } : path.includes('/tasks/') ? { status: 'stopped', exitstatus: 'OK' } : path.endsWith('/storage') ? [] : null;
           incoming.emit('data', JSON.stringify(gone ? { message: "Configuration file 'nodes/pve1/qemu-server/100.conf' does not exist" } : { data }));
           incoming.emit('end');
@@ -284,6 +286,30 @@ test('an address assigned to a VM of the same number on another host is not this
   assert.deepEqual([body.firewalls[0].ip, body.firewalls[0].ready], ['', false]);
   await db.delete(publicIpAssignments); await db.delete(publicIps); await db.delete(publicIpPools);
   await db.delete(pveHosts).where(eq(pveHosts.id, 2));
+});
+
+test('the same address behind another firewall is another network', async (t) => {
+  t.mock.method(FortiGateAPI.prototype, 'getDhcpServers', async () => []);
+  const { vmSshConfigs } = await import('../db/schema/index.ts');
+  const { db } = testDb;
+  const [attic] = await db.insert(firewalls).values({ name: 'attic', host: '192.0.2.2', api_key: 'testkey', vdom: 'lab', root_vdom: 'root', verify_tls: false }).returning({ id: firewalls.id });
+  await db.insert(firewallVlanSync).values({ firewall_id: attic!.id, vlan_id: ids.games!, interface_name: 'vlan301' });
+  t.after(async () => {
+    await db.delete(vmSshConfigs);
+    await db.delete(firewallVlanSync).where(eq(firewallVlanSync.firewall_id, attic!.id));
+    await db.delete(firewalls).where(eq(firewalls.id, attic!.id));
+  });
+  await db.insert(vmSshConfigs).values([{ node: NODE, vmid: 100, host: '10.30.0.60', port: 22 }, { node: NODE, vmid: 101, host: '10.30.0.60', port: 22 }]);
+  const { body: { id } } = await ask('port_forward', { port: 80 }, { node: NODE, vmid: 100 });
+  as('boss');
+  const { updateVMConfig } = await import('../proxmox.ts');
+  const move = async (tag: number) => { tags[101] = tag; await updateVMConfig(NODE, 101, {}); }; // forgets the cached configuration
+  const ready = async () => (await request(app).get(`/requests/${id}/choices`)).body.firewalls.find((fw: any) => fw.name === 'edge').ready;
+  assert.equal(await ready(), false, 'both on this firewall');
+  await move(999);
+  assert.equal(await ready(), false, 'on a VLAN no firewall is known for');
+  await move(301);
+  assert.equal(await ready(), true, 'behind the other firewall');
 });
 
 test('an address a member typed in is not published, not even by an administrator who approves it', async (t) => {

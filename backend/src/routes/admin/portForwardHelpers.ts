@@ -5,6 +5,7 @@ import { getAllVMs, getLXCConfig, getVMConfig } from '../../proxmox.ts';
 import { createClient } from '../../fortigate.ts';
 import { userCanAccessVm } from '../../utils/vmAccess.ts';
 import { userHasPermission } from '../../utils/permissions.ts';
+import { nodeLookupCandidates } from '../../utils/nodeRef.ts';
 import { buildPortForwardTargets, dhcpAddressFor, dhcpHolders } from '../../utils/portForwardTargets.ts';
 import { parseVmNetworkInterfaces } from '../../utils/detectedIps.ts';
 import { userVlanCidrs } from '../../utils/vlanSubnets.ts';
@@ -77,12 +78,12 @@ export async function getScopedPortForwardTargets(req, fw) {
   };
   const configTargets = accessibleVms.filter(vm => vlanSyncs.length > 0 || hasSshHost(vm));
 
+  const cardsOf = async (vm) => parseVmNetworkInterfaces(await (vm.type === 'lxc' ? getLXCConfig : getVMConfig)(vm.nodeRef || vm.node, vm.vmid));
   const configResults = await Promise.allSettled(
     configTargets.map(async vm => {
       const routeNode = vm.nodeRef || vm.node;
       try {
-        const cfg = await (vm.type === 'lxc' ? getLXCConfig : getVMConfig)(routeNode, vm.vmid);
-        const cards = parseVmNetworkInterfaces(cfg);
+        const cards = await cardsOf(vm);
         const net0 = cards.find(n => n.name === 'net0');
         return { key: `${routeNode}/${vm.vmid}`, vlanTag: net0?.vlanTag ?? null, mac: net0?.mac || '', macs: cards.map(n => n.mac).filter(Boolean) };
       } catch {
@@ -129,13 +130,26 @@ export async function getScopedPortForwardTargets(req, fw) {
 
   // Everything the portal knows about who has the saved addresses.
   const saved = [...new Set(sshConfigs.map(c => String(c.host || '').trim()).filter(Boolean))];
-  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid }).from(publicIpAssignments);
+  const assignedIps = await db.select({ ip: publicIpAssignments.private_ip, node: publicIpAssignments.node, hostId: publicIpAssignments.proxmox_host_id, vmid: publicIpAssignments.vmid, firewallId: publicIpAssignments.firewall_id }).from(publicIpAssignments);
   const [{ hosts }] = await db.select({ hosts: count() }).from(pveHosts);
-  const claims = [
+  const known = [
     ...sshConfigs.map(c => ({ ip: String(c.host || '').trim(), node: c.node, vmid: c.vmid })),
     ...(saved.length ? await db.select({ ip: vmDetectedIps.ip, node: vmDetectedIps.node, vmid: vmDetectedIps.vmid }).from(vmDetectedIps).where(inArray(vmDetectedIps.ip, saved)) : []),
-    ...assignedIps,
+    ...assignedIps.filter(a => a.firewallId === fw.id),
   ];
+  // Two isolated networks may use the same addresses. A claim is no conflict when every
+  // card of its VM is on a VLAN of another firewall only. Anything unclear stays one.
+  const synced = await db.select({ firewallId: firewallVlanSync.firewall_id, tag: vlans.tag }).from(firewallVlanSync).innerJoin(vlans, eq(vlans.id, firewallVlanSync.vlan_id));
+  const tagsHere = new Set(synced.filter(s => s.firewallId === fw.id).map(s => s.tag));
+  const tagsElsewhere = new Set(synced.map(s => s.tag).filter(tag => !tagsHere.has(tag)));
+  const isElsewhere = async (claim) => {
+    const found = vms.filter(vm => Number(vm.vmid) === Number(claim.vmid) && nodeLookupCandidates(vm.nodeRef || vm.node).includes(claim.node));
+    if (found.length !== 1) return false;
+    const cards = await cardsOf(found[0]).catch(() => []);
+    return cards.length > 0 && cards.every(card => tagsElsewhere.has(Number(card.vlanTag)));
+  };
+  const shared = (claim) => known.some(other => other.ip === claim.ip && !(other.node === claim.node && other.vmid === claim.vmid));
+  const claims = (await Promise.all(known.map(async claim => (tagsElsewhere.size && shared(claim) && await isElsewhere(claim) ? null : claim)))).filter(claim => claim !== null);
 
   // Restricted users publish only into their own VLAN networks or onto an
   // address an admin assigned to the VM — the browser-SSH trust model.
