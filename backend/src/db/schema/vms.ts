@@ -98,6 +98,8 @@ export const vmLeases = pgTable(
     auto_stopped: boolean('auto_stopped').default(false),
     // Expired, but Proxmox has not switched off "start with host" yet.
     autostart_off_pending: boolean('autostart_off_pending').notNull().default(false),
+    // The expiry its owner was warned about. A renewed lease has another one.
+    warned_for: timestamp('warned_for', { withTimezone: true, mode: 'date' }),
     created_by: text('created_by').default(''),
     created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).defaultNow(),
   },
