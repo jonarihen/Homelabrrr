@@ -71,11 +71,20 @@ export function resolveSshKeys(requestedIds, keyRows) {
 // list, decoded, with one more key: the ones on the VM stay. A key is the same one
 // whatever its comment says.
 export function addAuthorizedKey(current: unknown, key: string): string {
+  return (isAuthorizedKey(current, key) ? authorizedKeys(current) : [...authorizedKeys(current), key.trim()]).join('\n');
+}
+
+/** Whether this public key is on that list. */
+export function isAuthorizedKey(current: unknown, key: string | null): boolean {
+  const body = (line: string) => line.match(/(?:ssh-|ecdsa-|sk-)\S+\s+\S+/)?.[0].replace(/\s+/, ' ');
+  const wanted = body(key || '');
+  return !!wanted && authorizedKeys(current).some((line) => body(line) === wanted);
+}
+
+function authorizedKeys(current: unknown): string[] {
   let list = typeof current === 'string' ? current : '';
   try { list = decodeURIComponent(list); } catch { /* was never encoded */ }
-  const lines = list.split('\n').map((line) => line.trim()).filter(Boolean);
-  const body = (line: string) => line.match(/(?:ssh-|ecdsa-|sk-)\S+\s+\S+/)?.[0].replace(/\s+/, ' ');
-  return (lines.some((line) => body(line) === body(key)) ? lines : [...lines, key.trim()]).join('\n');
+  return list.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
 function keyLabel(entry) {

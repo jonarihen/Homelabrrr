@@ -6,7 +6,7 @@ import { execFile } from 'child_process';
 import { writeFile, readFile, unlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { and, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import rateLimit from 'express-rate-limit';
 import { assertSafePrivateKey, isPassphraseProtected } from '../utils/sshKeyGuard.ts';
 import { db } from '../db/client.ts';
@@ -22,6 +22,7 @@ import { authorizeSshTarget, sshConnectionRateLimited } from '../services/sshTar
 import { sshClientError } from '../utils/sshError.ts';
 import { canResume } from '../utils/consoleResume.ts';
 import { log } from '../utils/logger.ts';
+import { isAuthorizedKey } from '../utils/cloudInitCredentials.ts';
 import { withVmPolicyWrite } from '../utils/vmMigrationLock.ts';
 import { getVMConfig } from '../proxmox.ts';
 import { getGlobalSshConfig, getUserSshConfig } from '../utils/sshConfigLookup.ts';
@@ -252,22 +253,31 @@ router.get('/config/:node/:vmid', async (req, res) => {
   // since that is the account its SSH key went to (#288).
   // Best-effort and bounded: skipped once host+fingerprint are saved, and never waits on a slow Proxmox.
   const needCiuser = !userRow?.username && !(global?.host && global?.host_fingerprint);
-  const ciuser = needCiuser ? await Promise.race([
-    getVMConfig(node, vmid).then((c) => String(c?.ciuser || ''), () => ''),
-    new Promise<string>((resolve) => setTimeout(resolve, 2000, '')),
-  ]) : '';
+  const cloudInit = needCiuser ? await Promise.race([
+    getVMConfig(node, vmid).catch(() => null),
+    new Promise<null>((resolve) => setTimeout(resolve, 2000, null)),
+  ]) : null;
+  const ciuser = String(cloudInit?.ciuser || '');
   // Then the user's own default, if they set one.
   const defaults = await getConsoleSettings(req.session.userId);
   const username = userRow?.username || ciuser || defaults.defaultUsername;
+  // And the key it was deployed with. That need not be the default one: a key
+  // without a public half cannot be put on a VM.
+  let keyId = userRow?.key_id ?? null;
+  if (!keyId && cloudInit?.sshkeys) {
+    const own = await db.select({ id: sshKeys.id, public_key: sshKeys.public_key }).from(sshKeys).where(eq(sshKeys.user_id, req.session.userId)).orderBy(asc(sshKeys.id));
+    const known = own.filter((key) => isAuthorizedKey(cloudInit.sshkeys, key.public_key));
+    keyId = (known.find((key) => key.id === defaults.defaultKeyId) ?? known[0])?.id ?? null;
+  }
   if (!global && !username) return res.json(null);
   res.json({
     host: global?.host || null,
     port: global?.port || 22,
     hostFingerprint: global?.host_fingerprint || '',
     username: username || 'root',
-    // The key last used for this VM, and whether everything a sign-in needs is
+    // The key for this VM, last used or deployed, and whether everything a sign-in needs is
     // saved, so the console can connect without asking again.
-    keyId: userRow?.key_id ?? null,
+    keyId,
     complete: !!(global?.host && global?.host_fingerprint && userRow?.username),
   });
 });

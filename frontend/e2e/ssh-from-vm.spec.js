@@ -19,6 +19,7 @@ async function setup(page, { directory = [web, db], projects = [], locked = fals
     if (path === '/ssh/workspaces') {
       if (method === 'GET') return json(seen.projects);
       const made = { ...request.postDataJSON(), id: 8 + seen.projects.length, revision: 1 };
+      if (seen.projects.some((project) => project.name === made.name)) return json({ error: 'Choose a different workspace name' }, 409);
       seen.projects = [made, ...seen.projects];
       return json(made, 201);
     }
@@ -294,4 +295,13 @@ test.describe('on a phone', () => {
     await expect(button(page, 'Servers, web-01')).toBeVisible();
     expect([seen.opened, seen.closed]).toEqual([1, 0]);
   });
+});
+
+test('a full Quick access makes room in a second one', async ({ page }) => {
+  const servers = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, activeTab: 'main', tabs: [{ id: 'main' }] }));
+  const seen = await setup(page, { projects: [{ id: 7, name: 'Quick access', revision: 1, layout: { active: 100, servers } }] });
+  await page.goto(vmPage(web));
+  await button(page, 'SSH').click();
+  await expect(button(page, 'web-01, Connected')).toBeVisible();
+  expect(seen.projects.map((project) => [project.name, project.layout.servers.length])).toEqual([['Quick access 2', 1], ['Quick access', 24]]);
 });
