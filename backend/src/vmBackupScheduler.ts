@@ -109,7 +109,7 @@ async function run(row: Schedule, vms: any[]) {
 
   let failure: string | null = null;
   await withVmMigrationLock(row.vmid, async (database) => {
-    if (await vmMigrationPending(database, row.vmid) || !await claim(row, passed(row, 'running', now), database)) return;
+    if (await vmMigrationPending(database, row.vmid) || !await portalBackupsOn(database) || !await claim(row, passed(row, 'running', now), database)) return;
     let upid: string;
     // Without "remove" Proxmox would apply the storage's own retention to all
     // backups of this VM, also to those made by hand.
@@ -161,7 +161,10 @@ async function tidy(row: Schedule, task: Task) {
   const { made, remove } = retention({ made: row.made, listed, newest: { hostId: await getHostIdForNode(task.node, row.vmid), storage: task.storage!, volid, at }, keep: row.keep, hostId, complete });
   if (!await finish(row, { last_result: 'ok', made })) return;
   let left = 0;
-  for (const old of remove) if (!await discard(row, old, hostId)) left += 1;
+  for (const old of remove) {
+    if (!await portalBackupsOn()) return; // the rest stays for the run after the next switching on
+    if (!await discard(row, old, hostId)) left += 1;
+  }
   if (left) await db.update(vmBackupSchedules).set({ last_error: 'An older backup could not be deleted' }).where(and(eq(vmBackupSchedules.id, row.id), eq(vmBackupSchedules.last_result, 'ok')));
 }
 
@@ -212,6 +215,9 @@ export function runVmBackupTick(): Promise<void> {
   running ??= tick().catch((err) => { console.error(`[backups] tick failed: ${err.message}`); }).finally(() => { running = null; });
   return running;
 }
+
+/** Resolves when nothing is under way any more. */
+export const vmBackupTickDone = async () => { await running; };
 
 export function startVmBackupScheduler() {
   stopping = false;
