@@ -5,7 +5,7 @@ const vm = (vmid, name, extra = {}) => ({ vmid, name, node: 'pve', nodeRef: '1~p
 const vms = [vm(101, 'db-01', { assignment: { username: 'maja' } }), vm(102, 'api-01'), vm(103, 'web-01'), vm(900, 'debian-13', { template: 1, status: 'stopped' })];
 const networks = [{ id: 7, name: 'shared', tag: 1001, subnet: { network: '10.10.1.0/24' }, firewallSync: [] }, { id: 8, name: 'shop', tag: 1002, subnet: null, firewallSync: [] }];
 const roles = [{ id: 3, name: 'Member', permissions: ['can_provision'], max_cores: 8, max_memory_gb: 16, max_storage_gb: null }];
-const preset = { isAdmin: false, role: { id: 3, name: 'Member' }, grantedPermissions: [], quotas: { maxCores: null, maxMemoryGb: null, maxStorageGb: null }, vlans: [{ id: 8, name: 'shop', tag: 1002 }, { id: 9, name: 'tobias-lab', tag: 1003 }], vms: [{ vmid: 103, name: 'web-01' }] };
+const preset = { isAdmin: false, role: { id: 3, name: 'Member' }, grantedPermissions: [], quotas: { maxCores: null, maxMemoryGb: null, maxStorageGb: null }, vlans: [{ id: 8, name: 'shop', tag: 1002 }, { id: 9, name: 'tobias-lab', tag: 1003 }], vms: [{ node: '2~pve', vmid: 103, name: 'web-01' }] };
 
 async function open(page, { me = admin, answer, sync = [{ firewall: 'fw-01', status: 'ok' }], networksAnswer } = {}) {
   const seen = { posts: [], syncs: 0 };
@@ -70,11 +70,12 @@ test('a member with a role, a new network and a VM is one form, ending with a te
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await text.inputValue());
 
   // The next thing many need: a port to the VM, with the VM filled in.
-  await page.route('**/api/admin/firewalls/1/vm-targets', (route) => route.fulfill({ json: { targets: [{ node: 'pve', nodeRef: '1~pve', vmid: 103, name: 'web-01', ip: '192.0.2.3', eligible: true, dstInterface: 'vlan1002' }] } }));
+  await page.route('**/api/admin/firewalls/1/vm-targets', (route) => route.fulfill({ json: { targets: ['1~pve', '2~pve'].map((nodeRef, i) => ({ node: 'pve', nodeRef, vmid: 103, name: 'web-01', ip: `192.0.2.${3 + i}`, eligible: true, dstInterface: 'vlan1002' })) } }));
   await page.route('**/api/admin/firewalls', (route) => route.fulfill({ json: [{ id: 1, name: 'fw-01', external_ip: '203.0.113.1' }] }));
   await done.getByRole('button', { name: 'Forward a port to web-01' }).click();
   await expect(page.getByRole('heading', { name: 'New Port Forward' })).toBeVisible();
-  await expect(page.getByRole('combobox').first()).toHaveValue('1~pve/103');
+  // Another host has a VM with the same number and name.
+  await expect(page.getByRole('combobox').first()).toHaveValue('2~pve/103');
 });
 
 test('the link shows what it gives and suggests the name', async ({ page }) => {

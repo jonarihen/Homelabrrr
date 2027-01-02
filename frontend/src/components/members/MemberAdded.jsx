@@ -59,7 +59,7 @@ export default function MemberAdded({ made, roles, currentUser, onClose }) {
           <p className="mt-1.5 text-xs text-gray-400">Change it as you like. The {way === 'link' ? 'link' : 'password'} is not shown again.</p>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          {mayForward && <Button onClick={() => leave(`/admin/port-forwarding?new=${made.preset.vms[0].vmid}`)}>Forward a port to {made.preset.vms[0].name}</Button>}
+          {mayForward && <Button onClick={() => leave(`/admin/port-forwarding?vm=${encodeURIComponent(`${made.preset.vms[0].node}/${made.preset.vms[0].vmid}`)}`)}>Forward a port to {made.preset.vms[0].name}</Button>}
           <Button onClick={() => leave()}>Done</Button>
           <Button kind="primary" onClick={copy} autoFocus>{copied ? 'Copied' : 'Copy text'}</Button>
         </div>

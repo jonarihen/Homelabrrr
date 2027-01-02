@@ -131,6 +131,25 @@ test('a network and a forward are marked on their page', async ({ page }) => {
   await expect(page.getByRole('combobox')).toHaveValue('2');
 });
 
+test('a website that the filters of its page hide is shown when somebody searched for it', async ({ page }) => {
+  const sites = [{ id: 1, domain: 'shop.example.com', status: 'live' }, { id: 2, domain: 'wiki.example.com', status: 'error' }].map((site) => ({ steps: [], ...site }));
+  await mock(page, user(), (route) => route.fulfill({ json: { vms: [], websites: sites.map((site) => ({ ...site, owner: 'maja' })) } }));
+  await page.route('**/api/websites/sites', (route) => route.fulfill({ json: sites }));
+  await page.route('**/api/websites/config', (route) => route.fulfill({ json: { servers: [{ id: 1, name: 'caddy' }] } }));
+  await visit(page, '/websites');
+  await page.getByRole('searchbox', { name: 'Search websites' }).fill('shop');
+  await expect(page.getByText('wiki.example.com')).toBeHidden();
+  await page.keyboard.press('Control+k');
+  await box(page).fill('wiki');
+  await options(page).first().click();
+  await expect(page).toHaveURL(/\/websites\?site=2$/);
+  await expect(page.locator('[data-linked]')).toContainText('wiki.example.com');
+  await expect(page.locator('[data-linked]')).toBeInViewport();
+  // The filters go on working.
+  await page.getByRole('searchbox', { name: 'Search websites' }).fill('shop');
+  await expect(page.getByText('wiki.example.com')).toBeHidden();
+});
+
 test('a key in a field or a dialog, and the page before signing in', async ({ page }) => {
   await mock(page);
   await visit(page, '/dashboard');

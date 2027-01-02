@@ -212,11 +212,11 @@ export default function PortForwardingPage() {
     }));
   };
 
-  // A link can start a forward for one VM: /admin/port-forwarding?new=103
-  const askedVm = params.get('new');
+  // A link can start a forward for one VM: ?vm=<node>/<vmid>. Two clusters can use the same number.
+  const askedVm = params.get('vm');
   const started = useRef(null);
   useEffect(() => {
-    const vm = askedVm && started.current !== askedVm && selectableTargets.find((v) => String(v.vmid) === askedVm);
+    const vm = askedVm && started.current !== askedVm && selectableTargets.find((v) => `${routeNode(v)}/${v.vmid}` === askedVm);
     if (!vm) return;
     started.current = askedVm;
     setShowCreate(true);
