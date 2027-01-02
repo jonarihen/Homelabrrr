@@ -45,6 +45,17 @@ async function setRolePermissions(tx, roleId, permissions) {
   }
 }
 
+const LIMITS = [['max_cores', 'cores', ''], ['max_memory_gb', 'memory', ' GB'], ['max_storage_gb', 'storage', ' GB']] as const;
+const limitText = (value, unit) => (value === null ? 'unlimited' : `${value}${unit}`);
+
+// The limits for the audit log: all of them for a new role, what changed for an existing one.
+function describeLimits(limits, before = null) {
+  return LIMITS
+    .filter(([column]) => !before || before[column] !== limits[column])
+    .map(([column, label, unit]) => `${label}: ${before ? `${limitText(before[column], unit)} → ` : ''}${limitText(limits[column], unit)}`)
+    .join(', ');
+}
+
 // Ids are PostgreSQL `integer` columns. Anything that isn't a positive int32 —
 // non-numeric, fractional, or out of range — becomes null so lookups answer
 // 404/400 instead of letting PostgreSQL reject the bound parameter with a 500.
@@ -147,7 +158,7 @@ router.post('/roles/:id/clone', requireAdmin, async (req, res) => {
     throw err;
   }
   if (!result) return res.status(404).json({ error: 'Role not found' });
-  await logAudit(req, 'admin_clone_role', result.row.name, `from: ${result.sourceName}`, 'success', roleRef(result.row.id));
+  await logAudit(req, 'admin_clone_role', result.row.name, `from: ${result.sourceName}; ${describeLimits(result.row)}`, 'success', roleRef(result.row.id));
   res.json(await serializeRole(result.row));
 });
 
@@ -209,7 +220,9 @@ router.post('/roles', requireAdmin, async (req, res) => {
       await setRolePermissions(tx, row.id, perms);
       return row;
     });
-    await logAudit(req, 'admin_create_role', String(name).trim(), perms.join(','), 'success', roleRef(r.id));
+    await logAudit(req, 'admin_create_role', String(name).trim(),
+      [perms.join(','), describeLimits({ max_cores: maxCores, max_memory_gb: maxMemoryGb, max_storage_gb: maxStorageGb })].filter(Boolean).join('; '),
+      'success', roleRef(r.id));
     const [created] = await db.select().from(roles).where(eq(roles.id, r.id)).limit(1);
     res.json(await serializeRole(created));
   } catch (err) {
@@ -260,14 +273,16 @@ router.put('/roles/:id', requireAdmin, async (req, res) => {
 
   // One transaction for metadata + permissions + quotas, so a DB failure anywhere
   // in the update rolls the whole thing back.
+  let before;
   try {
     await db.transaction(async (tx) => {
-      const [locked] = await tx.select({ id: roles.id }).from(roles).where(eq(roles.id, role.id)).for('update');
+      const [locked] = await tx.select().from(roles).where(eq(roles.id, role.id)).for('update');
       if (!locked) throw new RoleConflict('Role was removed — reload and try again');
       if (expectedHolders !== undefined) {
         const [{ c }] = await tx.select({ c: count() }).from(users).where(eq(users.role_id, role.id));
         if (c !== expectedHolders) throw new RoleConflict('Role holders changed — reload and review before saving');
       }
+      before = locked;
       if (Object.keys(patch).length > 0) {
         await tx.update(roles).set(patch).where(eq(roles.id, role.id));
       }
@@ -279,7 +294,7 @@ router.put('/roles/:id', requireAdmin, async (req, res) => {
     throw err;
   }
   await logAudit(req, 'admin_update_role', role.name,
-    [patch.name && patch.name !== role.name ? `renamed to: ${patch.name}` : '', Array.isArray(permissions) ? permissions.join(',') : '']
+    [patch.name && patch.name !== role.name ? `renamed to: ${patch.name}` : '', Array.isArray(permissions) ? permissions.join(',') : '', describeLimits({ ...before, ...patch }, before)]
       .filter(Boolean).join('; '),
     'success', roleRef(role.id));
   const [updated] = await db.select().from(roles).where(eq(roles.id, role.id)).limit(1);
