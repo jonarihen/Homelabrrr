@@ -65,6 +65,7 @@ import { startAlarmMonitor, stopAlarmMonitor } from './alarmMonitor.ts';
 import { startHealthMonitor, stopHealthMonitor } from './healthMonitor.ts';
 import { startMailDelivery, stopMailDelivery } from './utils/mail.ts';
 import { startRebootScheduler, stopRebootScheduler } from './rebootScheduler.ts';
+import { startVmBackupScheduler, stopVmBackupScheduler } from './vmBackupScheduler.ts';
 import { collectBoundedBody } from './utils/boundedBody.ts';
 import { revalidateConsoles, trackConsoleSocket } from './utils/consoleSockets.ts';
 import { installConsoleRedaction, log, redactText, requestContext } from './utils/logger.ts';
@@ -655,6 +656,7 @@ const nodeHealthTimer = NODE_HEALTH_POLL_MS > 0
 // Background enforcement of per-VM power schedules (vm_schedules).
 startScheduler();
 startRebootScheduler();
+startVmBackupScheduler();
 startMailDelivery();
 startAlarmMonitor();
 startHealthMonitor();
@@ -738,6 +740,7 @@ async function shutdown(signal) {
     waitForBackupIdle(10_000),
     stopAlarmMonitor(),
     stopHealthMonitor(),
+    stopVmBackupScheduler(),
     stopMailDelivery(),
     waitForBackgroundWork(),
   ], 15_000);

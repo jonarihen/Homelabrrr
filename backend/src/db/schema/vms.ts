@@ -218,7 +218,7 @@ export const vmBackupSchedules = pgTable(
     // The backup_tasks row of the last run.
     task_id: integer('task_id'),
     // Archives this schedule made and has not deleted yet. Nothing else is ever deleted.
-    made: jsonb('made').$type<{ hostId: number | null; storage: string; volid: string; at: number }[]>().notNull().default([]),
+    made: jsonb('made').$type<{ hostId: number; storage: string; volid: string; at: number }[]>().notNull().default([]),
     created_at: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (t) => [

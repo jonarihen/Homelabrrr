@@ -22,7 +22,7 @@ export function describeProblem(problem, now = Date.now()) {
     case 'disk':
       return { text: `${problem.where ? `Disk ${problem.where}` : 'The disk'} is ${problem.percent}% full`, next: 'Free up space in the VM, or make the disk larger.', tab: 'settings', link: 'Open settings' };
     case 'backup':
-      return { text: problem.at === null ? 'There is no backup yet' : `The last backup is ${count(Math.floor((now - problem.at) / DAY), 'day')} old`, next: 'Make one, so you can go back when something breaks.', tab: 'backups', link: 'Open backups' };
+      return { text: problem.at === null ? 'There is no backup yet' : `The last backup is ${count(Math.floor((now - problem.at) / DAY), 'day')} old`, next: 'Make one now, or let the portal make them at set times.', tab: 'backups', link: 'Open backups' };
     case 'lease':
       return problem.ended
         ? { text: 'The lease has ended', next: 'The VM stays off until the lease is renewed. Nothing was deleted.', tab: '', link: 'Open VM' }
