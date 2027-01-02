@@ -104,7 +104,7 @@ export default function PortForwardingPage() {
   });
   const [attempted, setAttempted] = useState(false);
   const [extPortTyped, setExtPortTyped] = useState(false);
-  // The VM somebody came from: "<node>/<vmid>", or its number alone.
+  // The VM somebody came from: "<node>/<vmid>". Two clusters can use the same number.
   const [searchParams, setSearchParams] = useSearchParams();
   const wantedVm = searchParams.get('vm');
 
@@ -221,8 +221,11 @@ export default function PortForwardingPage() {
   // Coming from a VM: open the form with it. On another firewall it may be ready when it is not on this one.
   const [triedFirewalls, setTriedFirewalls] = useState([]);
   const wanted = useMemo(() => {
-    const [vmid, node] = (wantedVm || '').split('/').reverse();
-    return vmid ? vmTargets.find(v => String(v.vmid) === vmid && (!node || routeNode(v) === node || v.node === node)) : null;
+    const [node, vmid] = (wantedVm || '').split('/');
+    const same = vmTargets.filter(v => vmid && String(v.vmid) === vmid);
+    // An old link names the node without its host, which is clear only for one VM.
+    const bare = same.filter(v => v.node === node);
+    return same.find(v => routeNode(v) === node) ?? (bare.length === 1 ? bare[0] : null);
   }, [wantedVm, vmTargets]);
   useEffect(() => {
     if (!wanted || loading) return;

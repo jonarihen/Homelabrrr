@@ -80,7 +80,7 @@ test('an account gets its role, limits, networks, VMs and the 2FA rule in one st
   assert.deepEqual(await networksOf(user!.id), ['shared', 'tobias-lab']);
   assert.deepEqual(await vmsOf(user!.id), ['1~pve/101', '1~pve/102']);
   // What the page needs to say what was given.
-  assert.deepEqual([body.preset.role.name, body.preset.vlans.map((network: any) => network.name), body.preset.vms.map((entry: any) => entry.name), body.newNetwork.tag], ['Member', ['shared', 'tobias-lab'], ['api-01', 'web-01'], 1020]);
+  assert.deepEqual([body.preset.role.name, body.preset.vlans.map((network: any) => network.name), body.preset.vms.map((entry: any) => `${entry.node}/${entry.vmid} ${entry.name}`), body.newNetwork.tag], ['Member', ['shared', 'tobias-lab'], ['1~pve/101 api-01', '1~pve/102 web-01'], 1020]);
   const log = await testDb.db.select().from(auditLog).where(eq(auditLog.username, 'admin')).orderBy(auditLog.id);
   assert.deepEqual(log.map((row) => row.action), ['admin_create_user', 'admin_create_vlan', 'admin_assign_vlan', 'admin_assign_vlan', 'admin_assign_vm', 'admin_assign_vm']);
 });

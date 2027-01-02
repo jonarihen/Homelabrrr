@@ -99,7 +99,7 @@ router.post('/invites', pUsers, async (req, res) => {
       return { invite, network };
     });
     // Raw token returned ONCE — never persisted, never retrievable again.
-    res.json({ id: invite.id, token, expiresAt, requires2fa: !!require2fa, preset: await summarizeInvitePreset(preset), newNetwork: network });
+    res.json({ id: invite.id, token, expiresAt, requires2fa: !!require2fa, preset: { ...await summarizeInvitePreset(preset), vms: preset.vms }, newNetwork: network });
   } catch (err) {
     if (err instanceof MemberError) return res.status(err.status).json({ error: err.message, field: err.field });
     throw err;
