@@ -567,7 +567,7 @@ export default function BackupsSection({ node, vmid }) {
                               )}
                               {!isWriting && isProtected && <BackupTag led="warning" title="Protected — cannot be pruned or deleted until protection is removed">Protected</BackupTag>}
                             </div>
-                            <div className="flex items-center gap-4 mt-1 ml-[24px]">
+                            <div className="mt-1 ml-6 flex flex-wrap items-center gap-x-4 gap-y-1">
                               <span className="text-xs text-gray-500">{fmtDate(b.ctime)}</span>
                               {isWriting
                                 ? <span className="text-xs text-gray-400 italic">size not final</span>
