@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 const plan = { time: '03:00', days: 127, timezone: 'Europe/Copenhagen', storage: 'nas', keep: 7, nextRunAt: '2030-01-03T02:00:00Z', stopped: '', lastRunAt: '2030-01-02T02:00:00Z', lastResult: 'ok', lastError: '' };
 
 async function openBackups(page, { schedule = null, canEdit = true, storages = ['nas', 'pbs'], refuse = '' } = {}) {
-  const seen = { schedule, sent: [], refuse };
+  const seen = { schedule, sent: [], refuse, tasks: [], archives: [] };
   await page.route('**/api/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -21,6 +21,8 @@ async function openBackups(page, { schedule = null, canEdit = true, storages = [
       return json({ ok: true });
     }
     if (path.endsWith('/attention')) return json({ checkedAt: Date.now(), problems: [], backupReminder: true, canChange: canEdit });
+    if (path.endsWith('/backup-tasks')) return json(seen.tasks);
+    if (path.endsWith('/backups')) return json(seen.archives);
     return json([]);
   });
   await page.goto('/vm/2~pve/101/backups');
@@ -63,6 +65,27 @@ test('the tab says how the last backup went, and why a schedule stopped', async 
   await page.reload();
   await expect(page.getByText(/^Stopped\. The person who set this up can no longer use this VM\./)).toBeVisible();
   await expect(page.getByText(/^Last: .* worked$/)).toBeVisible();
+});
+
+test('a backup that starts by itself shows up in the open list, and the ones it replaced go', async ({ page }) => {
+  await page.clock.install({ time: new Date('2030-01-03T01:59:00Z') });
+  const archive = (day) => ({ volid: `nas:backup/vzdump-qemu-101-2030_01_0${day}.vma.zst`, storage: 'nas', size: 2 ** 30, ctime: 1893549600 + day * 86400, format: 'vma.zst' });
+  const seen = await openBackups(page, { schedule: { ...plan, keep: 1 } });
+  seen.archives = [archive(2)];
+  await page.reload();
+  const names = page.getByText(/vzdump-qemu-101-/);
+  await expect(names).toHaveText([/2030_01_02/]);
+
+  seen.tasks = [{ id: 9, status: 'running', storage: 'nas', startedAt: '2030-01-03T02:00:00Z' }];
+  seen.archives = [archive(3), archive(2)];
+  await page.clock.runFor(16_000);
+  await expect(names).toHaveCount(2);
+
+  seen.tasks = [{ ...seen.tasks[0], status: 'ok' }];
+  await page.clock.runFor(6000);
+  seen.archives = [archive(3)]; // deleted a moment after the new one was there
+  await page.clock.runFor(32_000);
+  await expect(names).toHaveText([/2030_01_03/]);
 });
 
 test('without a storage there is nothing to set up, and viewers only look', async ({ page }) => {

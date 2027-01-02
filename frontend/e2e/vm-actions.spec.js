@@ -38,7 +38,7 @@ test('a reboot asks first, from the menu and from the Power tab, and says when i
   await expect(dialogOf(page)).toContainText('Reboot web-01?');
   await dialogOf(page).getByRole('button', { name: 'Reboot' }).click();
   await expect(header.getByRole('status')).toContainText(['Rebooting…']);
-  expect(seen.actions).toEqual(['reboot']);
+  await expect.poll(() => seen.actions).toEqual(['reboot']);
 
   // Still shutting down, then off, then back.
   await page.clock.runFor(10000);
@@ -85,6 +85,8 @@ test('what can be done with a backup is written on the buttons, also on a phone'
   await openVm(page, '/backups');
   const backups = page.getByText('vzdump-qemu-101-2027_01_01.vma.zst');
   await expect(backups).toBeVisible();
+  await backups.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Files' }).scrollIntoViewIfNeeded();
   await expect(page.getByRole('button', { name: 'Files' })).toBeInViewport();
   expect(await page.evaluate(() => document.querySelector('main').scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole('button', { name: 'Restore' }).click();

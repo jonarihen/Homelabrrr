@@ -57,6 +57,9 @@ async function hostBackups(host: any) {
   const seen = new Set<string>();
   let nodes: any[] = [];
   try { nodes = await hostGet(host, '/nodes') as any[]; } catch { complete = false; }
+  // A storage that is switched off can hold backups nobody can look at now. Only
+  // here it says so; for a node, "disabled" also means that it is for other nodes.
+  try { if ((await hostGet(host, '/storage') as any[]).some((s) => s.disable && s.content?.includes('backup'))) complete = false; } catch { complete = false; }
   for (const { node } of nodes) {
     let defs: any[];
     const base = `/nodes/${encodeURIComponent(node)}/storage`;

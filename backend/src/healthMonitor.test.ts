@@ -20,6 +20,7 @@ const DAY = 86_400;
 let vms: any[];
 let disks: any[] | null;
 let storages: any[];
+let configured: any[]; // /storage, where a storage that is switched off says so
 let archives: any[];
 let configs: Record<number, any>;
 let asked: string[] = [];
@@ -55,6 +56,7 @@ beforeEach(async (t) => {
   ];
   disks = [{ mountpoint: '/', name: 'sda1', type: 'ext4', 'used-bytes': 91, 'total-bytes': 100 }, { mountpoint: '/snap/core', name: 'loop0', type: 'squashfs', 'used-bytes': 1, 'total-bytes': 1 }];
   storages = [{ storage: 'nas', content: 'backup', active: 1, enabled: 1, shared: 1 }, { storage: 'local-lvm', content: 'images', active: 1, enabled: 1 }];
+  configured = storages.map(({ storage, content }) => ({ storage, content }));
   archives = [];
   configs = {};
   asked = [];
@@ -78,6 +80,7 @@ beforeEach(async (t) => {
       if (path === '/cluster/resources') data = vms;
       else if (path === '/nodes') data = [{ node: 'pve1', status: 'online' }];
       else if (path === '/nodes/pve1/storage') data = storages;
+      else if (path === '/storage') data = configured;
       else if (path.endsWith('/content')) data = archives.filter((a) => a.volid.startsWith(`${path.split('/')[4]}:`));
       else if (path.endsWith('/agent/get-fsinfo')) { if (disks && vmid === 100) data = { result: disks }; else res.statusCode = 500; }
       else if (path.endsWith('/config')) data = configs[vmid] ?? {};
@@ -166,6 +169,16 @@ test('a backup is only asked for where one can be made and is known to be missin
   assert.ok((await silent()).includes('web-01 backup'));
   as('owner');
   assert.deepEqual(await lines(), []);
+});
+
+test('backups may be on a storage that is switched off, so none is missed', async () => {
+  disks = null;
+  configured.push({ storage: 'old-nas', content: 'iso,backup', disable: 1 });
+  await look();
+  assert.deepEqual(await lines(), []);
+  configured.at(-1).content = 'iso';
+  await look();
+  assert.deepEqual(await lines(), ['web-01 backup']);
 });
 
 test('a backup that just finished counts before the next look', async () => {
