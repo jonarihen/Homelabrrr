@@ -6,7 +6,6 @@ import Field from '../../components/Field.jsx';
 import { Button } from '../../components/sections.jsx';
 import { localDayStart } from '../../utils/localDay.js';
 
-const inputCls = 'w-full bg-gray-800 border border-gray-700 text-gray-200 text-sm px-3 py-2 focus:outline-none focus:border-orange-600';
 // On a phone each entry is a small block instead of a row wider than the screen.
 const cellCls = 'px-4 py-3 align-top max-sm:block max-sm:py-0.5 max-sm:empty:hidden';
 
@@ -136,15 +135,15 @@ export default function AuditLogPage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <Field label="User">
             <input type="text" value={typed.user} onChange={(e) => setTyped({ ...typed, user: e.target.value })} onBlur={applySearch}
-              placeholder="Name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} />
+              placeholder="Name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
           </Field>
           <Field label="VM or target">
             <input type="text" value={typed.about} onChange={(e) => setTyped({ ...typed, about: e.target.value })} onBlur={applySearch}
-              placeholder="104 or a name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={inputCls} />
+              placeholder="104 or a name" autoCapitalize="none" autoCorrect="off" spellCheck={false} className="input" />
           </Field>
           <div className="col-span-2 lg:col-span-1">
             <Field label="Action">
-              <select value={actionFilter} onChange={(e) => { setActionFilter(e.target.value); setPage(1); }} className={inputCls}>
+              <select value={actionFilter} onChange={(e) => { setActionFilter(e.target.value); setPage(1); }} className="input">
                 <option value="">All actions</option>
                 {/* Keep a deep-linked action selectable even before the list loads. */}
                 {[...new Set([...(actionFilter ? [actionFilter] : []), ...actionTypes])].map(a => (
@@ -154,10 +153,10 @@ export default function AuditLogPage() {
             </Field>
           </div>
           <Field label="From">
-            <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className={inputCls} />
+            <input type="date" value={fromDate} max={toDate || undefined} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} className="input" />
           </Field>
           <Field label="To, this day included">
-            <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className={inputCls} />
+            <input type="date" value={toDate} min={fromDate || undefined} onChange={(e) => { setToDate(e.target.value); setPage(1); }} className="input" />
           </Field>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
