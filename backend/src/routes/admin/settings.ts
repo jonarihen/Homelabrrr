@@ -3,6 +3,7 @@ import { and, count, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/client.ts';
 import { users, vmAssignments, vmBackupSchedules, vmLeases, settings } from '../../db/schema/index.ts';
 import { runHealthCheck } from '../../healthMonitor.ts';
+import { vmBackupTickDone } from '../../vmBackupScheduler.ts';
 import { getAllVMs } from '../../proxmox.ts';
 import { requireAdmin } from '../../middleware/auth.ts';
 import { sanitizeError } from '../../utils/sanitize.ts';
@@ -67,6 +68,8 @@ router.put('/vm-backups', requireAdmin, async (req, res) => {
   const { enabled } = req.body || {};
   if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be true or false' });
   await setPortalBackups(enabled);
+  // Once this has answered, "off" holds for a run that was under way, too.
+  if (!enabled) await vmBackupTickDone();
   await logAudit(req, 'admin_vm_backups', 'portal', enabled ? 'on' : 'off');
   if (enabled) void runHealthCheck();
   res.json({ enabled });
