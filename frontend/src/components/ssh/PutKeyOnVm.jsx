@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../../api.js';
-import { useToast } from '../../contexts/FeedbackContext.jsx';
 import { imageDefaultUser } from '../../utils/cloudInitCredentials.js';
 import { routeNode } from '../../utils/nodeRef.js';
 import { powerOutcome } from '../../utils/powerAction.js';
 import { allowKeyCommand } from '../../utils/sshKeys.js';
 import { Button } from '../sections.jsx';
+import CopyLine from '../CopyLine.jsx';
 import Field from '../Field.jsx';
 
 const LOOK_MS = 3000;
@@ -21,7 +21,6 @@ const GIVE_UP_MS = 4 * 60_000;
  * restart through cloud-init gives it a new server key, so the old one is void.
  */
 export default function PutKeyOnVm({ vm, sshKey, username, host, port, onDone, onBack }) {
-  const toast = useToast();
   const base = `${routeNode(vm)}/${vm.vmid}`;
   const name = vm.name || `VM ${vm.vmid}`;
   const [access, setAccess] = useState(null); // { cloudInit, canReset, ciuser, running }, null while looking
@@ -118,21 +117,13 @@ export default function PutKeyOnVm({ vm, sshKey, username, host, port, onDone, o
       </form>
     );
   }
-  const command = allowKeyCommand(sshKey.public_key);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(command); toast.success('Copied.'); }
-    catch { toast.error('The browser did not allow copying. Select the line and copy it by hand.'); }
-  };
   return (
     <div className="space-y-3 text-sm text-gray-300">
       <p>{name} only lets you in when it knows your key. {access.cloudInit ? 'Only its owner can have the portal put one on it.' : 'It has no cloud-init drive, so the portal cannot put one on it.'}</p>
       {sshKey.public_key ? <>
         <p>Sign in through VNC with the password, paste this line and press Enter:</p>
-        <code className="block max-h-32 select-all overflow-y-auto break-all border border-gray-700 bg-gray-950 p-2 font-mono text-xs text-gray-100">{command}</code>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={copy}>Copy the line</Button>
-          <a href={`/vnc/${base}?name=${encodeURIComponent(name)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white pointer-coarse:min-h-10">Open VNC ↗</a>
-        </div>
+        <CopyLine text={allowKeyCommand(sshKey.public_key)} label="Copy the line" />
+        <a href={`/vnc/${base}?name=${encodeURIComponent(name)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center border border-gray-700 px-3 py-1.5 text-xs text-gray-200 transition-colors hover:border-orange-600 hover:text-white pointer-coarse:min-h-10">Open VNC ↗</a>
       </> : <p>This key has no public half stored, so there is nothing to put on the VM. Use another one.</p>}
       <button type="button" onClick={onBack} className="btn-primary min-h-10 w-full px-3 py-2 text-sm font-medium">Continue</button>
     </div>

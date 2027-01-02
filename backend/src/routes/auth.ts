@@ -25,6 +25,7 @@ import { generateApiToken, hashApiToken } from '../utils/apiTokens.ts';
 import { effectivePermissions } from '../utils/permissions.ts';
 import { hashInviteToken, inviteStatus, summarizeInvitePreset, INVITE_PERMISSION_COLUMNS } from '../utils/invites.ts';
 import type { StoredInvitePreset } from '../utils/invites.ts';
+import { apiTokenGuide } from '../utils/apiTokenCalls.ts';
 import { API_TOKEN_SCOPES } from '../utils/apiTokenScopes.ts';
 import { validateObject, validatePassword, validateUsername } from '../utils/validation.ts';
 import { usernameCollidesWithVmTag } from '../utils/usernameTags.ts';
@@ -994,6 +995,9 @@ router.get('/tokens', requireAuth, requireInteractiveSession, async (req, res) =
     .orderBy(desc(apiTokens.created_at));
   res.json(rows.map(serializeApiToken));
 });
+
+// What each right of a token is good for.
+router.get('/tokens/guide', requireAuth, requireInteractiveSession, (_req, res) => { res.json(apiTokenGuide()); });
 
 // Create a token. The plaintext secret is returned exactly once, here.
 router.post('/tokens', requireAuth, requireInteractiveSession, requireRecentReauthentication, async (req, res) => {

@@ -244,7 +244,7 @@ Compatibility with existing installs:
 
 ## API Tokens
 
-Personal API tokens let you script against the portal without a browser session or 2FA prompt. Create one under **Account → API Tokens** (name + optional expiry); the plaintext secret is shown **once** — copy it then. Only its SHA-256 hash is stored.
+Personal API tokens let you script against the portal without a browser session or 2FA prompt. Create one under **Account → API Tokens** (name + optional expiry); the plaintext secret is shown **once** — copy it then. Only its SHA-256 hash is stored. The page also has the address of the API, a `curl` line with the new token to try it, and the usual calls for each scope.
 
 Use it with a standard `Authorization: Bearer` header:
 
