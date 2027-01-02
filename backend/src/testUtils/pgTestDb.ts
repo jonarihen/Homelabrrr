@@ -70,6 +70,14 @@ export async function createTestDatabase(): Promise<TestDatabase> {
       await pool.end();
       const cleaner = new pg.Client({ connectionString: ADMIN_URL });
       await cleaner.connect();
+      // A pool that has ended still closes its connections for a moment. Dropping
+      // the database under one of them raises an error that nobody handles any more,
+      // and the test runner blames the file. One that stays is cut off as before.
+      for (let wait = 0; wait < 100; wait++) {
+        const { rows } = await cleaner.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1 LIMIT 1', [name]);
+        if (!rows.length) break;
+        await new Promise((resolve) => { setTimeout(resolve, 20); });
+      }
       await cleaner.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await cleaner.end();
     },

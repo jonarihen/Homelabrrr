@@ -33,6 +33,15 @@ let hostAway = false;
 let refuse = '';
 let refuseDelete = false;
 let clock = 0;
+// Keeps the answers to some requests back, to do something meanwhile.
+let hold: { path: RegExp; reached: () => void; until: Promise<void> } | null = null;
+function holdBack(path: RegExp) {
+  let reached!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { reached = resolve; });
+  hold = { path, reached, until: new Promise<void>((resolve) => { release = () => { hold = null; resolve(); }; }) };
+  return { waiting, release };
+}
 
 function answer(method: string, path: string, body: string): unknown {
   if (hostAway) throw new Error('connect ETIMEDOUT');
@@ -99,6 +108,7 @@ before(async () => {
 });
 after(async () => {
   await scheduler.stopVmBackupScheduler();
+  await (await import('./healthMonitor.ts')).stopHealthMonitor(); // switching on starts a look
   await (await import('./utils/mail.ts')).stopMailDelivery();
   await closeDb();
   await testDb.drop();
@@ -127,7 +137,8 @@ beforeEach(async (t) => {
     const req = new EventEmitter() as any;
     let body = '';
     Object.assign(req, { setTimeout() {}, write(chunk: string) { body += chunk; }, destroy(err: Error) { req.emit('error', err); } });
-    req.end = () => setImmediate(() => {
+    req.end = () => setImmediate(async () => {
+      if (hold?.path.test(target.pathname)) { hold.reached(); await hold.until; }
       const res = new EventEmitter() as any;
       let text: string;
       res.statusCode = 200;
@@ -248,6 +259,49 @@ test('switched off, nothing is started, deleted or set up, and nothing counts as
   assert.equal(row.last_result, '');
   assert.ok(row.next_run_at!.getTime() > Date.now());
   assert.ok(!(await subjects()).some((subject) => /missed|scheduled/.test(subject)));
+});
+
+test('switched off in the middle of a round, it starts and deletes nothing more', async () => {
+  const id = await due();
+  const run = async () => { await again(id); await tick(2); end(); await tick(); };
+  await run();
+  await run();
+  await again(id);
+  await tick(2);
+  end();
+  sent = [];
+  as('admin');
+  const turn = (enabled: boolean) => request(app).put('/admin/vm-backups').send({ enabled }).then(({ status }) => status);
+
+  // It reads the list of backups to find out which one has to go.
+  const listing = holdBack(/\/content$/);
+  const round = tick();
+  await listing.waiting;
+  let answered = false;
+  const off = turn(false).then((status) => { answered = true; return status; });
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(answered, false); // "off" is only said when it is true
+  listing.release();
+  assert.equal(await off, 200);
+  await round;
+  assert.deepEqual(deleted, []);
+
+  // It asks the VM how it is, to start the next one.
+  assert.equal(await turn(true), 200);
+  await again(id);
+  const asking = holdBack(/\/status\/current$/);
+  const next = tick();
+  await asking.waiting;
+  const offAgain = turn(false);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  asking.release();
+  assert.equal(await offAgain, 200);
+  await next;
+  assert.deepEqual(sent, []);
+  assert.equal(await turn(true), 200);
+  // What had to go goes after the next run.
+  await run();
+  assert.equal(deleted.length, 2);
 });
 
 test('a failed run deletes nothing and tells the owner once, whoever set it up', async () => {
