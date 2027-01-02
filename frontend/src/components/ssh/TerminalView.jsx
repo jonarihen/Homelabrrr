@@ -215,6 +215,8 @@ export default function TerminalView({ ref, connection, channel, session, settin
     lastCommand: () => live.current.findCommand(),
     press: (key, held) => live.current.press(key, held),
     paste: () => live.current.paste(),
+    // Without bracketed paste a shell takes every line end for Enter.
+    runsLines: () => !termRef.current?.modes.bracketedPasteMode,
     write: (text, enter) => {
       if (text) termRef.current?.paste(text);
       if (enter) termRef.current?.input('\r', true);

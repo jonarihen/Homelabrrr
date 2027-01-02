@@ -415,10 +415,15 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
   // prompt could be that of another host or user.
   const behindFiles = tabs.find((tab) => tab.id === lastTerminal.current);
   const terminalFolder = connected && behindFiles?.session ? async () => (await connection.tmux('folder', { session: behindFiles.session })).folder : undefined;
-  const typeSaved = (text, run) => {
+  const typeIn = async (text, run, focus = true) => {
+    const terminal = terminals.current[view];
+    if (!run && text.trimEnd().includes('\n') && terminal?.runsLines() && !await confirm({
+      title: 'Run these lines?', message: 'This shell cannot hold several lines for you to edit. All but the last one run as soon as they arrive.', confirmLabel: 'Run them',
+    })) return;
     setCommanding(false);
+    setWriting(false);
     // Once the dialog has given the focus back.
-    requestAnimationFrame(() => { terminals.current[view]?.write(text, run); terminals.current[view]?.focus(); });
+    requestAnimationFrame(() => { terminal?.write(text, run); if (focus) terminal?.focus(); });
   };
   // Before the terminal can send the keys on to the server.
   const onShortcut = (event) => {
@@ -560,8 +565,8 @@ export default function SSHSessionPanel({ vm, visible = true, leading, trailing,
         />
       )}
 
-      {visible && commanding && <SavedCommands onUse={typeSaved} lastCommand={() => terminals.current[view]?.lastCommand()} onClose={() => setCommanding(false)} />}
-      {visible && writing && <WriteSheet onClose={() => setWriting(false)} onSend={(text, enter) => { setWriting(false); terminals.current[view]?.write(text, enter); }} />}
+      {visible && commanding && <SavedCommands onUse={typeIn} lastCommand={() => terminals.current[view]?.lastCommand()} onClose={() => setCommanding(false)} />}
+      {visible && writing && <WriteSheet onClose={() => setWriting(false)} onSend={(text, enter) => typeIn(text, enter, false)} />}
       {visible && adding && (
         <Modal title="New terminal" onClose={() => setAdding(false)}>
           <button type="button" disabled={full} onClick={() => { setAdding(false); newShell(); }} className="flex min-h-14 w-full items-center justify-between border-b border-gray-800 px-5 text-left text-sm text-gray-100 active:bg-gray-800 disabled:opacity-40">

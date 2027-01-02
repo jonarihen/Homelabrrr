@@ -85,6 +85,30 @@ test('a command is saved out of the terminal, found again and run without the mo
   await expect.poll(() => sent(seen)).toBe(`${typed}${pasted('sudo apt update')}${pasted('df -h')}\r`);
 });
 
+test('a command of several lines is not run by a simple shell without asking', async ({ page }) => {
+  const seen = await setup(page, [{ id: 1, name: 'Two steps', command: 'echo first\necho second', run: false }]);
+  const insert = async () => {
+    await page.locator('.xterm-helper-textarea').focus();
+    await page.keyboard.press('Alt+Shift+R');
+    await page.getByRole('button', { name: /^Two steps/ }).click();
+  };
+  await insert();
+  await expect.poll(() => sent(seen)).toBe(pasted('echo first\recho second'));
+
+  seen.print('\x1b[?2004l'); // now a shell without it
+  await page.waitForTimeout(100);
+  const before = sent(seen);
+  await insert();
+  const question = page.getByRole('dialog', { name: 'Run these lines?' });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(sent(seen)).toBe(before);
+  await insert();
+  await question.getByRole('button', { name: 'Run them' }).click();
+  await expect.poll(() => sent(seen)).toBe(`${before}echo first\recho second`);
+});
+
 test('a command is changed and deleted', async ({ page }) => {
   const seen = await setup(page, [{ id: 1, name: 'Logs', command: 'journalctl -fu app', run: false }]);
   await button(page, 'Commands').click();
