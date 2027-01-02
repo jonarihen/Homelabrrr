@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 const guest = (id, name) => ({ id, name, vmid: 100 + id, hostName: 'Lab cluster', node: `pve${id}`, nodeRef: `1~pve${id}`, status: 'running', type: 'qemu', uptime: 900, assigned: true });
 const web = guest(1, 'web-01');
 const db = guest(2, 'db-01');
+const MANY = Array.from({ length: 24 }, (_, i) => 100 + i); // as many as a workspace holds
 const project = (id, name, servers) => ({ id, name, revision: 1, layout: { active: servers[0], servers: servers.map((server) => ({ id: server, identity: null, selected: 0, tabs: [{ kind: 'shell' }] })) } });
 
 async function setup(page, { directory = [web, db], projects = [], locked = false, unknown = [], shared = [], vms = [web, db] } = {}) {
@@ -298,10 +299,23 @@ test.describe('on a phone', () => {
 });
 
 test('a full Quick access makes room in a second one', async ({ page }) => {
-  const servers = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, activeTab: 'main', tabs: [{ id: 'main' }] }));
-  const seen = await setup(page, { projects: [{ id: 7, name: 'Quick access', revision: 1, layout: { active: 100, servers } }] });
+  const seen = await setup(page, { projects: [project(7, 'Quick access', MANY)] });
   await page.goto(vmPage(web));
   await button(page, 'SSH').click();
   await expect(button(page, 'web-01, Connected')).toBeVisible();
   expect(seen.projects.map((project) => [project.name, project.layout.servers.length])).toEqual([['Quick access 2', 1], ['Quick access', 24]]);
+});
+
+test('beside a full workspace that is open, the next VM gets a console of its own', async ({ page }) => {
+  const seen = await setup(page, { projects: [project(7, 'Storefront', [2, ...MANY.slice(1)])] });
+  await page.route('**/api/vms', (route) => route.fulfill({ json: [web, db] }));
+  await page.goto('/ssh/7');
+  await expect(button(page, 'db-01, Connected')).toBeVisible();
+  await button(page, 'Minimize workspace').click();
+  await page.getByRole('link', { name: 'My VMs' }).click();
+  await page.getByRole('link', { name: 'web-01' }).click();
+  await button(page, 'SSH').click();
+  await expect(page).toHaveURL(new RegExp(`/ssh/${web.nodeRef}/${web.vmid}$`));
+  await expect.poll(() => [seen.opened, seen.closed]).toEqual([2, 0]);
+  expect(seen.projects.map((project) => [project.name, project.layout.servers.length])).toEqual([['Storefront', 24]]);
 });
