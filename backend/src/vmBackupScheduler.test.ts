@@ -33,6 +33,15 @@ let hostAway = false;
 let refuse = '';
 let refuseDelete = false;
 let clock = 0;
+// Keeps the answers to some requests back, to do something meanwhile.
+let hold: { path: RegExp; reached: () => void; until: Promise<void> } | null = null;
+function holdBack(path: RegExp) {
+  let reached!: () => void;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { reached = resolve; });
+  hold = { path, reached, until: new Promise<void>((resolve) => { release = () => { hold = null; resolve(); }; }) };
+  return { waiting, release };
+}
 
 function answer(method: string, path: string, body: string): unknown {
   if (hostAway) throw new Error('connect ETIMEDOUT');
@@ -78,7 +87,9 @@ before(async () => {
   ({ closeDb } = await import('./db/client.ts'));
   scheduler = await import('./vmBackupScheduler.ts');
   const { encryptSecret } = await import('./utils/secrets.ts');
+  const { setSetting } = await import('./db/settings.ts');
   const { default: routes } = await import('./routes/vms.ts');
+  const { default: adminSettings } = await import('./routes/admin/settings.ts');
   const { db } = testDb;
   await db.insert(pveHosts).values({ id: 1, name: 'pve', host: 'pve.invalid', token_id: 'root@pam!t', token_secret: encryptSecret('s') as string, verify_tls: true });
   // Port 1 refuses, so mail stays in the queue where the test can read it.
@@ -88,13 +99,16 @@ before(async () => {
     ids[name] = row!.id;
     await db.insert(userEmails).values({ user_id: row!.id, address: `${name}@example.com`, verified_at: new Date(), topics: { activity: true } });
   }
+  await setSetting('portal_vm_backups', 'true');
   app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.session = { ...session, username: 'x' } as any; next(); });
   app.use('/vms', routes);
+  app.use('/admin', adminSettings);
 });
 after(async () => {
   await scheduler.stopVmBackupScheduler();
+  await (await import('./healthMonitor.ts')).stopHealthMonitor(); // switching on starts a look
   await (await import('./utils/mail.ts')).stopMailDelivery();
   await closeDb();
   await testDb.drop();
@@ -123,7 +137,8 @@ beforeEach(async (t) => {
     const req = new EventEmitter() as any;
     let body = '';
     Object.assign(req, { setTimeout() {}, write(chunk: string) { body += chunk; }, destroy(err: Error) { req.emit('error', err); } });
-    req.end = () => setImmediate(() => {
+    req.end = () => setImmediate(async () => {
+      if (hold?.path.test(target.pathname)) { hold.reached(); await hold.until; }
       const res = new EventEmitter() as any;
       let text: string;
       res.statusCode = 200;
@@ -215,6 +230,78 @@ test('a VM that moved to another node right after its backup loses neither the r
   const row = await read(id);
   assert.deepEqual([row.last_result, row.last_error, row.made.length], ['ok', '', 3]);
   assert.deepEqual(deleted, [first!.volid]);
+});
+
+test('switched off, nothing is started, deleted or set up, and nothing counts as missed afterwards', async () => {
+  const id = await due({ next_run_at: new Date(Date.now() - 7 * HOUR) });
+  const turn = (enabled: boolean) => request(app).put('/admin/vm-backups').send({ enabled });
+  assert.equal((await turn(false)).status, 403);
+  as('admin');
+  assert.equal((await turn(false)).status, 200);
+  as('owner');
+  await tick();
+  assert.deepEqual([sent, deleted], [[], []]);
+  assert.equal((await request(app).get(url)).body.enabled, false);
+  assert.equal((await request(app).put(url).send(plan)).status, 409);
+  // A backup somebody starts by hand is still followed.
+  assert.equal((await request(app).post(`/vms/${NODE}/100/backup`).send({ storage: 'nas' })).status, 200);
+  end();
+  await tick();
+  assert.deepEqual((await request(app).get(`/vms/${NODE}/100/backup-tasks`)).body.map((task: any) => task.status), ['ok']);
+  sent = [];
+
+  as('admin');
+  assert.equal((await turn(true)).status, 200);
+  assert.deepEqual((await request(app).get('/admin/vm-backups')).body, { enabled: true, schedules: 1 });
+  await tick();
+  assert.deepEqual(sent, []);
+  const row = await read(id);
+  assert.equal(row.last_result, '');
+  assert.ok(row.next_run_at!.getTime() > Date.now());
+  assert.ok(!(await subjects()).some((subject) => /missed|scheduled/.test(subject)));
+});
+
+test('switched off in the middle of a round, it starts and deletes nothing more', async () => {
+  const id = await due();
+  const run = async () => { await again(id); await tick(2); end(); await tick(); };
+  await run();
+  await run();
+  await again(id);
+  await tick(2);
+  end();
+  sent = [];
+  as('admin');
+  const turn = (enabled: boolean) => request(app).put('/admin/vm-backups').send({ enabled }).then(({ status }) => status);
+
+  // It reads the list of backups to find out which one has to go.
+  const listing = holdBack(/\/content$/);
+  const round = tick();
+  await listing.waiting;
+  let answered = false;
+  const off = turn(false).then((status) => { answered = true; return status; });
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(answered, false); // "off" is only said when it is true
+  listing.release();
+  assert.equal(await off, 200);
+  await round;
+  assert.deepEqual(deleted, []);
+
+  // It asks the VM how it is, to start the next one.
+  assert.equal(await turn(true), 200);
+  await again(id);
+  const asking = holdBack(/\/status\/current$/);
+  const next = tick();
+  await asking.waiting;
+  const offAgain = turn(false);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  asking.release();
+  assert.equal(await offAgain, 200);
+  await next;
+  assert.deepEqual(sent, []);
+  assert.equal(await turn(true), 200);
+  // What had to go goes after the next run.
+  await run();
+  assert.equal(deleted.length, 2);
 });
 
 test('a failed run deletes nothing and tells the owner once, whoever set it up', async () => {
@@ -361,7 +448,7 @@ test('it stops and says why when its maker lost the VM or the storage was closed
 });
 
 test('whoever may make and delete backups may schedule them; the rest may look', async () => {
-  assert.deepEqual((await request(app).get(url)).body, { schedule: null, canEdit: true });
+  assert.deepEqual((await request(app).get(url)).body, { schedule: null, enabled: true, canEdit: true });
   const saved = await request(app).put(url).send(plan);
   assert.equal(saved.status, 200);
   assert.deepEqual([saved.body.schedule.time, saved.body.schedule.keep, saved.body.schedule.storage], ['03:00', 2, 'nas']);

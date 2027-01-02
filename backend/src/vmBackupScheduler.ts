@@ -1,4 +1,5 @@
-// Makes the backups people scheduled for their VMs (vm_backup_schedules).
+// Makes the backups people scheduled for their VMs (vm_backup_schedules), if an
+// administrator has switched that on (utils/portalBackups.ts).
 //
 // The host does the work. A row is moved to its next time before the host is
 // asked, so a run can never happen twice, and everything needed to follow it is
@@ -16,6 +17,7 @@ import { archiveFromLog, retention, type Made } from './utils/backupPlan.ts';
 import { parseUpid } from './utils/backupTask.ts';
 import { decodeNodeRef } from './utils/nodeRef.ts';
 import { notifyVmOwner } from './utils/notifyVmOwner.ts';
+import { portalBackupsOn } from './utils/portalBackups.ts';
 import { portalLink } from './utils/portalLink.ts';
 import { nextRun } from './utils/schedule.ts';
 import { storageExposedForHost } from './utils/storageVisibility.ts';
@@ -107,7 +109,7 @@ async function run(row: Schedule, vms: any[]) {
 
   let failure: string | null = null;
   await withVmMigrationLock(row.vmid, async (database) => {
-    if (await vmMigrationPending(database, row.vmid) || !await claim(row, passed(row, 'running', now), database)) return;
+    if (await vmMigrationPending(database, row.vmid) || !await portalBackupsOn(database) || !await claim(row, passed(row, 'running', now), database)) return;
     let upid: string;
     // Without "remove" Proxmox would apply the storage's own retention to all
     // backups of this VM, also to those made by hand.
@@ -159,7 +161,10 @@ async function tidy(row: Schedule, task: Task) {
   const { made, remove } = retention({ made: row.made, listed, newest: { hostId: await getHostIdForNode(task.node, row.vmid), storage: task.storage!, volid, at }, keep: row.keep, hostId, complete });
   if (!await finish(row, { last_result: 'ok', made })) return;
   let left = 0;
-  for (const old of remove) if (!await discard(row, old, hostId)) left += 1;
+  for (const old of remove) {
+    if (!await portalBackupsOn()) return; // the rest stays for the run after the next switching on
+    if (!await discard(row, old, hostId)) left += 1;
+  }
   if (left) await db.update(vmBackupSchedules).set({ last_error: 'An older backup could not be deleted' }).where(and(eq(vmBackupSchedules.id, row.id), eq(vmBackupSchedules.last_result, 'ok')));
 }
 
@@ -177,7 +182,6 @@ async function discard(row: Schedule, old: Made, hostId: number) {
 }
 
 async function follow() {
-  await refreshBackupTasks(await db.select().from(backupTasks).where(eq(backupTasks.status, 'running')));
   const open = await db.select({ row: vmBackupSchedules, task: backupTasks }).from(vmBackupSchedules)
     .leftJoin(backupTasks, eq(backupTasks.id, vmBackupSchedules.task_id)).where(eq(vmBackupSchedules.last_result, 'running'));
   for (const { row, task } of open) {
@@ -190,13 +194,16 @@ async function follow() {
 }
 
 async function tick() {
+  await refreshBackupTasks(await db.select().from(backupTasks).where(eq(backupTasks.status, 'running')));
+  // Switched off, nothing is started and nothing is deleted.
+  if (!await portalBackupsOn()) return;
   await follow();
   const now = Date.now();
   const due = await db.select().from(vmBackupSchedules).where(lte(vmBackupSchedules.next_run_at, new Date(now))).orderBy(asc(vmBackupSchedules.next_run_at), asc(vmBackupSchedules.id));
   if (!due.length) return;
   const vms = await getAllVMs();
   for (const row of due) {
-    if (stopping) return;
+    if (stopping || !await portalBackupsOn()) return;
     // A busy VM leaves the row due; the next tick tries again until it is too late.
     try { await run(row, vms); }
     catch (err: any) { if (err.statusCode !== 409) console.warn(`[backups] ${row.node}/${row.vmid}: ${err.message}`); }
@@ -208,6 +215,9 @@ export function runVmBackupTick(): Promise<void> {
   running ??= tick().catch((err) => { console.error(`[backups] tick failed: ${err.message}`); }).finally(() => { running = null; });
   return running;
 }
+
+/** Resolves when nothing is under way any more. */
+export const vmBackupTickDone = async () => { await running; };
 
 export function startVmBackupScheduler() {
   stopping = false;
