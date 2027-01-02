@@ -148,6 +148,7 @@ test.describe('on a phone', () => {
     await expect(page.getByText('Not found')).toBeVisible();
     const box = await button(page, 'Close').last().boundingBox();
     expect(box.x + box.width).toBeLessThanOrEqual(360);
+    expect((await page.getByLabel('Search the output').boundingBox()).width).toBeGreaterThan(85);
   });
 
   test('Insert leaves a line that was pasted with its end waiting at the prompt', async ({ page }) => {

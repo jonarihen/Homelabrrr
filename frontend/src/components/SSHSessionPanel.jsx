@@ -610,7 +610,7 @@ function FindBar({ terminal, onClose }) {
       <BarButton className="pointer-coarse:h-11" onClick={() => find(query, true)}>Previous</BarButton>
       <BarButton className="pointer-coarse:h-11" onClick={() => find(query, false)}>Next</BarButton>
       <span role="status" className="text-xs text-gray-400">{missing ? 'Not found' : ''}</span>
-      <div className="flex-1" />
+      <div className="hidden flex-1 sm:block" />
       <BarButton className="pointer-coarse:h-11" onClick={onClose}>Close</BarButton>
     </div>
   );
