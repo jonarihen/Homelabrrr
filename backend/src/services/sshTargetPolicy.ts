@@ -36,7 +36,7 @@ async function assignedNetworks(userId: number): Promise<string[]> {
   return userVlanCidrs(db, userId);
 }
 
-export async function explicitlyAssignedAddresses(userId: number, node: string, vmid: number | string): Promise<string[]> {
+export async function explicitlyAssignedAddresses(userId: number, node: string, vmid: number | string, firewallId: number | null = null): Promise<string[]> {
   // NaN matched nothing in SQLite; PostgreSQL rejects it as an integer
   // parameter, so keep the same fail-closed outcome without a round trip.
   const parsedVmid = Number.parseInt(String(vmid), 10);
@@ -47,6 +47,7 @@ export async function explicitlyAssignedAddresses(userId: number, node: string, 
     .from(publicIpAssignments)
     .where(and(
       eq(publicIpAssignments.user_id, userId),
+      firewallId === null ? undefined : eq(publicIpAssignments.firewall_id, firewallId),
       // Legacy assignment rows may store the bare node name (utils/nodeRef.ts).
       inArray(publicIpAssignments.node, [String(node), nodeName]),
       eq(publicIpAssignments.vmid, parsedVmid),

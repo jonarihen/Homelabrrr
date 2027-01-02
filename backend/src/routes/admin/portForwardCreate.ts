@@ -151,7 +151,7 @@ export async function createPortForward(req, firewallId: number, body, { onBehal
       }
 
       if (onBehalfOf && target.ipSource === 'ssh_config' && !sshAddressAllowed(target.ip, {
-        networks: await userVlanCidrs(db, onBehalfOf), exactAddresses: await explicitlyAssignedAddresses(onBehalfOf, node, vmid),
+        networks: await userVlanCidrs(db, onBehalfOf), exactAddresses: await explicitlyAssignedAddresses(onBehalfOf, node, vmid, fw.id),
       })) {
         throw httpError(409, `${target.ip} was saved for this VM by hand and is not in a network of the person who asked. Reserve an address for the VM first.`);
       }
